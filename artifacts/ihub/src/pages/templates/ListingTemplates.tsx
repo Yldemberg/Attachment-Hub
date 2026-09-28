@@ -259,7 +259,7 @@ export default function ListingTemplates() {
             <p className="text-muted-foreground text-xs">
               {total} modelo{total === 1 ? "" : "s"} encontrado{total === 1 ? "" : "s"}
               {isFetching && !isLoading ? " · atualizando…" : ""}
-              {" · "}edite e espelhe campos por SKU (sem alterar estoque)
+              {" · "}edite o modelo e publique um anúncio novo
             </p>
           </div>
           <Button

@@ -1,9 +1,7 @@
-import type { ReactNode } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { AttributeValueControl } from "./AttributeValueControl";
 import type { MlCategoryAttribute } from "@workspace/api-client-react";
@@ -27,32 +25,6 @@ export type EditableTemplateForm = {
   attributes: ListingFormAttribute[];
   saleTerms: ListingFormAttribute[];
   videoId: string;
-};
-
-export const TEMPLATE_SCALAR_FIELDS = [
-  "title",
-  "familyName",
-  "pictures",
-  "price",
-  "condition",
-  "listingTypeId",
-  "categoryId",
-  "videoId",
-  "description",
-] as const;
-
-export type TemplateScalarField = (typeof TEMPLATE_SCALAR_FIELDS)[number];
-
-export type TemplatePropagateSelection = {
-  fields: TemplateScalarField[];
-  attributeIndexes: number[];
-  saleTermIndexes: number[];
-};
-
-export const EMPTY_PROPAGATE_SELECTION: TemplatePropagateSelection = {
-  fields: [],
-  attributeIndexes: [],
-  saleTermIndexes: [],
 };
 
 export function payloadToForm(payload: {
@@ -149,119 +121,12 @@ export function formToPublishOverrides(form: EditableTemplateForm): {
   };
 }
 
-function idsFromIndexes(rows: ListingFormAttribute[], indexes: number[]): string[] {
-  const ids: string[] = [];
-  for (const index of indexes) {
-    const id = rows[index]?.id.trim();
-    if (id && !ids.some((x) => x.toLowerCase() === id.toLowerCase())) ids.push(id);
-  }
-  return ids;
-}
-
-export function selectionToPropagatePayload(
-  form: EditableTemplateForm,
-  selection: TemplatePropagateSelection,
-): {
-  fields: TemplateScalarField[];
-  attributeIds: string[];
-  saleTermIds: string[];
-} {
-  return {
-    fields: selection.fields,
-    attributeIds: idsFromIndexes(form.attributes, selection.attributeIndexes),
-    saleTermIds: idsFromIndexes(form.saleTerms, selection.saleTermIndexes),
-  };
-}
-
-export function allPropagateSelection(form: EditableTemplateForm): TemplatePropagateSelection {
-  return {
-    fields: [...TEMPLATE_SCALAR_FIELDS],
-    attributeIndexes: form.attributes.map((_, i) => i),
-    saleTermIndexes: form.saleTerms.map((_, i) => i),
-  };
-}
-
-export function changedPropagateSelection(
-  form: EditableTemplateForm,
-  original: EditableTemplateForm,
-): TemplatePropagateSelection {
-  const fields: TemplateScalarField[] = [];
-  if (form.title.trim() !== original.title.trim()) fields.push("title");
-  if (form.familyName.trim() !== original.familyName.trim()) fields.push("familyName");
-  if (JSON.stringify(form.pictureSources) !== JSON.stringify(original.pictureSources)) {
-    fields.push("pictures");
-  }
-  if (form.price !== original.price) fields.push("price");
-  if (form.condition !== original.condition) fields.push("condition");
-  if (form.listingTypeId !== original.listingTypeId) fields.push("listingTypeId");
-  if (form.categoryId.trim() !== original.categoryId.trim()) fields.push("categoryId");
-  if (form.videoId.trim() !== original.videoId.trim()) fields.push("videoId");
-  if (form.description.trim() !== original.description.trim()) fields.push("description");
-
-  const sameRow = (a?: ListingFormAttribute, b?: ListingFormAttribute) =>
-    (a?.id ?? "").trim().toLowerCase() === (b?.id ?? "").trim().toLowerCase() &&
-    (a?.value_name ?? "").trim() === (b?.value_name ?? "").trim() &&
-    (a?.value_id ?? "") === (b?.value_id ?? "");
-
-  return {
-    fields,
-    attributeIndexes: form.attributes
-      .map((_, i) => i)
-      .filter((i) => !sameRow(form.attributes[i], original.attributes[i])),
-    saleTermIndexes: form.saleTerms
-      .map((_, i) => i)
-      .filter((i) => !sameRow(form.saleTerms[i], original.saleTerms[i])),
-  };
-}
-
-function removeIndex(indexes: number[], removed: number): number[] {
-  return indexes.filter((i) => i !== removed).map((i) => (i > removed ? i - 1 : i));
-}
-
 type Props = {
   form: EditableTemplateForm;
   onChange: (form: EditableTemplateForm) => void;
   disabled?: boolean;
-  selection: TemplatePropagateSelection;
-  onSelectionChange: (selection: TemplatePropagateSelection) => void;
   categoryAttributes?: MlCategoryAttribute[];
 };
-
-function FieldCheck({
-  checked,
-  onCheckedChange,
-  disabled,
-  locked,
-  children,
-}: {
-  checked?: boolean;
-  onCheckedChange?: (checked: boolean) => void;
-  disabled?: boolean;
-  locked?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <div className="flex items-center gap-2">
-      {locked ? (
-        <span
-          className="inline-flex size-4 shrink-0 items-center justify-center text-[10px] text-muted-foreground"
-          title="Estoque nunca é espelhado"
-        >
-          —
-        </span>
-      ) : (
-        <Checkbox
-          checked={!!checked}
-          disabled={disabled}
-          onCheckedChange={(value) => onCheckedChange?.(value === true)}
-        />
-      )}
-      <Label className={cn(!locked && "cursor-pointer")} onClick={() => !locked && !disabled && onCheckedChange?.(!checked)}>
-        {children}
-      </Label>
-    </div>
-  );
-}
 
 function groupAttributeRows(
   rows: ListingFormAttribute[],
@@ -286,8 +151,6 @@ function AttrRows({
   onChange,
   disabled,
   idPlaceholder,
-  selectedIndexes,
-  onSelectedIndexesChange,
   categoryById,
 }: {
   label: string;
@@ -295,40 +158,12 @@ function AttrRows({
   onChange: (rows: ListingFormAttribute[]) => void;
   disabled?: boolean;
   idPlaceholder: string;
-  selectedIndexes: number[];
-  onSelectedIndexesChange: (indexes: number[]) => void;
   categoryById?: Map<string, MlCategoryAttribute>;
 }) {
-  const allChecked = rows.length > 0 && selectedIndexes.length === rows.length;
-  const someChecked = selectedIndexes.length > 0 && !allChecked;
-  const selectedSet = new Set(selectedIndexes);
-
-  const toggleRow = (index: number, checked: boolean) => {
-    if (checked) {
-      if (selectedSet.has(index)) return;
-      onSelectedIndexesChange([...selectedIndexes, index].sort((a, b) => a - b));
-      return;
-    }
-    onSelectedIndexesChange(selectedIndexes.filter((i) => i !== index));
-  };
-
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <FieldCheck
-          checked={allChecked}
-          onCheckedChange={(checked) =>
-            onSelectedIndexesChange(checked ? rows.map((_, i) => i) : [])
-          }
-          disabled={disabled || rows.length === 0}
-        >
-          {label}
-          {someChecked ? (
-            <span className="ml-1.5 text-[10px] font-normal text-muted-foreground">
-              {selectedIndexes.length}/{rows.length}
-            </span>
-          ) : null}
-        </FieldCheck>
+        <Label>{label}</Label>
         <Button
           type="button"
           variant="outline"
@@ -362,83 +197,66 @@ function AttrRows({
                 const isNewRow = !row.id.trim();
                 const displayName = mlAttributeLabel(row);
                 return (
-                  <div
-                    key={`${row.id}-${index}`}
-                    className={cn(
-                      "flex gap-2 items-start",
-                      !selectedSet.has(index) && "opacity-55",
+                  <div key={`${row.id}-${index}`} className="space-y-1">
+                    {isNewRow ? null : (
+                      <p className="text-[12px] text-foreground font-medium leading-tight">
+                        {displayName}
+                      </p>
                     )}
-                  >
-                    <Checkbox
-                      className="mt-2.5"
-                      checked={selectedSet.has(index)}
-                      disabled={disabled}
-                      onCheckedChange={(value) => toggleRow(index, value === true)}
-                    />
-                    <div className="flex-1 min-w-0 space-y-1">
-                      {isNewRow ? null : (
-                        <p className="text-[12px] text-foreground font-medium leading-tight">
-                          {displayName}
-                        </p>
-                      )}
-                      <div className="flex gap-2 items-start">
-                        {isNewRow ? (
-                          <>
-                            <Input
-                              value={row.id}
-                              onChange={(e) => {
-                                const next = [...rows];
-                                next[index] = { ...row, id: e.target.value };
-                                onChange(next);
-                              }}
-                              placeholder={idPlaceholder}
-                              className="h-9 font-mono text-xs w-[40%]"
-                              disabled={disabled}
-                            />
-                            <Input
-                              value={row.value_name}
-                              onChange={(e) => {
-                                const next = [...rows];
-                                next[index] = { ...row, value_name: e.target.value };
-                                onChange(next);
-                              }}
-                              placeholder="Valor"
-                              className="h-9 flex-1"
-                              disabled={disabled}
-                            />
-                          </>
-                        ) : (
-                          <AttributeValueControl
-                            meta={categoryById?.get(row.id)}
-                            valueName={row.value_name}
-                            valueId={row.value_id}
-                            disabled={disabled}
-                            placeholder={displayName}
-                            onChange={(value_name, value_id) => {
+                    <div className="flex gap-2 items-start">
+                      {isNewRow ? (
+                        <>
+                          <Input
+                            value={row.id}
+                            onChange={(e) => {
                               const next = [...rows];
-                              const updated: ListingFormAttribute = { ...row, value_name };
-                              if (value_id) updated.value_id = value_id;
-                              else delete updated.value_id;
-                              next[index] = updated;
+                              next[index] = { ...row, id: e.target.value };
                               onChange(next);
                             }}
+                            placeholder={idPlaceholder}
+                            className="h-9 font-mono text-xs w-[40%]"
+                            disabled={disabled}
                           />
-                        )}
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="h-9 w-9 p-0 text-destructive hover:text-destructive flex-shrink-0"
+                          <Input
+                            value={row.value_name}
+                            onChange={(e) => {
+                              const next = [...rows];
+                              next[index] = { ...row, value_name: e.target.value };
+                              onChange(next);
+                            }}
+                            placeholder="Valor"
+                            className="h-9 flex-1"
+                            disabled={disabled}
+                          />
+                        </>
+                      ) : (
+                        <AttributeValueControl
+                          meta={categoryById?.get(row.id)}
+                          valueName={row.value_name}
+                          valueId={row.value_id}
                           disabled={disabled}
-                          onClick={() => {
-                            onChange(rows.filter((_, i) => i !== index));
-                            onSelectedIndexesChange(removeIndex(selectedIndexes, index));
+                          placeholder={displayName}
+                          onChange={(value_name, value_id) => {
+                            const next = [...rows];
+                            const updated: ListingFormAttribute = { ...row, value_name };
+                            if (value_id) updated.value_id = value_id;
+                            else delete updated.value_id;
+                            next[index] = updated;
+                            onChange(next);
                           }}
-                          title="Remover"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </Button>
-                      </div>
+                        />
+                      )}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-9 w-9 p-0 text-destructive hover:text-destructive flex-shrink-0"
+                        disabled={disabled}
+                        onClick={() => onChange(rows.filter((_, i) => i !== index))}
+                        title="Remover"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
                     </div>
                   </div>
                 );
@@ -455,35 +273,20 @@ export function TemplatePayloadEditor({
   form,
   onChange,
   disabled,
-  selection,
-  onSelectionChange,
   categoryAttributes,
 }: Props) {
   const selectCls =
     "w-full bg-input border border-border text-sm rounded-lg px-3 h-9 text-foreground focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-60";
 
   const patch = (partial: Partial<EditableTemplateForm>) => onChange({ ...form, ...partial });
-  const fieldOn = (field: TemplateScalarField) => selection.fields.includes(field);
-  const toggleField = (field: TemplateScalarField, checked: boolean) => {
-    const fields = checked
-      ? selection.fields.includes(field)
-        ? selection.fields
-        : [...selection.fields, field]
-      : selection.fields.filter((f) => f !== field);
-    onSelectionChange({ ...selection, fields });
-  };
   const categoryById = new Map((categoryAttributes ?? []).map((attr) => [attr.id, attr]));
 
   return (
     <div className="space-y-5">
-      <div className={cn("space-y-1.5", !fieldOn("title") && "opacity-55")}>
-        <FieldCheck
-          checked={fieldOn("title")}
-          onCheckedChange={(checked) => toggleField("title", checked)}
-          disabled={disabled}
-        >
+      <div className="space-y-1.5">
+        <Label>
           Título <span className="text-destructive">*</span>
-        </FieldCheck>
+        </Label>
         <Input
           value={form.title}
           onChange={(e) => patch({ title: e.target.value })}
@@ -492,14 +295,8 @@ export function TemplatePayloadEditor({
         />
       </div>
 
-      <div className={cn("space-y-1.5", !fieldOn("familyName") && "opacity-55")}>
-        <FieldCheck
-          checked={fieldOn("familyName")}
-          onCheckedChange={(checked) => toggleField("familyName", checked)}
-          disabled={disabled}
-        >
-          Nome da família
-        </FieldCheck>
+      <div className="space-y-1.5">
+        <Label>Nome da família</Label>
         <Input
           value={form.familyName}
           onChange={(e) => patch({ familyName: e.target.value })}
@@ -509,14 +306,8 @@ export function TemplatePayloadEditor({
         />
       </div>
 
-      <div className={cn("space-y-1.5", !fieldOn("pictures") && "opacity-55")}>
-        <FieldCheck
-          checked={fieldOn("pictures")}
-          onCheckedChange={(checked) => toggleField("pictures", checked)}
-          disabled={disabled}
-        >
-          Fotos (URLs públicas)
-        </FieldCheck>
+      <div className="space-y-1.5">
+        <Label>Fotos (URLs públicas)</Label>
         <div className="flex gap-2 overflow-x-auto pb-1 mb-2">
           {form.pictureSources.map((url, i) =>
             url.trim() ? (
@@ -583,14 +374,10 @@ export function TemplatePayloadEditor({
       </div>
 
       <div className="grid grid-cols-2 gap-4">
-        <div className={cn("space-y-1.5", !fieldOn("price") && "opacity-55")}>
-          <FieldCheck
-            checked={fieldOn("price")}
-            onCheckedChange={(checked) => toggleField("price", checked)}
-            disabled={disabled}
-          >
+        <div className="space-y-1.5">
+          <Label>
             Preço (R$) <span className="text-destructive">*</span>
-          </FieldCheck>
+          </Label>
           <Input
             type="number"
             min={0}
@@ -601,10 +388,10 @@ export function TemplatePayloadEditor({
             disabled={disabled}
           />
         </div>
-        <div className="space-y-1.5 opacity-55">
-          <FieldCheck locked>
+        <div className="space-y-1.5">
+          <Label>
             Estoque <span className="text-destructive">*</span>
-          </FieldCheck>
+          </Label>
           <Input
             type="number"
             min={0}
@@ -614,21 +401,14 @@ export function TemplatePayloadEditor({
             disabled={disabled}
           />
           <p className="text-[11px] text-muted-foreground leading-snug">
-            Usado só ao <strong>publicar um anúncio novo</strong>. O espelhamento nunca altera
-            estoque.
+            Usado ao <strong>publicar um anúncio novo</strong>.
           </p>
         </div>
       </div>
 
       <div className="grid grid-cols-2 gap-4">
-        <div className={cn("space-y-1.5", !fieldOn("condition") && "opacity-55")}>
-          <FieldCheck
-            checked={fieldOn("condition")}
-            onCheckedChange={(checked) => toggleField("condition", checked)}
-            disabled={disabled}
-          >
-            Condição
-          </FieldCheck>
+        <div className="space-y-1.5">
+          <Label>Condição</Label>
           <select
             value={form.condition}
             onChange={(e) => patch({ condition: e.target.value as "new" | "used" })}
@@ -642,14 +422,8 @@ export function TemplatePayloadEditor({
             ))}
           </select>
         </div>
-        <div className={cn("space-y-1.5", !fieldOn("listingTypeId") && "opacity-55")}>
-          <FieldCheck
-            checked={fieldOn("listingTypeId")}
-            onCheckedChange={(checked) => toggleField("listingTypeId", checked)}
-            disabled={disabled}
-          >
-            Tipo de anúncio
-          </FieldCheck>
+        <div className="space-y-1.5">
+          <Label>Tipo de anúncio</Label>
           <select
             value={form.listingTypeId}
             onChange={(e) => patch({ listingTypeId: e.target.value })}
@@ -668,14 +442,8 @@ export function TemplatePayloadEditor({
         </div>
       </div>
 
-      <div className={cn("space-y-1.5", !fieldOn("categoryId") && "opacity-55")}>
-        <FieldCheck
-          checked={fieldOn("categoryId")}
-          onCheckedChange={(checked) => toggleField("categoryId", checked)}
-          disabled={disabled}
-        >
-          Categoria (ID)
-        </FieldCheck>
+      <div className="space-y-1.5">
+        <Label>Categoria (ID)</Label>
         <Input
           value={form.categoryId}
           onChange={(e) => patch({ categoryId: e.target.value })}
@@ -684,14 +452,8 @@ export function TemplatePayloadEditor({
         />
       </div>
 
-      <div className={cn("space-y-1.5", !fieldOn("videoId") && "opacity-55")}>
-        <FieldCheck
-          checked={fieldOn("videoId")}
-          onCheckedChange={(checked) => toggleField("videoId", checked)}
-          disabled={disabled}
-        >
-          Video Clip (ID)
-        </FieldCheck>
+      <div className="space-y-1.5">
+        <Label>Video Clip (ID)</Label>
         <Input
           value={form.videoId}
           onChange={(e) => patch({ videoId: e.target.value })}
@@ -705,14 +467,8 @@ export function TemplatePayloadEditor({
         </p>
       </div>
 
-      <div className={cn("space-y-1.5", !fieldOn("description") && "opacity-55")}>
-        <FieldCheck
-          checked={fieldOn("description")}
-          onCheckedChange={(checked) => toggleField("description", checked)}
-          disabled={disabled}
-        >
-          Descrição
-        </FieldCheck>
+      <div className="space-y-1.5">
+        <Label>Descrição</Label>
         <textarea
           value={form.description}
           onChange={(e) => patch({ description: e.target.value })}
@@ -729,16 +485,12 @@ export function TemplatePayloadEditor({
           onChange={(attributes) => patch({ attributes })}
           disabled={disabled}
           idPlaceholder="ID (ex.: BRAND)"
-          selectedIndexes={selection.attributeIndexes}
-          onSelectedIndexesChange={(attributeIndexes) =>
-            onSelectionChange({ ...selection, attributeIndexes })
-          }
           categoryById={categoryById}
         />
         <p className="text-[11px] text-muted-foreground mt-2 leading-snug">
           A lista vem da categoria do ML (principais e secundárias), inclusive campos ainda vazios
-          (tipo de uso, bolsos, à prova d&apos;água, etc.). Só as linhas com checkbox marcada são
-          espelhadas. Sincronize o modelo de novo para atualizar esta lista.
+          (tipo de uso, bolsos, à prova d&apos;água, etc.). Sincronize o modelo de novo para
+          atualizar esta lista.
         </p>
       </div>
 
@@ -749,14 +501,10 @@ export function TemplatePayloadEditor({
           onChange={(saleTerms) => patch({ saleTerms })}
           disabled={disabled}
           idPlaceholder="ID (ex.: WARRANTY_TYPE)"
-          selectedIndexes={selection.saleTermIndexes}
-          onSelectedIndexesChange={(saleTermIndexes) =>
-            onSelectionChange({ ...selection, saleTermIndexes })
-          }
         />
         <p className="text-[11px] text-muted-foreground mt-2 leading-snug">
-          Marque só os termos a espelhar (garantia/prazo).{" "}
-          <span className="font-mono">PURCHASE_MAX_QUANTITY</span> o ML costuma rejeitar.
+          Garantia e prazo. <span className="font-mono">PURCHASE_MAX_QUANTITY</span> o ML costuma
+          rejeitar.
         </p>
       </div>
     </div>
