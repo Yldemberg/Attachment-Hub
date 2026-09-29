@@ -4,7 +4,7 @@ import {
   productsTable,
   accountsTable,
 } from "@workspace/db/schema";
-import { and, desc, eq, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { ml, type MlItem, type MlVariation, type MlAttributeRow, itemIsMlFull } from "./mercadolivre";
 import {
   getMlItemDescription,
@@ -36,6 +36,8 @@ function escapeIlikePattern(token: string): string {
 
 export type ListingTemplatePayload = {
   title: string;
+  /** Mercado Livre family_id: agrupa as variações (anúncios) da mesma família. */
+  familyId?: string;
   familyName?: string;
   categoryId: string;
   price: number;
@@ -319,8 +321,12 @@ export async function buildTemplatePayloadFromMlItem(
   const variations = mapVariations(item.variations);
   const attributes = await resolveTemplateAttributes(accountId, item);
 
+  const familyId =
+    item.family_id != null && String(item.family_id).trim() ? String(item.family_id).trim() : undefined;
+
   return {
     title,
+    ...(familyId ? { familyId } : {}),
     familyName: item.family_name?.trim() || title,
     categoryId: item.category_id,
     price: item.price,
@@ -720,6 +726,257 @@ export async function getListingTemplateForUser(userId: string, templateId: stri
     .where(and(eq(listingTemplatesTable.id, templateId), eq(listingTemplatesTable.userId, userId)))
     .limit(1);
   return row ?? null;
+}
+
+export type ListingTemplateFamilyMember = {
+  templateId: string | null;
+  productId: string | null;
+  mlItemId: string;
+  name: string;
+  sku: string | null;
+  thumbnail: string | null;
+  isCurrent: boolean;
+  isCatalog: boolean;
+  isFull: boolean;
+};
+
+export type ListingTemplateFamily = {
+  familyId: string | null;
+  familyName: string | null;
+  members: ListingTemplateFamilyMember[];
+};
+
+type MlFamilyPayload = {
+  family_id?: string | number | null;
+  id?: string | number | null;
+  name?: string | null;
+  family_name?: string | null;
+  user_products_ids?: string[] | null;
+  user_products?: Array<{ id?: string | null; user_product_id?: string | null }> | null;
+};
+
+type MlUserProductFamily = {
+  family_id?: string | number | null;
+  family_name?: string | null;
+};
+
+type MlItemIdSearch = {
+  results?: string[];
+  paging?: { total?: number; limit?: number; offset?: number };
+};
+
+function siteIdFromMlItemId(itemId: string): string {
+  const site = itemId.slice(0, 3).toUpperCase();
+  return /^ML[A-Z]$/.test(site) ? site : "MLB";
+}
+
+function payloadFamilyMeta(payload: unknown): { familyId: string; familyName: string } {
+  const row = payload as { familyId?: unknown; familyName?: unknown } | null;
+  const familyId = row && typeof row.familyId === "string" ? row.familyId.trim() : "";
+  const familyName = row && typeof row.familyName === "string" ? row.familyName.trim() : "";
+  return { familyId, familyName };
+}
+
+function collectUserProductIds(family: MlFamilyPayload): string[] {
+  const fromList = (family.user_products_ids ?? []).map((id) => id.trim()).filter(Boolean);
+  const fromObjects = (family.user_products ?? [])
+    .map((row) => (row.id ?? row.user_product_id ?? "").trim())
+    .filter(Boolean);
+  return [...new Set([...fromList, ...fromObjects])];
+}
+
+async function searchItemIdsByUserProducts(
+  accountId: string,
+  sellerId: string,
+  userProductIds: string[],
+): Promise<string[]> {
+  const found = new Set<string>();
+  const chunkSize = 15;
+  for (let i = 0; i < userProductIds.length; i += chunkSize) {
+    const chunk = userProductIds.slice(i, i + chunkSize);
+    let offset = 0;
+    for (let page = 0; page < 8; page++) {
+      const path =
+        `/users/${encodeURIComponent(sellerId)}/items/search` +
+        `?user_product_id=${chunk.join(",")}` +
+        `&status=active,paused,under_review,inactive&limit=50&offset=${offset}`;
+      const search = await ml.get<MlItemIdSearch>(accountId, path);
+      const ids = search.results ?? [];
+      for (const id of ids) {
+        if (id) found.add(id);
+      }
+      const total = search.paging?.total ?? ids.length;
+      offset += ids.length || 50;
+      if (ids.length === 0 || offset >= total) break;
+    }
+  }
+  return [...found];
+}
+
+async function resolveFamilyListingIds(
+  accountId: string,
+  sellerId: string | null,
+  item: MlItemForTemplate,
+): Promise<{ familyId: string | null; familyName: string | null; itemIds: string[] }> {
+  let familyId =
+    item.family_id != null && String(item.family_id).trim() ? String(item.family_id).trim() : null;
+  let familyName = item.family_name?.trim() || null;
+  const itemIds = new Set<string>([item.id]);
+
+  if (!familyId && item.user_product_id) {
+    try {
+      const up = await ml.get<MlUserProductFamily>(
+        accountId,
+        `/user-products/${encodeURIComponent(item.user_product_id)}`,
+      );
+      if (up.family_id != null && String(up.family_id).trim()) familyId = String(up.family_id).trim();
+      if (!familyName && up.family_name?.trim()) familyName = up.family_name.trim();
+    } catch (err) {
+      logger.warn(
+        { err, accountId, userProductId: item.user_product_id },
+        "Listing template family: user product lookup failed",
+      );
+    }
+  }
+
+  if (!familyId || !sellerId) {
+    return { familyId, familyName, itemIds: [...itemIds] };
+  }
+
+  try {
+    const siteId = siteIdFromMlItemId(item.id);
+    const family = await ml.get<MlFamilyPayload>(
+      accountId,
+      `/sites/${siteId}/user-products-families/${encodeURIComponent(familyId)}`,
+    );
+    if (!familyName) familyName = family.family_name?.trim() || family.name?.trim() || null;
+    const upIds = collectUserProductIds(family);
+    if (upIds.length > 0) {
+      const ids = await searchItemIdsByUserProducts(accountId, sellerId, upIds);
+      for (const id of ids) itemIds.add(id);
+    }
+  } catch (err) {
+    logger.warn({ err, accountId, familyId }, "Listing template family: family lookup failed");
+  }
+
+  return { familyId, familyName, itemIds: [...itemIds] };
+}
+
+export async function listListingTemplateFamily(
+  userId: string,
+  templateId: string,
+): Promise<ListingTemplateFamily | null> {
+  const found = await getListingTemplateForUser(userId, templateId);
+  if (!found) return null;
+
+  const template = found.template;
+  const accountId = template.sourceAccountId;
+  const currentMlItemId = template.sourceMlItemId;
+  const stored = payloadFamilyMeta(template.payloadJson);
+
+  let familyId = stored.familyId || null;
+  let familyName = stored.familyName || null;
+  const itemIds = new Set<string>([currentMlItemId]);
+
+  if (accountId) {
+    try {
+      const db = getDb();
+      const [account] = await db
+        .select({ mlUserId: accountsTable.mlUserId })
+        .from(accountsTable)
+        .where(eq(accountsTable.id, accountId))
+        .limit(1);
+      const item = await fetchMlItemForTemplate(accountId, currentMlItemId);
+      const resolved = await resolveFamilyListingIds(accountId, account?.mlUserId ?? null, item);
+      if (resolved.familyId) familyId = resolved.familyId;
+      if (resolved.familyName) familyName = resolved.familyName;
+      for (const id of resolved.itemIds) itemIds.add(id);
+    } catch (err) {
+      logger.warn(
+        { err, templateId, mlItemId: currentMlItemId },
+        "Listing template family: source item lookup failed",
+      );
+    }
+  }
+
+  const db = getDb();
+  const templateRows = accountId
+    ? await db
+        .select({
+          id: listingTemplatesTable.id,
+          sourceMlItemId: listingTemplatesTable.sourceMlItemId,
+          sourceProductId: listingTemplatesTable.sourceProductId,
+          name: listingTemplatesTable.name,
+          thumbnail: listingTemplatesTable.thumbnail,
+          isCatalog: listingTemplatesTable.isCatalog,
+          isFull: listingTemplatesTable.isFull,
+          payloadJson: listingTemplatesTable.payloadJson,
+          sku: productsTable.sku,
+        })
+        .from(listingTemplatesTable)
+        .leftJoin(productsTable, eq(listingTemplatesTable.sourceProductId, productsTable.id))
+        .where(
+          and(eq(listingTemplatesTable.userId, userId), eq(listingTemplatesTable.sourceAccountId, accountId)),
+        )
+    : [];
+
+  if (itemIds.size <= 1 && (familyId || familyName)) {
+    const wantedName = familyName?.toLowerCase() ?? "";
+    for (const row of templateRows) {
+      const meta = payloadFamilyMeta(row.payloadJson);
+      const sameId = !!familyId && meta.familyId === familyId;
+      const sameName = !!wantedName && meta.familyName.toLowerCase() === wantedName;
+      if (sameId || sameName) itemIds.add(row.sourceMlItemId);
+    }
+  }
+
+  const ids = [...itemIds];
+  const productRows =
+    accountId && ids.length > 0
+      ? await db
+          .select({
+            id: productsTable.id,
+            mlItemId: productsTable.mlItemId,
+            title: productsTable.title,
+            sku: productsTable.sku,
+            thumbnail: productsTable.thumbnail,
+            catalogListing: productsTable.catalogListing,
+            isFull: productsTable.isFull,
+          })
+          .from(productsTable)
+          .where(and(eq(productsTable.accountId, accountId), inArray(productsTable.mlItemId, ids)))
+      : [];
+
+  const templateByItem = new Map(templateRows.map((row) => [row.sourceMlItemId, row]));
+  const productByItem = new Map(
+    productRows.filter((row) => row.mlItemId).map((row) => [row.mlItemId as string, row]),
+  );
+
+  const members: ListingTemplateFamilyMember[] = [];
+  for (const mlItemId of ids) {
+    const sibling = templateByItem.get(mlItemId);
+    const product = productByItem.get(mlItemId);
+    const isCurrent = mlItemId === currentMlItemId;
+    if (!sibling && !product && !isCurrent) continue;
+    members.push({
+      templateId: sibling?.id ?? (isCurrent ? template.id : null),
+      productId: sibling?.sourceProductId ?? product?.id ?? (isCurrent ? template.sourceProductId : null),
+      mlItemId,
+      name: sibling?.name ?? product?.title ?? (isCurrent ? template.name : mlItemId),
+      sku: sibling?.sku ?? product?.sku ?? (isCurrent ? found.sku : null),
+      thumbnail: sibling?.thumbnail ?? product?.thumbnail ?? (isCurrent ? template.thumbnail : null),
+      isCurrent,
+      isCatalog: sibling?.isCatalog ?? product?.catalogListing ?? (isCurrent ? template.isCatalog : false),
+      isFull: sibling?.isFull ?? product?.isFull ?? (isCurrent ? template.isFull : false),
+    });
+  }
+
+  members.sort((a, b) => {
+    if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+    return a.name.localeCompare(b.name, "pt");
+  });
+
+  return { familyId, familyName, members };
 }
 
 export async function deleteListingTemplateForUser(userId: string, templateId: string): Promise<boolean> {

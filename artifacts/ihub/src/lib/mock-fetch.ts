@@ -67,6 +67,105 @@ type DemoProduct = (typeof DEMO_PRODUCTS)[number];
 let _mockQuestions: DemoQuestion[] = DEMO_QUESTIONS.map((q) => ({ ...q }));
 let _mockNotifications: DemoNotification[] = DEMO_NOTIFICATIONS.map((n) => ({ ...n }));
 let _mockProducts: DemoProduct[] = DEMO_PRODUCTS.map((p) => ({ ...p }));
+
+const DEMO_LISTING_TEMPLATES = [
+  {
+    id: "tpl-fam-1",
+    userId: "demo-user",
+    sourceAccountId: "demo-account-1",
+    sourceProductId: "demo-fam-1",
+    sourceMlItemId: "MLB6993113104",
+    sku: "BolsaLofre",
+    name: "Bolsa Mala Esportiva Academia Viagem Fitness Feminina Bordo Preto",
+    thumbnail: "https://picsum.photos/seed/bag1/200/200",
+    categoryId: "MLB1234",
+    listingTypeId: "gold_special",
+    condition: "new",
+    sourceStatus: "active",
+    isFull: false,
+    isCatalog: false,
+    hasVariations: false,
+    lastSyncedAt: "2026-09-29T12:00:00.000Z",
+    createdAt: "2026-09-01T12:00:00.000Z",
+    updatedAt: "2026-09-29T12:00:00.000Z",
+    payload: {
+      title: "Bolsa Mala Esportiva Academia Viagem Fitness Feminina Bordo Preto",
+      familyId: "8291148670376399",
+      familyName: "Bolsa Mala Esportiva Academia",
+      categoryId: "MLB1234",
+      price: 59.61,
+      availableQuantity: 5,
+      condition: "new" as const,
+      listingTypeId: "gold_special",
+      pictureSources: ["https://picsum.photos/seed/bag1/200/200"],
+      attributes: [],
+    },
+  },
+  {
+    id: "tpl-fam-2",
+    userId: "demo-user",
+    sourceAccountId: "demo-account-1",
+    sourceProductId: "demo-fam-2",
+    sourceMlItemId: "MLB5015715957",
+    sku: "BolsaLofre",
+    name: "Bolsa Academia Mala Mão Viagem Transversal Preto",
+    thumbnail: "https://picsum.photos/seed/bag2/200/200",
+    categoryId: "MLB1234",
+    listingTypeId: "gold_special",
+    condition: "new",
+    sourceStatus: "active",
+    isFull: false,
+    isCatalog: false,
+    hasVariations: false,
+    lastSyncedAt: "2026-09-29T12:00:00.000Z",
+    createdAt: "2026-09-01T12:00:00.000Z",
+    updatedAt: "2026-09-29T12:00:00.000Z",
+    payload: {
+      title: "Bolsa Academia Mala Mão Viagem Transversal Preto",
+      familyId: "8291148670376399",
+      familyName: "Bolsa Mala Esportiva Academia",
+      categoryId: "MLB1234",
+      price: 80.97,
+      availableQuantity: 5,
+      condition: "new" as const,
+      listingTypeId: "gold_special",
+      pictureSources: ["https://picsum.photos/seed/bag2/200/200"],
+      attributes: [],
+    },
+  },
+  {
+    id: "tpl-fam-3",
+    userId: "demo-user",
+    sourceAccountId: "demo-account-1",
+    sourceProductId: "demo-fam-3",
+    sourceMlItemId: "MLB5773290942",
+    sku: "BolsaLofre",
+    name: "Bolsa Academia Mala Mão Transversal Rosa",
+    thumbnail: "https://picsum.photos/seed/bag3/200/200",
+    categoryId: "MLB1234",
+    listingTypeId: "gold_special",
+    condition: "new",
+    sourceStatus: "paused",
+    isFull: false,
+    isCatalog: false,
+    hasVariations: false,
+    lastSyncedAt: "2026-09-29T12:00:00.000Z",
+    createdAt: "2026-09-01T12:00:00.000Z",
+    updatedAt: "2026-09-29T12:00:00.000Z",
+    payload: {
+      title: "Bolsa Academia Mala Mão Transversal Rosa",
+      familyId: "8291148670376399",
+      familyName: "Bolsa Mala Esportiva Academia",
+      categoryId: "MLB1234",
+      price: 80.97,
+      availableQuantity: 0,
+      condition: "new" as const,
+      listingTypeId: "gold_special",
+      pictureSources: ["https://picsum.photos/seed/bag3/200/200"],
+      attributes: [],
+    },
+  },
+];
 /** Estoque mandatário demo por SKU */
 let _mockMandateQty: Record<string, number> = {};
 /** Imposto / preço de compra demo por SKU */
@@ -901,6 +1000,70 @@ export function installMockFetch(): void {
       }
       _mockSkuFinancials[sku] = { taxPercent, purchasePrice };
       return jsonResponse({ sku, taxPercent, purchasePrice });
+    }
+
+    if (path.match(/^\/products\/categories\/[^/]+\/attributes$/)) {
+      return jsonResponse({ data: [] });
+    }
+
+    if (path === "/listing-templates" && method === "GET") {
+      const rows = DEMO_LISTING_TEMPLATES.map((template) => {
+        const { payload: _payload, ...summary } = template;
+        return summary;
+      });
+      const search = (params.get("search") ?? "").trim().toLowerCase();
+      const filtered = search
+        ? rows.filter((row) => `${row.name} ${row.sourceMlItemId} ${row.sku ?? ""}`.toLowerCase().includes(search))
+        : rows;
+      return jsonResponse(paginate(filtered, page, limit));
+    }
+
+    const familyMatch = path.match(/^\/listing-templates\/([^/]+)\/family$/);
+    if (familyMatch && method === "GET") {
+      const current = DEMO_LISTING_TEMPLATES.find((template) => template.id === familyMatch[1]);
+      if (!current) return jsonResponse({ error: { code: "NOT_FOUND", message: "Modelo não encontrado" } }, 404);
+      const members = DEMO_LISTING_TEMPLATES.filter(
+        (template) => template.payload.familyId === current.payload.familyId,
+      ).map((template) => ({
+        templateId: template.id,
+        productId: template.sourceProductId,
+        mlItemId: template.sourceMlItemId,
+        name: template.name,
+        sku: template.sku,
+        thumbnail: template.thumbnail,
+        isCurrent: template.id === current.id,
+        isCatalog: template.isCatalog,
+        isFull: template.isFull,
+      }));
+      return jsonResponse({
+        data: {
+          familyId: current.payload.familyId ?? null,
+          familyName: current.payload.familyName ?? null,
+          members,
+        },
+      });
+    }
+
+    const publishMatch = path.match(/^\/listing-templates\/([^/]+)\/publish$/);
+    if (publishMatch && method === "POST") {
+      const current = DEMO_LISTING_TEMPLATES.find((template) => template.id === publishMatch[1]);
+      if (!current) return jsonResponse({ error: { code: "NOT_FOUND", message: "Modelo não encontrado" } }, 404);
+      return jsonResponse(
+        { data: { productId: `demo-pub-${current.id}`, mlItemId: `MLB9${current.sourceMlItemId.slice(-6)}` } },
+        201,
+      );
+    }
+
+    const templateMatch = path.match(/^\/listing-templates\/([^/]+)$/);
+    if (templateMatch && method === "GET") {
+      const current = DEMO_LISTING_TEMPLATES.find((template) => template.id === templateMatch[1]);
+      if (!current) return jsonResponse({ error: { code: "NOT_FOUND", message: "Modelo não encontrado" } }, 404);
+      return jsonResponse({
+        data: {
+          ...current,
+          skuTargets: { total: 1, full: 0, traditional: 1, closed: 0 },
+        },
+      });
     }
 
     if (path === "/healthz") {

@@ -9,6 +9,7 @@ import {
   deleteListingTemplateForUser,
   getListingTemplateForUser,
   hydrateListingTemplatePayloadForDisplay,
+  listListingTemplateFamily,
   listListingTemplatesForUser,
   publishListingTemplate,
   propagateListingTemplate,
@@ -126,6 +127,20 @@ router.post("/listing-templates/from-product/:productId", ...auth, async (req, r
     req.log.error({ err }, "Failed to save product as listing template");
     const message = err instanceof Error ? err.message : "Internal server error";
     res.status(502).json({ error: { code: "ML_ERROR", message } });
+  }
+});
+
+router.get("/listing-templates/:id/family", ...auth, async (req, res) => {
+  try {
+    const family = await listListingTemplateFamily(req.user!.id, req.params.id as string);
+    if (!family) {
+      res.status(404).json({ error: { code: "NOT_FOUND", message: "Listing template not found" } });
+      return;
+    }
+    res.json({ data: family });
+  } catch (err) {
+    req.log.error({ err }, "Failed to list listing template family");
+    res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
   }
 });
 

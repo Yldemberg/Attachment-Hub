@@ -1698,6 +1698,30 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /listing-templates/{id}/family:
+    get:
+      operationId: getListingTemplateFamily
+      tags: [listing-templates]
+      summary: Variações da mesma família do modelo
+      description: >
+        Lista os anúncios da mesma família no Mercado Livre (family_id), para publicar
+        só algumas variações. Não publica nada.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdParam"
+      responses:
+        "200":
+          description: Família e variações conhecidas
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListingTemplateFamilyResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /listing-templates/{id}/publish:
     post:
       operationId: publishListingTemplate
@@ -5035,6 +5059,52 @@ components:
               type: integer
           required: [page, limit, total, totalPages]
       required: [data, pagination]
+
+    ListingTemplateFamilyMember:
+      type: object
+      properties:
+        templateId:
+          type: string
+          nullable: true
+        productId:
+          type: string
+          nullable: true
+        mlItemId:
+          type: string
+        name:
+          type: string
+        sku:
+          type: string
+          nullable: true
+        thumbnail:
+          type: string
+          nullable: true
+        isCurrent:
+          type: boolean
+        isCatalog:
+          type: boolean
+        isFull:
+          type: boolean
+      required: [mlItemId, name, isCurrent, isCatalog, isFull]
+
+    ListingTemplateFamilyResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            familyId:
+              type: string
+              nullable: true
+            familyName:
+              type: string
+              nullable: true
+            members:
+              type: array
+              items:
+                $ref: "#/components/schemas/ListingTemplateFamilyMember"
+          required: [members]
+      required: [data]
 
     PublishListingTemplateRequest:
       type: object

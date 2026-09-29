@@ -28,6 +28,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { type PublishedListingRef } from "./components/PublishTemplateDialog";
+import { PublishFamilyDialog } from "./components/PublishFamilyDialog";
 import {
   TemplatePayloadEditor,
   formToPublishOverrides,
@@ -69,6 +70,7 @@ export default function ListingTemplateDetail() {
   const [form, setForm] = useState<EditableTemplateForm | null>(null);
   const [formReadyForId, setFormReadyForId] = useState<string | null>(null);
   const [publishedListings, setPublishedListings] = useState<PublishedListingRef[]>([]);
+  const [familyOpen, setFamilyOpen] = useState(false);
 
   const { data, isLoading, isError } = useGetListingTemplate(id, {
     query: { queryKey: getGetListingTemplateQueryKey(id), enabled: !!id },
@@ -404,7 +406,7 @@ export default function ListingTemplateDetail() {
       <div className="sticky bottom-0 border-t border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 px-4 py-3">
         <div className="max-w-2xl mx-auto flex flex-col sm:flex-row sm:items-end gap-3">
           <div className="flex-1 space-y-1.5">
-            <Label className="text-xs">Conta de destino (novo anúncio)</Label>
+            <Label className="text-xs">Conta de destino desta variação</Label>
             <select
               value={targetAccountId}
               onChange={(e) => setTargetAccountId(e.target.value)}
@@ -423,16 +425,41 @@ export default function ListingTemplateDetail() {
               )}
             </select>
           </div>
-          <Button
-            className="gap-1 sm:min-w-[180px]"
-            disabled={isBusy || !!blocked || !targetAccountId}
-            onClick={handlePublish}
-          >
-            {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-            {lastPublished ? "Publicar outro" : "Publicar anúncio"}
-          </Button>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Button
+              variant="outline"
+              className="gap-1"
+              disabled={isBusy || !!blocked}
+              title="Escolher quais variações da família publicar"
+              onClick={() => setFamilyOpen(true)}
+            >
+              Publicar família
+            </Button>
+            <Button
+              className="gap-1 sm:min-w-[200px]"
+              disabled={isBusy || !!blocked || !targetAccountId}
+              title="Cria um anúncio novo só com esta variação"
+              onClick={handlePublish}
+            >
+              {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+              {lastPublished ? "Publicar esta de novo" : "Publicar esta variação"}
+            </Button>
+          </div>
         </div>
       </div>
+
+      <PublishFamilyDialog
+        open={familyOpen}
+        onOpenChange={setFamilyOpen}
+        templateId={template.id}
+        accounts={accounts}
+        sourceAccountId={template.sourceAccountId}
+        defaultAccountId={targetAccountId}
+        form={form}
+        onPublished={() => {
+          queryClient.invalidateQueries({ queryKey: getListProductsQueryKey({}) });
+        }}
+      />
 
       <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
         <AlertDialogContent>
