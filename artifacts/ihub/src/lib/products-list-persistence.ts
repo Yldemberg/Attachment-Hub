@@ -5,6 +5,8 @@ export const PRODUCTS_LIST_UI_KEY = "ihub-products-list-ui";
 export const ROWS_OPTIONS = [10, 20, 50] as const;
 export type RowsOption = (typeof ROWS_OPTIONS)[number];
 
+export type ProductsListView = "cards" | "variations";
+
 export type ProductsListFiltersPersisted = {
   v: 1;
   page: number;
@@ -12,8 +14,13 @@ export type ProductsListFiltersPersisted = {
   search: string;
   listingFilter: string;
   accountId: string;
+  view: ProductsListView;
   scrollTop: number;
 };
+
+function normalizeView(value: unknown): ProductsListView {
+  return value === "variations" ? "variations" : "cards";
+}
 
 function normalizeLimit(n: unknown): RowsOption {
   return ROWS_OPTIONS.includes(n as RowsOption) ? (n as RowsOption) : 10;
@@ -34,6 +41,7 @@ export function parseStoredProductsListUi(): Omit<ProductsListFiltersPersisted, 
       search: typeof o.search === "string" ? o.search : "",
       listingFilter: typeof o.listingFilter === "string" ? o.listingFilter : "all",
       accountId: typeof o.accountId === "string" ? o.accountId : "all",
+      view: normalizeView(o.view),
       scrollTop:
         typeof o.scrollTop === "number" && Number.isFinite(o.scrollTop) ? Math.max(0, o.scrollTop) : 0,
     };
@@ -58,6 +66,7 @@ const Q_LIMIT = "limit";
 const Q_SEARCH = "q";
 const Q_LISTING = "listing";
 const Q_ACCOUNT = "account";
+const Q_VIEW = "view";
 
 /** Query string atual (sem `?`) → fragmentos opcionais de estado. */
 export function parseProductsListUrl(search: string): Partial<
@@ -82,6 +91,8 @@ export function parseProductsListUrl(search: string): Partial<
   if (listing != null && listing !== "") partial.listingFilter = listing;
   const acc = sp.get(Q_ACCOUNT);
   if (acc != null && acc !== "") partial.accountId = acc;
+  const view = sp.get(Q_VIEW);
+  if (view === "variations" || view === "cards") partial.view = view;
   return partial;
 }
 
@@ -93,6 +104,7 @@ export function serializeProductsListFilters(filters: Omit<ProductsListFiltersPe
   if (qTrim) sp.set(Q_SEARCH, qTrim);
   if (filters.listingFilter !== "all") sp.set(Q_LISTING, filters.listingFilter);
   if (filters.accountId !== "all") sp.set(Q_ACCOUNT, filters.accountId);
+  if (filters.view === "variations") sp.set(Q_VIEW, "variations");
   return sp.toString();
 }
 
@@ -121,6 +133,7 @@ export type InitialProductsListBootstrap = {
   search: string;
   listingFilter: string;
   accountId: string;
+  view: ProductsListView;
   /** null = não restaurar scroll (sem snapshot salvo). */
   pendingScrollRestore: number | null;
 };
@@ -134,6 +147,7 @@ export function getInitialProductsListState(): InitialProductsListBootstrap {
       search: "",
       listingFilter: "all",
       accountId: "all",
+      view: "cards",
       pendingScrollRestore: null,
     };
   }
@@ -149,6 +163,7 @@ export function getInitialProductsListState(): InitialProductsListBootstrap {
     search: urlParts.search ?? stored?.search ?? "",
     listingFilter: urlParts.listingFilter ?? stored?.listingFilter ?? "all",
     accountId: urlParts.accountId ?? stored?.accountId ?? "all",
+    view: urlParts.view ?? stored?.view ?? "cards",
     pendingScrollRestore: stored !== null ? stored.scrollTop : null,
   };
 }

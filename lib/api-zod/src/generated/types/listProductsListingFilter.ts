@@ -19,4 +19,5 @@ export const ListProductsListingFilter = {
   cross: "cross",
   promo: "promo",
   catalog: "catalog",
+  with_variations: "with_variations",
 } as const;

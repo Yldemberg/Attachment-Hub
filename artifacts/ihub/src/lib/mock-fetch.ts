@@ -388,6 +388,11 @@ export function installMockFetch(): void {
               p.logisticType === "xd_drop_off" ||
               (p.logisticType ?? "").includes("cross_docking")),
         );
+      } else if (listingFilter === "with_variations") {
+        filtered = filtered.filter((p) => {
+          const variations = (p as { variationsJson?: unknown }).variationsJson;
+          return Array.isArray(variations) && variations.length > 0;
+        });
       } else if (listingFilter === "promo") {
         filtered = filtered.filter((p) => {
           const ra = p.regularAmount;

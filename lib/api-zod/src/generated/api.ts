@@ -245,10 +245,11 @@ export const ListProductsQueryParams = zod.object({
       "cross",
       "promo",
       "catalog",
+      "with_variations",
     ])
     .optional()
     .describe(
-      "Filtro único por status do anúncio (active, paused, closed, under_review) ou por característica (flex, full, cross, promo, catalog). Omitir para listar todos.",
+      "Filtro único por status do anúncio (active, paused, closed, under_review) ou por característica (flex, full, cross, promo, catalog, with_variations). Omitir para listar todos.",
     ),
   search: zod.coerce
     .string()

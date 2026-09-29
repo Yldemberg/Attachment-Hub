@@ -40,6 +40,8 @@ import {
   Clapperboard,
   X,
   Loader2,
+  List,
+  Layers,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -69,11 +71,13 @@ import {
 import {
   ROWS_OPTIONS,
   type RowsOption,
+  type ProductsListView,
   writeStoredProductsListUi,
   getInitialProductsListState,
   serializeProductsListFilters,
   areProductListQueriesEquivalent,
 } from "@/lib/products-list-persistence";
+import { VariationsListing, VariationsListingSkeleton } from "./components/VariationsListing";
 import { CloseListingDialog } from "./components/CloseListingDialog";
 import { DuplicateListingDialog } from "./components/DuplicateListingDialog";
 import {
@@ -105,6 +109,9 @@ interface Product {
   accountId?: string;
   /** Clip de vídeo no anúncio (GET /items → video_id), só preenchido na listagem. */
   videoId?: string | null;
+  soldQuantity?: number | null;
+  listingType?: string | null;
+  variationsJson?: unknown;
 }
 
 interface StockUpdateDialog {
@@ -537,6 +544,7 @@ export default function Products() {
     search: "",
     listingFilter: "all",
     accountId: "all",
+    view: "cards" as ProductsListView,
   });
   const pendingScrollRestoreRef = useRef<number | null>(
     listBootstrap.pendingScrollRestore,
@@ -551,6 +559,7 @@ export default function Products() {
   const [accountId, setAccountId] = useState(() => listBootstrap.accountId);
   const [page, setPage] = useState(() => listBootstrap.page);
   const [limit, setLimit] = useState<RowsOption>(() => listBootstrap.limit);
+  const [view, setView] = useState<ProductsListView>(() => listBootstrap.view);
   const [stockDialog, setStockDialog] = useState<StockUpdateDialog | null>(
     null
   );
@@ -683,6 +692,7 @@ export default function Products() {
       search,
       listingFilter,
       accountId,
+      view,
     });
     if (areProductListQueriesEquivalent(want, currentSearchStr)) return;
     if (want) {
@@ -691,7 +701,7 @@ export default function Products() {
     } else {
       setSearchParams({}, { replace: true });
     }
-  }, [page, limit, search, listingFilter, accountId, currentSearchStr, setSearchParams]);
+  }, [page, limit, search, listingFilter, accountId, view, currentSearchStr, setSearchParams]);
 
   const { data: notifData } = useListNotifications(
     { is_read: false, limit: 99 },
@@ -739,12 +749,12 @@ export default function Products() {
   }, []);
 
   useEffect(() => {
-    listFiltersRef.current = { page, limit, search, listingFilter, accountId };
-  }, [page, limit, search, listingFilter, accountId]);
+    listFiltersRef.current = { page, limit, search, listingFilter, accountId, view };
+  }, [page, limit, search, listingFilter, accountId, view]);
 
   useEffect(() => {
     return () => {
-      const { page: p, limit: l, search: q, listingFilter: lf, accountId: acc } =
+      const { page: p, limit: l, search: q, listingFilter: lf, accountId: acc, view: v } =
         listFiltersRef.current;
       writeStoredProductsListUi({
         page: p,
@@ -752,6 +762,7 @@ export default function Products() {
         search: q,
         listingFilter: lf,
         accountId: acc,
+        view: v,
         scrollTop: scrollTopSnapshotRef.current,
       });
     };
@@ -1080,7 +1091,7 @@ export default function Products() {
   return (
     <div className="h-full flex flex-col overflow-hidden bg-background">
       <div className="sticky top-0 z-10 bg-background border-b border-border flex-shrink-0 px-4 py-3 space-y-2">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h1 className="text-base font-bold text-foreground">Produtos</h1>
             <p className="text-muted-foreground text-xs">
@@ -1088,6 +1099,41 @@ export default function Products() {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <div
+              className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5"
+              role="group"
+              aria-label="Formato da lista"
+              data-testid="products-view-toggle"
+            >
+              <button
+                type="button"
+                aria-pressed={view === "cards"}
+                data-testid="view-cards"
+                onClick={() => setView("cards")}
+                className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors ${
+                  view === "cards"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <List className="size-3.5" />
+                Lista
+              </button>
+              <button
+                type="button"
+                aria-pressed={view === "variations"}
+                data-testid="view-variations"
+                onClick={() => setView("variations")}
+                className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors ${
+                  view === "variations"
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Layers className="size-3.5" />
+                Com variações
+              </button>
+            </div>
             <Link href="/products/new">
               <Button size="sm" className="h-7 text-xs gap-1">
                 <Plus className="w-3.5 h-3.5" />
@@ -1232,8 +1278,10 @@ export default function Products() {
           <select
             value={listingFilter}
             onChange={(e) => {
-              setListingFilter(e.target.value);
+              const next = e.target.value;
+              setListingFilter(next);
               setPage(1);
+              if (next === "with_variations") setView("variations");
             }}
             className={`${selectCls} min-w-[11rem]`}
             aria-label="Filtro por status ou tipo de anúncio"
@@ -1251,6 +1299,9 @@ export default function Products() {
               <option value="cross">Cross-docking</option>
               <option value="promo">Promo</option>
               <option value="catalog">Catálogo</option>
+            </optgroup>
+            <optgroup label="Estrutura">
+              <option value="with_variations">Só com variações</option>
             </optgroup>
           </select>
 
@@ -1358,11 +1409,15 @@ export default function Products() {
 
       <div ref={listScrollElRef} className="flex-1 overflow-y-auto px-4 py-3">
         {isLoading ? (
-          <div className="space-y-2">
-            {Array.from({ length: 8 }).map((_, i) => (
-              <SkeletonCard key={i} />
-            ))}
-          </div>
+          view === "variations" ? (
+            <VariationsListingSkeleton />
+          ) : (
+            <div className="space-y-2">
+              {Array.from({ length: 8 }).map((_, i) => (
+                <SkeletonCard key={i} />
+              ))}
+            </div>
+          )
         ) : products.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24">
             <Package className="w-10 h-10 text-muted-foreground/30 mb-3" />
@@ -1371,6 +1426,45 @@ export default function Products() {
               Tente ajustar os filtros ou a busca
             </p>
           </div>
+        ) : view === "variations" ? (
+          <VariationsListing
+            products={products}
+            bulkMode={bulkModeEnabled}
+            selectedIds={selectedIds}
+            onToggleSelect={toggleSelect}
+            accountNickname={(id) => (id ? accountNicknameMap[id] : null)}
+            onOpen={(id) => navigate(`/products/${id}`)}
+            onEditStock={openStockDialog}
+            onEditListing={(id) => navigate(`/products/${id}/edit`)}
+            onDuplicate={(p) => {
+              setDuplicateTargetAccountId(p.accountId ?? accounts[0]?.id ?? "");
+              setDuplicateDialog({
+                productId: p.id,
+                accountId: p.accountId ?? "",
+                title: p.title ?? p.id,
+                mlItemId: p.mlItemId,
+              });
+            }}
+            onCloseListing={(p) =>
+              setCloseDialog({
+                productId: p.id,
+                title: p.title ?? p.id,
+                mlItemId: p.mlItemId,
+              })
+            }
+            onListingStatusChange={(p, next) => {
+              if (p.status === next) return;
+              updateListingStatus({ id: p.id, data: { status: next } });
+            }}
+            statusPendingId={updatingListingStatus ? listingStatusVariables?.id ?? null : null}
+            onFlexChange={(p, enabled) => {
+              if (productOffersFlex(p) === enabled) return;
+              updateProductFlex({ id: p.id, data: { enabled } });
+            }}
+            flexPendingId={updatingFlex ? flexVariables?.id ?? null : null}
+            onSyncSku={(sku) => syncSku({ data: { sku } })}
+            syncingSkus={syncingSkus}
+          />
         ) : (
           <div className="space-y-2">
             {(() => {

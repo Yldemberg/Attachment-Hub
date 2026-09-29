@@ -89,6 +89,14 @@ export const DEMO_PRODUCTS = [
     thumbnail: "https://picsum.photos/seed/shoe1/200/200",
     permalink: "https://www.mercadolivre.com.br/tenis-nike",
     accountId: "demo-account-1",
+    listingType: "gold_pro",
+    soldQuantity: 85,
+    variationsJson: [
+      { id: 101, sku: "TNK-AIR-270-38", price: 499.9, available_quantity: 8, sold_quantity: 21, attributes: [{ name: "Cor", value: "Preto" }, { name: "Tamanho", value: "38" }] },
+      { id: 102, sku: "TNK-AIR-270-40", price: 499.9, available_quantity: 22, sold_quantity: 40, attributes: [{ name: "Cor", value: "Preto" }, { name: "Tamanho", value: "40" }] },
+      { id: 103, sku: "TNK-AIR-270-42", price: 499.9, available_quantity: 15, sold_quantity: 18, attributes: [{ name: "Cor", value: "Preto" }, { name: "Tamanho", value: "42" }] },
+      { id: 104, sku: "TNK-AIR-270-44", price: 519.9, available_quantity: 0, sold_quantity: 6, attributes: [{ name: "Cor", value: "Preto" }, { name: "Tamanho", value: "44" }] },
+    ],
   },
   {
     id: "demo-prod-2",
@@ -107,6 +115,13 @@ export const DEMO_PRODUCTS = [
     thumbnail: "https://picsum.photos/seed/phone1/200/200",
     permalink: "https://www.mercadolivre.com.br/samsung-a54",
     accountId: "demo-account-1",
+    listingType: "gold_special",
+    soldQuantity: 36,
+    variationsJson: [
+      { id: 201, sku: "SMS-A54-AZL", price: 1699, available_quantity: 0, sold_quantity: 14, attributes: [{ name: "Cor", value: "Azul" }] },
+      { id: 202, sku: "SMS-A54-PRT", price: 1699, available_quantity: 7, sold_quantity: 12, attributes: [{ name: "Cor", value: "Preto" }] },
+      { id: 203, sku: "SMS-A54-BRC", price: 1599, available_quantity: 5, sold_quantity: 10, attributes: [{ name: "Cor", value: "Branco" }] },
+    ],
   },
   {
     id: "demo-prod-3",
@@ -215,6 +230,13 @@ export const DEMO_PRODUCTS = [
     thumbnail: "https://picsum.photos/seed/keyboard1/200/200",
     permalink: "https://www.mercadolivre.com.br/teclado-redragon",
     accountId: "demo-account-1",
+    listingType: "gold_pro",
+    soldQuantity: 48,
+    variationsJson: [
+      { id: 801, sku: "RD-K552-RED", price: 219.9, available_quantity: 20, sold_quantity: 22, attributes: [{ name: "Switch", value: "Vermelho" }] },
+      { id: 802, sku: "RD-K552-BLU", price: 219.9, available_quantity: 9, sold_quantity: 18, attributes: [{ name: "Switch", value: "Azul" }] },
+      { id: 803, sku: "RD-K552-BRN", price: 229.9, available_quantity: 5, sold_quantity: 8, attributes: [{ name: "Switch", value: "Marrom" }] },
+    ],
   },
   {
     id: "demo-prod-9",
@@ -233,6 +255,12 @@ export const DEMO_PRODUCTS = [
     thumbnail: "https://picsum.photos/seed/mouse1/200/200",
     permalink: "https://www.mercadolivre.com.br/mouse-logitech",
     accountId: "demo-account-1",
+    listingType: "gold_special",
+    soldQuantity: 110,
+    variationsJson: [
+      { id: 901, sku: "LGT-G203-PRT", price: 139, available_quantity: 40, sold_quantity: 70, attributes: [{ name: "Cor", value: "Preto" }] },
+      { id: 902, sku: "LGT-G203-BRC", price: 139, available_quantity: 27, sold_quantity: 40, attributes: [{ name: "Cor", value: "Branco" }] },
+    ],
   },
   {
     id: "demo-prod-10",

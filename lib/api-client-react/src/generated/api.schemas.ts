@@ -1652,7 +1652,7 @@ export type SyncAccount202 = {
 export type ListProductsParams = {
   account_id?: string;
   /**
-   * Filtro único por status do anúncio (active, paused, closed, under_review) ou por característica (flex, full, cross, promo, catalog). Omitir para listar todos.
+   * Filtro único por status do anúncio (active, paused, closed, under_review) ou por característica (flex, full, cross, promo, catalog, with_variations). Omitir para listar todos.
    */
   listing_filter?: ListProductsListingFilter;
   /**
@@ -1680,6 +1680,7 @@ export const ListProductsListingFilter = {
   cross: "cross",
   promo: "promo",
   catalog: "catalog",
+  with_variations: "with_variations",
 } as const;
 
 export type PredictProductCategoryParams = {

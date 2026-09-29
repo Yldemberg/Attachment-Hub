@@ -280,6 +280,10 @@ router.get("/products", ...auth, async (req, res) => {
           )!,
         )!,
       );
+    } else if (filterKey === "with_variations") {
+      conditions.push(
+        sql`jsonb_typeof(${productsTable.variationsJson}) = 'array' and jsonb_array_length(${productsTable.variationsJson}) > 0`,
+      );
     } else if (filterKey === "cross") {
       conditions.push(
         and(
