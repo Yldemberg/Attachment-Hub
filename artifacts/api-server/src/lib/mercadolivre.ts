@@ -286,6 +286,9 @@ export type MlItem = {
   domain_id?: string | null;
   /** User Products family id — attributes may live here instead of only on the item. */
   user_product_id?: string | null;
+  /** Groups the separate listings that Mercado Livre treats as variations of one product. */
+  family_id?: string | number | null;
+  family_name?: string | null;
   /** Present on GET /items — true for user products linked to Mercado Livre catalog. */
   catalog_listing?: boolean;
   /** Product video clip on the listing; null/absent when there is no clip. */

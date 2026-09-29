@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useLayoutEffect, useMemo } from "react";
+import { useState, useEffect, useRef, useLayoutEffect, useMemo, type ReactNode } from "react";
 import {
   useListProducts,
   useListAccounts,
@@ -42,8 +42,6 @@ import {
   Clapperboard,
   X,
   Loader2,
-  List,
-  Layers,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -79,7 +77,7 @@ import {
   serializeProductsListFilters,
   areProductListQueriesEquivalent,
 } from "@/lib/products-list-persistence";
-import { parseVariations, VariationsListing, VariationsListingSkeleton } from "./components/VariationsListing";
+import { parseVariations } from "./components/VariationsListing";
 import { CloseListingDialog } from "./components/CloseListingDialog";
 import { DuplicateListingDialog } from "./components/DuplicateListingDialog";
 import {
@@ -114,6 +112,9 @@ interface Product {
   soldQuantity?: number | null;
   listingType?: string | null;
   variationsJson?: unknown;
+  /** Mercado Livre User Products: agrupa os anúncios que são variações entre si. */
+  familyId?: string | null;
+  familyName?: string | null;
 }
 
 interface StockUpdateDialog {
@@ -154,6 +155,41 @@ function stockTextColor(qty: number | null | undefined): string {
   if (qty < 3) return "text-red-600";
   if (qty <= 7) return "text-amber-600";
   return "text-emerald-600";
+}
+
+function listingSalePrice(p: Product): number | null {
+  return p.amount ?? p.price ?? null;
+}
+
+function familyGroupKey(p: Product): string | null {
+  const id = p.familyId != null && String(p.familyId).trim() ? String(p.familyId).trim() : "";
+  const name = (p.familyName ?? "").trim();
+  if (!id && !name) return null;
+  return `${p.accountId ?? ""}::${id || name.toLowerCase()}`;
+}
+
+type ListingGroup =
+  | { kind: "single"; product: Product }
+  | { kind: "family"; key: string; name: string; products: Product[] };
+
+function groupListings(products: Product[]): ListingGroup[] {
+  const buckets = new Map<string, Product[]>();
+  const order: string[] = [];
+  for (const p of products) {
+    const key = familyGroupKey(p) ?? `single:${p.id}`;
+    if (!buckets.has(key)) order.push(key);
+    const list = buckets.get(key) ?? [];
+    list.push(p);
+    buckets.set(key, list);
+  }
+  return order.flatMap((key) => {
+    const items = buckets.get(key) ?? [];
+    if (key.startsWith("single:") || items.length < 2) {
+      return items.map((product) => ({ kind: "single" as const, product }));
+    }
+    const name = items.map((p) => p.familyName?.trim()).find((n) => !!n) || items[0]?.title || "Anúncio";
+    return [{ kind: "family" as const, key, name, products: items }];
+  });
 }
 
 function productOffersFlex(p: Pick<Product, "isFlex" | "logisticType">): boolean {
@@ -591,6 +627,92 @@ function ProductCard({
         </div>
       </div>
     ) : null}
+    </div>
+  );
+}
+
+function FamilyGroup({
+  name,
+  products,
+  children,
+}: {
+  name: string;
+  products: Product[];
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const qty = products.reduce((sum, p) => sum + (p.availableQuantity ?? 0), 0);
+  const outOfStock = products.filter((p) => (p.availableQuantity ?? 0) <= 0).length;
+  const prices = products
+    .map((p) => listingSalePrice(p))
+    .filter((n): n is number => n != null);
+  const minPrice = prices.length ? Math.min(...prices) : null;
+  const maxPrice = prices.length ? Math.max(...prices) : null;
+  const thumb = products.find((p) => p.thumbnail)?.thumbnail ?? null;
+
+  return (
+    <div
+      className={cn(
+        "overflow-hidden rounded-xl border bg-card",
+        open ? "border-primary/40" : "border-card-border",
+      )}
+      data-testid="family-group"
+    >
+      <div className="flex items-center gap-2 px-3 py-2">
+        <button
+          type="button"
+          data-testid="family-toggle"
+          aria-expanded={open}
+          aria-label={open ? "Ocultar variações" : `Ver ${products.length} variações`}
+          onClick={() => setOpen((value) => !value)}
+          className={cn(
+            "flex h-9 shrink-0 items-center gap-1 rounded-lg border px-2 transition-colors",
+            open
+              ? "border-primary/40 bg-primary/10 text-primary"
+              : "border-border bg-muted/40 text-foreground hover:border-primary/40 hover:bg-accent",
+          )}
+        >
+          {open ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+          <span className="text-xs font-bold tabular-nums">{products.length}</span>
+        </button>
+        {thumb ? (
+          <img src={thumb} alt="" className="size-[4.5rem] shrink-0 rounded-lg bg-muted object-cover" />
+        ) : (
+          <div className="flex size-[4.5rem] shrink-0 items-center justify-center rounded-lg bg-muted">
+            <Package className="size-6 text-muted-foreground/40" />
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-medium text-foreground" title={name}>
+            {name}
+          </p>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            {products.length} variações
+          </p>
+          {outOfStock > 0 ? (
+            <span className="mt-1 inline-flex rounded-md bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">
+              {outOfStock} sem estoque
+            </span>
+          ) : null}
+        </div>
+        <div className="hidden max-w-[11rem] shrink-0 flex-col items-end gap-1 text-right sm:flex">
+          <p className={cn("text-lg font-bold leading-none tabular-nums", stockTextColor(qty))}>
+            {qty} <span className="text-[10px] font-medium text-muted-foreground">un.</span>
+          </p>
+          <p className="text-sm font-semibold tabular-nums text-amber-600">
+            {minPrice == null
+              ? "—"
+              : maxPrice != null && maxPrice - minPrice >= 0.01
+                ? `${formatCurrency(minPrice)} – ${formatCurrency(maxPrice)}`
+                : formatCurrency(minPrice)}
+          </p>
+        </div>
+      </div>
+      {open ? (
+        <div className="space-y-2 border-t border-border bg-muted/30 px-2 py-2" data-testid="family-variations">
+          {children}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -1184,41 +1306,6 @@ export default function Products() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <div
-              className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5"
-              role="group"
-              aria-label="Formato da lista"
-              data-testid="products-view-toggle"
-            >
-              <button
-                type="button"
-                aria-pressed={view === "cards"}
-                data-testid="view-cards"
-                onClick={() => setView("cards")}
-                className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors ${
-                  view === "cards"
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <List className="size-3.5" />
-                Lista
-              </button>
-              <button
-                type="button"
-                aria-pressed={view === "variations"}
-                data-testid="view-variations"
-                onClick={() => setView("variations")}
-                className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors ${
-                  view === "variations"
-                    ? "bg-background text-foreground shadow-sm"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <Layers className="size-3.5" />
-                Com variações
-              </button>
-            </div>
             <Link href="/products/new">
               <Button size="sm" className="h-7 text-xs gap-1">
                 <Plus className="w-3.5 h-3.5" />
@@ -1363,10 +1450,8 @@ export default function Products() {
           <select
             value={listingFilter}
             onChange={(e) => {
-              const next = e.target.value;
-              setListingFilter(next);
+              setListingFilter(e.target.value);
               setPage(1);
-              if (next === "with_variations") setView("variations");
             }}
             className={`${selectCls} min-w-[11rem]`}
             aria-label="Filtro por status ou tipo de anúncio"
@@ -1494,15 +1579,11 @@ export default function Products() {
 
       <div ref={listScrollElRef} className="flex-1 overflow-y-auto px-4 py-3">
         {isLoading ? (
-          view === "variations" ? (
-            <VariationsListingSkeleton />
-          ) : (
-            <div className="space-y-2">
-              {Array.from({ length: 8 }).map((_, i) => (
-                <SkeletonCard key={i} />
-              ))}
-            </div>
-          )
+          <div className="space-y-2">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <SkeletonCard key={i} />
+            ))}
+          </div>
         ) : products.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24">
             <Package className="w-10 h-10 text-muted-foreground/30 mb-3" />
@@ -1511,45 +1592,6 @@ export default function Products() {
               Tente ajustar os filtros ou a busca
             </p>
           </div>
-        ) : view === "variations" ? (
-          <VariationsListing
-            products={products}
-            bulkMode={bulkModeEnabled}
-            selectedIds={selectedIds}
-            onToggleSelect={toggleSelect}
-            accountNickname={(id) => (id ? accountNicknameMap[id] : null)}
-            onOpen={(id) => navigate(`/products/${id}`)}
-            onEditStock={openStockDialog}
-            onEditListing={(id) => navigate(`/products/${id}/edit`)}
-            onDuplicate={(p) => {
-              setDuplicateTargetAccountId(p.accountId ?? accounts[0]?.id ?? "");
-              setDuplicateDialog({
-                productId: p.id,
-                accountId: p.accountId ?? "",
-                title: p.title ?? p.id,
-                mlItemId: p.mlItemId,
-              });
-            }}
-            onCloseListing={(p) =>
-              setCloseDialog({
-                productId: p.id,
-                title: p.title ?? p.id,
-                mlItemId: p.mlItemId,
-              })
-            }
-            onListingStatusChange={(p, next) => {
-              if (p.status === next) return;
-              updateListingStatus({ id: p.id, data: { status: next } });
-            }}
-            statusPendingId={updatingListingStatus ? listingStatusVariables?.id ?? null : null}
-            onFlexChange={(p, enabled) => {
-              if (productOffersFlex(p) === enabled) return;
-              updateProductFlex({ id: p.id, data: { enabled } });
-            }}
-            flexPendingId={updatingFlex ? flexVariables?.id ?? null : null}
-            onSyncSku={(sku) => syncSku({ data: { sku } })}
-            syncingSkus={syncingSkus}
-          />
         ) : (
           <div className="space-y-2">
             {(() => {
@@ -1564,7 +1606,7 @@ export default function Products() {
               );
               const shownSyncSkus = new Set<string>();
 
-              return products.map((p) => {
+              const renderCard = (p: Product) => {
                 const showSync = !!(p.sku && !p.isFull && multiSkus.has(p.sku) && !shownSyncSkus.has(p.sku));
                 if (showSync) shownSyncSkus.add(p.sku!);
                 return (
@@ -1625,6 +1667,15 @@ export default function Products() {
                       accountNickname={p.accountId ? accountNicknameMap[p.accountId] : null}
                     />
                   </div>
+                );
+              };
+
+              return groupListings(products).map((group) => {
+                if (group.kind === "single") return renderCard(group.product);
+                return (
+                  <FamilyGroup key={group.key} name={group.name} products={group.products}>
+                    {group.products.map((p) => renderCard(p))}
+                  </FamilyGroup>
                 );
               });
             })()}

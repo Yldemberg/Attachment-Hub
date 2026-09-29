@@ -8,6 +8,7 @@ import { getUserAccountIds } from "../lib/account-scope";
 import { isAmazonProductRow, productsMatchSellerSku } from "../lib/product-sku";
 import {
   fetchMlItemPrices,
+  getMlVariationSku,
   ml,
   putMlItemStockForSellerSku,
   resolveProductPricesFromMlPricesApi,
@@ -117,6 +118,9 @@ async function enrichRowsWithCatalogListing(
     mlRegularAmount: number | null;
     liveCatalogListing: boolean;
     videoId: string | null;
+    familyId: string | null;
+    familyName: string | null;
+    liveVariations: unknown[] | null;
   }>
 > {
   const chunkSize = 5;
@@ -127,6 +131,9 @@ async function enrichRowsWithCatalogListing(
     mlRegularAmount: number | null;
     liveCatalogListing: boolean;
     videoId: string | null;
+    familyId: string | null;
+    familyName: string | null;
+    liveVariations: unknown[] | null;
   }> = [];
 
   for (let i = 0; i < enriched.length; i += chunkSize) {
@@ -135,8 +142,11 @@ async function enrichRowsWithCatalogListing(
       chunk.map(async ({ row: p, mlAmount, mlRegularAmount }) => {
         let liveCatalogListing = p.catalogListing;
         let videoId: string | null = null;
+        let familyId: string | null = null;
+        let familyName: string | null = null;
+        let liveVariations: unknown[] | null = null;
         if (!p.mlItemId) {
-          return { row: p, mlAmount, mlRegularAmount, liveCatalogListing, videoId };
+          return { row: p, mlAmount, mlRegularAmount, liveCatalogListing, videoId, familyId, familyName, liveVariations };
         }
         try {
           const item = await ml.get<MlItem>(p.accountId, `/items/${encodeURIComponent(p.mlItemId)}`);
@@ -145,6 +155,23 @@ async function enrichRowsWithCatalogListing(
           const vid = item.video_id;
           if (vid != null && String(vid).length > 0) {
             videoId = String(vid);
+          }
+          if (item.family_id != null && String(item.family_id).trim()) {
+            familyId = String(item.family_id).trim();
+          }
+          if (item.family_name?.trim()) familyName = item.family_name.trim();
+          if (Array.isArray(item.variations) && item.variations.length > 0) {
+            liveVariations = item.variations.map((v) => ({
+              id: v.id,
+              sku: getMlVariationSku(v),
+              price: v.price,
+              available_quantity: v.available_quantity,
+              sold_quantity: v.sold_quantity,
+              attributes: (v.attribute_combinations ?? []).map((a) => ({
+                name: a.name,
+                value: a.value_name,
+              })),
+            }));
           }
           if (apiValue !== p.catalogListing) {
             db.update(productsTable)
@@ -158,7 +185,7 @@ async function enrichRowsWithCatalogListing(
         } catch (err) {
           log.warn({ err, mlItemId: p.mlItemId }, "GET /items/{id} failed for catalog_listing enrichment");
         }
-        return { row: p, mlAmount, mlRegularAmount, liveCatalogListing, videoId };
+        return { row: p, mlAmount, mlRegularAmount, liveCatalogListing, videoId, familyId, familyName, liveVariations };
       }),
     );
     out.push(...part);
@@ -358,7 +385,7 @@ router.get("/products", ...auth, async (req, res) => {
     const enriched = await enrichRowsWithCatalogListing(priceEnriched, req.log);
 
     res.json({
-      data: enriched.map(({ row: p, mlAmount, mlRegularAmount, liveCatalogListing, videoId }) => ({
+      data: enriched.map(({ row: p, mlAmount, mlRegularAmount, liveCatalogListing, videoId, familyId, familyName, liveVariations }) => ({
         ...p,
         price: p.price !== null ? Number(p.price) : null,
         originalPrice: p.originalPrice !== null ? Number(p.originalPrice) : null,
@@ -366,6 +393,12 @@ router.get("/products", ...auth, async (req, res) => {
         regularAmount: mlRegularAmount,
         catalogListing: liveCatalogListing,
         videoId,
+        familyId,
+        familyName,
+        variationsJson:
+          Array.isArray(p.variationsJson) && p.variationsJson.length > 0
+            ? p.variationsJson
+            : liveVariations ?? p.variationsJson,
         account: accountMap[p.accountId] ?? null,
       })),
       pagination: { page: pageNum, limit: limitNum, total, totalPages: Math.ceil(total / limitNum) },
