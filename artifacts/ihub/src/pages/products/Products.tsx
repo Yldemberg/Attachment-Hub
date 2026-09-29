@@ -34,8 +34,10 @@ import {
   FileEdit,
   Trash2,
   Copy,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   ExternalLink,
   Clapperboard,
   X,
@@ -77,7 +79,7 @@ import {
   serializeProductsListFilters,
   areProductListQueriesEquivalent,
 } from "@/lib/products-list-persistence";
-import { VariationsListing, VariationsListingSkeleton } from "./components/VariationsListing";
+import { parseVariations, VariationsListing, VariationsListingSkeleton } from "./components/VariationsListing";
 import { CloseListingDialog } from "./components/CloseListingDialog";
 import { DuplicateListingDialog } from "./components/DuplicateListingDialog";
 import {
@@ -237,6 +239,9 @@ function ProductCard({
 
   const [, navigate] = useLocation();
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
+  const [variationsOpen, setVariationsOpen] = useState(false);
+  const variations = parseVariations(p.variationsJson);
+  const outOfStockVariations = variations.filter((v) => v.availableQuantity <= 0).length;
 
   const openProduct = () => {
     if (window.getSelection()?.toString()) return;
@@ -247,7 +252,35 @@ function ProductCard({
     "size-[4.5rem] rounded-lg flex-shrink-0 bg-muted object-cover";
 
   return (
-    <div className="flex items-center gap-2 bg-card border border-card-border rounded-xl px-3 py-2 hover:border-primary/40 hover:shadow-sm transition-all">
+    <div
+      className={cn(
+        "bg-card border border-card-border rounded-xl hover:border-primary/40 hover:shadow-sm transition-all overflow-hidden",
+        variationsOpen && "border-primary/30",
+      )}
+    >
+    <div className="flex items-center gap-2 px-3 py-2">
+      {variations.length > 0 ? (
+        <button
+          type="button"
+          data-testid={`expand-variations-${p.id}`}
+          aria-expanded={variationsOpen}
+          aria-label={variationsOpen ? "Ocultar variações" : `Ver ${variations.length} variações`}
+          title={variationsOpen ? "Ocultar variações" : "Ver variações"}
+          onClick={() => setVariationsOpen((open) => !open)}
+          className={cn(
+            "relative flex h-8 shrink-0 items-center gap-0.5 rounded-lg border px-1.5 transition-colors",
+            variationsOpen
+              ? "border-primary/40 bg-primary/10 text-primary"
+              : "border-border bg-muted/40 text-muted-foreground hover:border-primary/40 hover:bg-accent hover:text-foreground",
+          )}
+        >
+          {variationsOpen ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
+          <span className="text-[10px] font-bold leading-none tabular-nums">{variations.length}</span>
+          {outOfStockVariations > 0 ? (
+            <span className="absolute -right-1 -top-1 size-2 rounded-full bg-red-500" title="Há variação sem estoque" />
+          ) : null}
+        </button>
+      ) : null}
       {bulkMode ? (
         <div
           className="flex shrink-0 items-center"
@@ -506,6 +539,58 @@ function ProductCard({
           )}
         </div>
       </div>
+    </div>
+    {variationsOpen && variations.length > 0 ? (
+      <div className="border-t border-border bg-muted/25 px-3 py-2" data-testid={`variations-panel-${p.id}`}>
+        <div className="hidden sm:grid sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_6.5rem_5.75rem_4.5rem] gap-x-3 px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+          <span>Variação</span>
+          <span>SKU</span>
+          <span className="text-right">Preço</span>
+          <span className="text-right">Estoque</span>
+          <span className="text-right">Vendidos</span>
+        </div>
+        <div className="space-y-1">
+          {variations.map((v) => {
+            const label = v.attributes.map((a) => a.value).filter(Boolean).join(" | ") || v.sku || "Variação";
+            const detail = v.attributes.map((a) => `${a.name}: ${a.value}`).join(" · ");
+            const empty = v.availableQuantity <= 0;
+            return (
+              <div
+                key={v.id}
+                data-testid={`card-variation-${v.id}`}
+                className={cn(
+                  "grid grid-cols-1 gap-1 rounded-lg px-2 py-1.5 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_6.5rem_5.75rem_4.5rem] sm:items-center sm:gap-x-3",
+                  empty ? "bg-red-50" : v.availableQuantity < 3 ? "bg-amber-50/80" : "bg-background",
+                )}
+              >
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-foreground" title={detail || label}>
+                    {label}
+                  </p>
+                  <p className="truncate text-[10px] text-muted-foreground sm:hidden">{detail}</p>
+                </div>
+                <p className="truncate font-mono text-[11px] text-muted-foreground">
+                  <span className="font-sans font-semibold sm:hidden">SKU </span>
+                  {v.sku ?? "—"}
+                </p>
+                <p className="text-sm font-semibold tabular-nums text-amber-600 sm:text-right">
+                  <span className="mr-1 text-[10px] font-medium text-muted-foreground sm:hidden">Preço</span>
+                  {formatCurrency(v.price)}
+                </p>
+                <p className={cn("text-sm font-bold tabular-nums sm:text-right", empty ? "text-red-600" : stockTextColor(v.availableQuantity))}>
+                  <span className="mr-1 text-[10px] font-medium text-muted-foreground sm:hidden">Estoque</span>
+                  {empty ? "Sem estoque" : <>{v.availableQuantity} <span className="text-[10px] font-medium text-muted-foreground">un.</span></>}
+                </p>
+                <p className="text-sm tabular-nums text-muted-foreground sm:text-right">
+                  <span className="mr-1 text-[10px] font-medium text-muted-foreground sm:hidden">Vendidos</span>
+                  {v.soldQuantity}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    ) : null}
     </div>
   );
 }

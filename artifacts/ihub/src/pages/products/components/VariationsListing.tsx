@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
   ChevronDown,
-  ChevronRight,
+  ChevronUp,
   Clapperboard,
   Copy,
   ExternalLink,
@@ -239,7 +239,7 @@ export function VariationsListing({
   onSyncSku: (sku: string) => void;
   syncingSkus: Set<string>;
 }) {
-  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
 
   const parsed = useMemo(
     () => products.map((p) => ({ product: p, variations: parseVariations(p.variationsJson) })),
@@ -249,8 +249,9 @@ export function VariationsListing({
   const variationTotal = parsed.reduce((sum, row) => sum + row.variations.length, 0);
   const listingsWithVariations = parsed.filter((row) => row.variations.length > 0).length;
   const idsWithVariations = parsed.filter((row) => row.variations.length > 0).map((row) => row.product.id);
-  const allCollapsed =
-    idsWithVariations.length > 0 && idsWithVariations.every((id) => collapsedIds.has(id));
+  const allExpanded =
+    idsWithVariations.length > 0 && idsWithVariations.every((id) => expandedIds.has(id));
+  const allCollapsed = idsWithVariations.every((id) => !expandedIds.has(id));
 
   const multiSkus = useMemo(() => {
     const counts = new Map<string, number>();
@@ -261,8 +262,8 @@ export function VariationsListing({
     return new Set([...counts.entries()].filter(([, count]) => count > 1).map(([sku]) => sku));
   }, [products]);
 
-  const toggleCollapsed = (id: string) => {
-    setCollapsedIds((prev) => {
+  const toggleExpanded = (id: string) => {
+    setExpandedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
@@ -283,8 +284,8 @@ export function VariationsListing({
         <div className="flex items-center gap-1">
           <button
             type="button"
-            disabled={idsWithVariations.length === 0 || !allCollapsed}
-            onClick={() => setCollapsedIds(new Set())}
+            disabled={idsWithVariations.length === 0 || allExpanded}
+            onClick={() => setExpandedIds(new Set(idsWithVariations))}
             className="rounded-lg border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
           >
             Expandir
@@ -292,7 +293,7 @@ export function VariationsListing({
           <button
             type="button"
             disabled={idsWithVariations.length === 0 || allCollapsed}
-            onClick={() => setCollapsedIds(new Set(idsWithVariations))}
+            onClick={() => setExpandedIds(new Set())}
             className="rounded-lg border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
           >
             Recolher
@@ -316,7 +317,7 @@ export function VariationsListing({
         </div>
 
         {parsed.map(({ product: p, variations }, index) => {
-          const expanded = variations.length > 0 && !collapsedIds.has(p.id);
+          const expanded = variations.length > 0 && expandedIds.has(p.id);
           const outOfStock = variations.filter((v) => v.availableQuantity <= 0).length;
           const lowStock = variations.filter(
             (v) => v.availableQuantity > 0 && v.availableQuantity < 3,
@@ -348,7 +349,7 @@ export function VariationsListing({
                 selected={selectedIds.has(p.id)}
                 accountName={accountNickname?.(p.accountId) ?? null}
                 onToggleSelect={(checked) => onToggleSelect(p.id, checked)}
-                onToggleExpand={() => toggleCollapsed(p.id)}
+                onToggleExpand={() => toggleExpanded(p.id)}
                 onOpen={() => onOpen(p.id)}
                 onEditStock={() => onEditStock(p)}
                 onEditListing={() => onEditListing(p.id)}
@@ -457,7 +458,7 @@ function ParentRow({
             aria-expanded={expanded}
             aria-label={expanded ? "Recolher variações" : "Expandir variações"}
           >
-            {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+            {expanded ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
           </button>
         ) : (
           <span className="size-5" />
