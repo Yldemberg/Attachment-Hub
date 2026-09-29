@@ -168,6 +168,19 @@ function familyGroupKey(p: Product): string | null {
   return `${p.accountId ?? ""}::${id || name.toLowerCase()}`;
 }
 
+/** Código da família no Mercado Livre (ex.: #8291148670376399), o identificador do produto com todas as variações. */
+function parentFamilyCode(products: Product[]): string | null {
+  let best = "";
+  for (const p of products) {
+    const id = p.familyId != null ? String(p.familyId).trim() : "";
+    if (id.length > best.length) best = id;
+  }
+  if (!best) return null;
+  if (best.startsWith("#")) return best;
+  if (/^\d+$/.test(best)) return `#${best}`;
+  return best;
+}
+
 type ListingGroup =
   | { kind: "single"; product: Product }
   | { kind: "family"; key: string; name: string; products: Product[] };
@@ -659,6 +672,7 @@ function FamilyGroup({
   const minPrice = prices.length ? Math.min(...prices) : null;
   const maxPrice = prices.length ? Math.max(...prices) : null;
   const thumb = products.find((p) => p.thumbnail)?.thumbnail ?? null;
+  const familyCode = parentFamilyCode(products);
 
   return (
     <div
@@ -696,6 +710,15 @@ function FamilyGroup({
           <p className="truncate text-sm font-medium text-foreground" title={name}>
             {name}
           </p>
+          {familyCode ? (
+            <p
+              className="mt-0.5 truncate font-mono text-[11px] font-semibold tabular-nums text-foreground"
+              title={`Código da família no Mercado Livre: ${familyCode}`}
+              data-testid="family-code"
+            >
+              {familyCode}
+            </p>
+          ) : null}
           <p className="mt-0.5 text-[11px] text-muted-foreground">
             {products.length} variações
           </p>

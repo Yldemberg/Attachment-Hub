@@ -91,7 +91,7 @@ export const DEMO_PRODUCTS = [
     accountId: "demo-account-1",
     listingType: "gold_special",
     soldQuantity: 0,
-    familyId: "family-bolsa-alsa",
+    familyId: "8291148670376399",
     familyName: "Bolsa Mala Esportiva Academia",
   },
   {
@@ -113,7 +113,7 @@ export const DEMO_PRODUCTS = [
     accountId: "demo-account-1",
     listingType: "gold_special",
     soldQuantity: 309,
-    familyId: "family-bolsa-alsa",
+    familyId: "8291148670376399",
     familyName: "Bolsa Mala Esportiva Academia",
   },
   {
@@ -135,7 +135,7 @@ export const DEMO_PRODUCTS = [
     accountId: "demo-account-1",
     listingType: "gold_special",
     soldQuantity: 16,
-    familyId: "family-bolsa-alsa",
+    familyId: "8291148670376399",
     familyName: "Bolsa Mala Esportiva Academia",
   },
   {
