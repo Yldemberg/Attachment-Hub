@@ -12,6 +12,7 @@ import {
   getMlItemRepresentativeSku,
   getMlOriginalListPrice,
   getMlVariationSku,
+  getMlVariationPictureUrl,
   itemIsMlFull,
   mergeMlVariation,
 } from "./mercadolivre";
@@ -99,6 +100,7 @@ async function syncProducts(accountId: string, mlUserId: string): Promise<void> 
             price: v.price,
             available_quantity: v.available_quantity,
             sold_quantity: v.sold_quantity,
+            picture_url: getMlVariationPictureUrl(item, v),
             attributes: (v.attribute_combinations ?? []).map((a) => ({
               name: a.name,
               value: a.value_name,

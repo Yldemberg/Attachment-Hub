@@ -9,6 +9,7 @@ import { isAmazonProductRow, productsMatchSellerSku } from "../lib/product-sku";
 import {
   fetchMlItemPrices,
   getMlVariationSku,
+  getMlVariationPictureUrl,
   ml,
   putMlItemStockForSellerSku,
   resolveProductPricesFromMlPricesApi,
@@ -167,6 +168,7 @@ async function enrichRowsWithCatalogListing(
               price: v.price,
               available_quantity: v.available_quantity,
               sold_quantity: v.sold_quantity,
+              picture_url: getMlVariationPictureUrl(item, v),
               attributes: (v.attribute_combinations ?? []).map((a) => ({
                 name: a.name,
                 value: a.value_name,
@@ -397,7 +399,13 @@ router.get("/products", ...auth, async (req, res) => {
         familyName,
         variationsJson:
           Array.isArray(p.variationsJson) && p.variationsJson.length > 0
-            ? p.variationsJson
+            ? p.variationsJson.map((stored) => {
+                if (!stored || typeof stored !== "object") return stored;
+                const live = liveVariations?.find((v) =>
+                  v != null && typeof v === "object" && "id" in v && String(v.id) === String((stored as { id?: unknown }).id),
+                ) as { picture_url?: string | null } | undefined;
+                return { ...stored, picture_url: live?.picture_url ?? (stored as { picture_url?: string | null }).picture_url ?? null };
+              })
             : liveVariations ?? p.variationsJson,
         account: accountMap[p.accountId] ?? null,
       })),

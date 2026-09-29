@@ -182,7 +182,7 @@ function groupListings(products: Product[]): ListingGroup[] {
     list.push(p);
     buckets.set(key, list);
   }
-  return order.flatMap((key) => {
+  return order.flatMap((key): ListingGroup[] => {
     const items = buckets.get(key) ?? [];
     if (key.startsWith("single:") || items.length < 2) {
       return items.map((product) => ({ kind: "single" as const, product }));
@@ -300,18 +300,19 @@ function ProductCard({
           type="button"
           data-testid={`expand-variations-${p.id}`}
           aria-expanded={variationsOpen}
+          aria-controls={`variations-panel-${p.id}`}
           aria-label={variationsOpen ? "Ocultar variações" : `Ver ${variations.length} variações`}
           title={variationsOpen ? "Ocultar variações" : "Ver variações"}
           onClick={() => setVariationsOpen((open) => !open)}
           className={cn(
-            "relative flex h-8 shrink-0 items-center gap-0.5 rounded-lg border px-1.5 transition-colors",
+            "relative flex h-9 shrink-0 items-center gap-1 rounded-lg border px-2 transition-colors",
             variationsOpen
               ? "border-primary/40 bg-primary/10 text-primary"
               : "border-border bg-muted/40 text-muted-foreground hover:border-primary/40 hover:bg-accent hover:text-foreground",
           )}
         >
           {variationsOpen ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
-          <span className="text-[10px] font-bold leading-none tabular-nums">{variations.length}</span>
+          <span className="text-[11px] font-semibold leading-none">Variações ({variations.length})</span>
           {outOfStockVariations > 0 ? (
             <span className="absolute -right-1 -top-1 size-2 rounded-full bg-red-500" title="Há variação sem estoque" />
           ) : null}
@@ -577,7 +578,7 @@ function ProductCard({
       </div>
     </div>
     {variationsOpen && variations.length > 0 ? (
-      <div className="border-t border-border bg-muted/25 px-3 py-2" data-testid={`variations-panel-${p.id}`}>
+      <div className="border-t border-border bg-muted/25 px-3 py-2" id={`variations-panel-${p.id}`} data-testid={`variations-panel-${p.id}`}>
         <div className="hidden sm:grid sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_6.5rem_5.75rem_4.5rem] gap-x-3 px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
           <span>Variação</span>
           <span>SKU</span>
@@ -595,15 +596,24 @@ function ProductCard({
                 key={v.id}
                 data-testid={`card-variation-${v.id}`}
                 className={cn(
-                  "grid grid-cols-1 gap-1 rounded-lg px-2 py-1.5 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_6.5rem_5.75rem_4.5rem] sm:items-center sm:gap-x-3",
+                  "grid grid-cols-1 gap-1 rounded-lg border-l-2 border-primary/20 px-2 py-2 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_6.5rem_5.75rem_4.5rem] sm:items-center sm:gap-x-3",
                   empty ? "bg-red-50" : v.availableQuantity < 3 ? "bg-amber-50/80" : "bg-background",
                 )}
               >
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-foreground" title={detail || label}>
-                    {label}
-                  </p>
-                  <p className="truncate text-[10px] text-muted-foreground sm:hidden">{detail}</p>
+                <div className="flex min-w-0 items-center gap-2">
+                  {v.pictureUrl ? (
+                    <img src={v.pictureUrl} alt="" loading="lazy" className="size-10 shrink-0 rounded-md bg-muted object-cover" />
+                  ) : (
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-md bg-muted">
+                      <Package className="size-4 text-muted-foreground/50" />
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-foreground" title={detail || label}>{label}</p>
+                    <p className="truncate text-[10px] text-muted-foreground" title={detail}>
+                      {detail || `Variação ${v.id}`}
+                    </p>
+                  </div>
                 </div>
                 <p className="truncate font-mono text-[11px] text-muted-foreground">
                   <span className="font-sans font-semibold sm:hidden">SKU </span>

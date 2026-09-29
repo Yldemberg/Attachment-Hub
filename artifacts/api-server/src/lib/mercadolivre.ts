@@ -280,6 +280,7 @@ export type MlItem = {
   /** Root-level attributes on GET /items/{id} (SELLER_SKU for listings without variations). */
   attributes?: MlAttributeRow[] | null;
   thumbnail: string;
+  pictures?: Array<{ id: string; secure_url?: string; url?: string }>;
   permalink: string;
   category_id: string;
   /** Catalog domain, e.g. MLB-HANDBAGS — used for technical_specs (secondary characteristics). */
@@ -890,8 +891,15 @@ export type MlProductVariationsJsonRow = {
   price: number;
   available_quantity: number;
   sold_quantity: number;
+  picture_url: string | null;
   attributes: Array<{ name: string; value: string | undefined }>;
 };
+
+export function getMlVariationPictureUrl(item: MlItem, variation: MlVariation): string | null {
+  const pictureId = variation.picture_ids?.[0];
+  const picture = pictureId ? item.pictures?.find((p) => p.id === pictureId) : undefined;
+  return picture?.secure_url ?? picture?.url ?? null;
+}
 
 /**
  * SKU representativo + `variations_json` com o mesmo mapeamento do webhook `topic === "items"`.
@@ -922,6 +930,7 @@ export async function buildMlItemProductRowSnapshot(
         price: v.price,
         available_quantity: v.available_quantity,
         sold_quantity: v.sold_quantity,
+         picture_url: getMlVariationPictureUrl(item, v),
         attributes: (v.attribute_combinations ?? []).map((a) => ({ name: a.name, value: a.value_name })),
       }))
     : null;

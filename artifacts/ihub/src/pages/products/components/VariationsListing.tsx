@@ -55,6 +55,7 @@ export interface VariationListingProduct {
 interface ProductVariationRow {
   id: string;
   sku: string | null;
+  pictureUrl: string | null;
   price: number | null;
   availableQuantity: number;
   soldQuantity: number;
@@ -110,6 +111,7 @@ export function parseVariations(raw: unknown): ProductVariationRow[] {
     rows.push({
       id: String(row.id ?? `${attributes.map((a) => a.value).join("-")}-${rows.length}`),
       sku: typeof row.sku === "string" && row.sku.trim() ? row.sku.trim() : null,
+      pictureUrl: typeof row.picture_url === "string" && row.picture_url.startsWith("https://") ? row.picture_url : null,
       price: asNumber(row.price),
       availableQuantity: asNumber(row.available_quantity) ?? 0,
       soldQuantity: asNumber(row.sold_quantity) ?? 0,
