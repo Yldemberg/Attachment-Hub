@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import {
   useListAccounts,
@@ -84,139 +84,170 @@ function formatSendBy(ymd: string | null | undefined): string {
   return `${d}/${m}/${y}`;
 }
 
-function VariationRow({
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <div className="text-sm font-medium text-foreground mt-0.5 break-words">{children}</div>
+    </div>
+  );
+}
+
+function VariationBlock({
   variation,
   accountId,
 }: {
   variation: FullFamilyVariation;
   accountId: string;
 }) {
+  const lifetime = variation.salesSource === FullFamilyVariationSalesSource.lifetime;
+  const promoText =
+    variation.promotions.length > 0
+      ? variation.promotions
+      : variation.onPromotion
+        ? "Em promoção"
+        : "Sem promoção";
+
   return (
-    <div
+    <section
       className={cn(
-        "rounded-lg border px-2.5 py-2 space-y-1",
-        variation.isTopSeller ? "border-primary/50 bg-primary/5" : "border-border bg-muted/20",
+        "rounded-xl border p-4 sm:p-5 space-y-4",
+        variation.isTopSeller ? "border-primary/50 bg-primary/5" : "border-border bg-background",
       )}
     >
-      <div className="flex items-start gap-2">
+      <div className="flex items-start gap-4">
         {variation.thumbnail ? (
           <img
             src={variation.thumbnail}
             alt=""
-            className="w-8 h-8 rounded object-cover flex-shrink-0 bg-muted"
+            className="w-20 h-20 rounded-lg object-cover flex-shrink-0 bg-muted"
           />
         ) : (
-          <div className="w-8 h-8 rounded bg-muted flex items-center justify-center flex-shrink-0">
-            <Package className="w-3.5 h-3.5 text-muted-foreground" />
+          <div className="w-20 h-20 rounded-lg bg-muted flex items-center justify-center flex-shrink-0">
+            <Package className="w-7 h-7 text-muted-foreground" />
           </div>
         )}
-        <div className="min-w-0 flex-1">
-          <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
             <Link
               to={`/products/${variation.productId}`}
-              className="text-xs font-medium text-foreground hover:underline leading-snug"
+              className="text-base font-semibold text-foreground hover:underline leading-snug"
             >
               {variation.label}
             </Link>
             {variation.isTopSeller ? (
-              <span className="text-[10px] font-medium text-primary whitespace-nowrap">Mais vende</span>
+              <span className="text-xs font-medium text-primary bg-primary/10 border border-primary/20 rounded px-2 py-0.5">
+                Mais vende
+              </span>
             ) : null}
           </div>
-          {variation.sku ? (
-            <p className="text-[10px] text-muted-foreground font-mono truncate">{variation.sku}</p>
-          ) : null}
+          <p className="text-sm text-muted-foreground">
+            {variation.sku ? <span className="font-mono">{variation.sku}</span> : "Sem SKU"}
+            {variation.mlItemId ? <span> · {variation.mlItemId}</span> : null}
+          </p>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-        <span className="text-muted-foreground">
-          {variation.salesSource === FullFamilyVariationSalesSource.lifetime
-            ? `${variation.unitsSold} un. venda acumulada`
-            : `${variation.unitsSold} un.${variation.salesSharePct != null ? ` · ${variation.salesSharePct}%` : ""}`}
-        </span>
-        <span className={stockColor(variation.stockFull)}>Estoque {variation.stockFull}</span>
-        <span className="text-muted-foreground">Cobertura {formatCoverage(variation.coverageDays)}</span>
-        <span className={cn("border rounded px-1.5 py-0.5", statusBadgeClass(variation.status))}>
-          {STATUS_LABEL[variation.status]}
-        </span>
-      </div>
-      {variation.promotions.length > 0 ? (
-        <div className="flex flex-wrap gap-1">
-          {variation.promotions.map((promo) => (
-            <Link
-              key={`${promo.id}:${promo.type}`}
-              to={`/promotions/${encodeURIComponent(promo.id)}?account_id=${accountId}&promotion_type=${encodeURIComponent(promo.type)}`}
-              className="text-[10px] text-red-700 bg-red-50 border border-red-200 rounded px-1.5 py-0.5 hover:underline"
-            >
-              {promo.name}
+
+      <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+        <Fact label="Vendas no período">
+          {lifetime ? `${variation.unitsSold} un. acumuladas` : `${variation.unitsSold} un.`}
+        </Fact>
+        <Fact label="Parte da família">
+          {variation.salesSharePct != null ? `${variation.salesSharePct}%` : "—"}
+        </Fact>
+        <Fact label="Estoque Full">
+          <span className={stockColor(variation.stockFull)}>{variation.stockFull} un.</span>
+        </Fact>
+        <Fact label="Cobertura">{formatCoverage(variation.coverageDays)}</Fact>
+        <Fact label="Status">
+          <span className={cn("inline-block border rounded px-2 py-0.5 text-xs", statusBadgeClass(variation.status))}>
+            {STATUS_LABEL[variation.status]}
+          </span>
+        </Fact>
+        <Fact label="Enviar até">
+          {variation.sendBy || variation.suggestedQty > 0 ? (
+            <Link to="/full" className="text-amber-700 hover:underline">
+              {formatSendBy(variation.sendBy)}
+              {variation.suggestedQty > 0 ? ` · ${variation.suggestedQty} un.` : ""}
             </Link>
-          ))}
-        </div>
-      ) : variation.onPromotion ? (
-        <p className="text-[10px] text-red-700">Em promoção</p>
-      ) : (
-        <p className="text-[10px] text-muted-foreground">Sem promoção</p>
-      )}
-    </div>
+          ) : (
+            "Sem envio"
+          )}
+        </Fact>
+        <Fact label="Promoção">
+          {Array.isArray(promoText) ? (
+            <span className="flex flex-col gap-1">
+              {promoText.map((promo) => (
+                <Link
+                  key={`${promo.id}:${promo.type}`}
+                  to={`/promotions/${encodeURIComponent(promo.id)}?account_id=${accountId}&promotion_type=${encodeURIComponent(promo.type)}`}
+                  className="text-red-700 hover:underline"
+                >
+                  {promo.name}
+                </Link>
+              ))}
+            </span>
+          ) : (
+            <span className={variation.onPromotion ? "text-red-700" : "text-muted-foreground font-normal"}>
+              {promoText}
+            </span>
+          )}
+        </Fact>
+      </div>
+    </section>
   );
 }
 
 function FamilyCard({ family, accountId }: { family: FullFamilyCard; accountId: string }) {
+  const variations = [...family.variations].sort((a, b) => Number(b.isTopSeller) - Number(a.isTopSeller));
+
   return (
-    <article className="bg-card border border-card-border rounded-xl p-4 flex flex-col gap-3">
-      <div className="flex items-start gap-3">
+    <article className="bg-card border border-card-border rounded-xl p-5 sm:p-6 flex flex-col gap-5 w-full">
+      <div className="flex items-start gap-4">
         {family.thumbnail ? (
           <img
             src={family.thumbnail}
             alt=""
-            className="w-14 h-14 rounded-lg object-cover bg-muted flex-shrink-0"
+            className="w-24 h-24 rounded-xl object-cover bg-muted flex-shrink-0"
           />
         ) : (
-          <div className="w-14 h-14 rounded-lg bg-muted flex items-center justify-center flex-shrink-0">
-            <Package className="w-5 h-5 text-muted-foreground" />
+          <div className="w-24 h-24 rounded-xl bg-muted flex items-center justify-center flex-shrink-0">
+            <Package className="w-8 h-8 text-muted-foreground" />
           </div>
         )}
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-semibold text-foreground leading-snug">{family.name}</h2>
-          <p className="text-xs text-muted-foreground mt-0.5">
+          <h2 className="text-xl font-bold text-foreground leading-snug">{family.name}</h2>
+          <p className="text-sm text-muted-foreground mt-1">
             {family.variationCount} {family.variationCount === 1 ? "variação" : "variações"} ·{" "}
             {family.unitsSoldPeriod} un. no período
             {family.paretoSharePct > 0 ? ` · ${family.paretoSharePct}% das vendas` : ""}
           </p>
-          <div className="flex flex-wrap gap-1 mt-1.5">
+          <div className="flex flex-wrap gap-2 mt-3">
             {family.isPareto ? (
-              <span className="text-[10px] font-medium bg-primary/10 text-primary border border-primary/20 rounded px-1.5 py-0.5">
+              <span className="text-xs font-medium bg-primary/10 text-primary border border-primary/20 rounded px-2 py-0.5">
                 80/20
               </span>
             ) : null}
-            <span className={cn("text-[10px] border rounded px-1.5 py-0.5", statusBadgeClass(family.status))}>
+            <span className={cn("text-xs border rounded px-2 py-0.5", statusBadgeClass(family.status))}>
               {STATUS_LABEL[family.status]}
             </span>
-            <span className="text-[10px] text-muted-foreground border border-border rounded px-1.5 py-0.5">
+            <span className="text-xs text-muted-foreground border border-border rounded px-2 py-0.5">
               {family.onPromotionCount} de {family.variationCount} em promoção
             </span>
           </div>
         </div>
       </div>
 
-      {family.sendBy || family.suggestedQty > 0 ? (
-        <Link to="/full" className="text-xs font-medium text-amber-700 hover:underline">
-          Enviar até {formatSendBy(family.sendBy)}
-          {family.suggestedQty > 0 ? ` · ${family.suggestedQty} un.` : ""}
-        </Link>
-      ) : (
-        <p className="text-xs text-muted-foreground">Sem envio sugerido</p>
-      )}
-
       {family.boxLocked ? (
-        <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-2">
+        <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-4 py-3">
           Caixa travada por {family.boxLockedByLabel}: a que mais vende cobre só{" "}
           {formatCoverage(family.winnerCoverageDays)}.
         </p>
       ) : null}
 
-      <div className="space-y-2">
-        {family.variations.map((variation, index) => (
-          <VariationRow
+      <div className="flex flex-col gap-4">
+        {variations.map((variation, index) => (
+          <VariationBlock
             key={`${family.id}:${index}:${variation.productId}:${variation.label}`}
             variation={variation}
             accountId={accountId}
@@ -447,7 +478,7 @@ export default function AnunciosFull() {
               : "Nenhuma família com esse filtro."}
           </p>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+          <div className="flex flex-col gap-6 max-w-3xl">
             {families.map((family) => (
               <FamilyCard key={family.id} family={family} accountId={accountId} />
             ))}
