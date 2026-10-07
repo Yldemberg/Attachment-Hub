@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, uuid, boolean, integer, decimal, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, uuid, boolean, integer, decimal, jsonb, uniqueIndex, index } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { accountsTable } from "./accounts";
@@ -35,6 +35,9 @@ export const productsTable = pgTable("products", {
   thumbnail: text("thumbnail"),
   permalink: text("permalink"),
   mlCategoryId: text("ml_category_id"),
+  /** Mercado Livre user-product family. Several listings (variações) share one id. */
+  familyId: text("family_id"),
+  familyName: text("family_name"),
   variationsJson: jsonb("variations_json"),
   lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
@@ -42,6 +45,7 @@ export const productsTable = pgTable("products", {
 }, (t) => [
   uniqueIndex("products_account_id_ml_item_id_unique").on(t.accountId, t.mlItemId),
   uniqueIndex("products_account_id_amazon_sku_unique").on(t.accountId, t.amazonSku),
+  index("products_account_family_idx").on(t.accountId, t.familyId),
 ]);
 
 export const insertProductSchema = createInsertSchema(productsTable).omit({

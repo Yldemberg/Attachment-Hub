@@ -27,6 +27,7 @@ import CriticalAds from "@/pages/CriticalAds";
 import ListingTemplates from "@/pages/templates/ListingTemplates";
 import ListingTemplateDetail from "@/pages/templates/ListingTemplateDetail";
 import GestaoFull from "@/pages/full/GestaoFull";
+import AnunciosFull from "@/pages/full/AnunciosFull";
 import GestaoAds from "@/pages/ads/GestaoAds";
 
 const queryClient = new QueryClient({
@@ -148,6 +149,14 @@ function AppRoutes() {
         <ProtectedRoute>
           <AppLayout>
             <GestaoFull />
+          </AppLayout>
+        </ProtectedRoute>
+      </Route>
+
+      <Route path="/anuncios-full">
+        <ProtectedRoute>
+          <AppLayout>
+            <AnunciosFull />
           </AppLayout>
         </ProtectedRoute>
       </Route>

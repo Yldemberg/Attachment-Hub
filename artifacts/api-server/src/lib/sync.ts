@@ -9,6 +9,7 @@ import {
   fetchMlItemVariations,
   fetchMlItemPricesBatch,
   getMlEffectiveLogisticType,
+  getMlFamilyMeta,
   getMlItemRepresentativeSku,
   getMlOriginalListPrice,
   getMlVariationSku,
@@ -92,6 +93,7 @@ async function syncProducts(accountId: string, mlUserId: string): Promise<void> 
       const logisticType = getMlEffectiveLogisticType(mlItemForDb);
 
       const sku = getMlItemRepresentativeSku(workItem);
+      const { familyId, familyName } = getMlFamilyMeta(mlItemForDb);
 
       const variationsJson = hasVariations
         ? workItem.variations!.map((v) => ({
@@ -131,6 +133,8 @@ async function syncProducts(accountId: string, mlUserId: string): Promise<void> 
         thumbnail: item.thumbnail,
         permalink: item.permalink,
         mlCategoryId: item.category_id,
+        familyId,
+        familyName,
         variationsJson,
         lastSyncedAt: new Date(),
       };
@@ -158,6 +162,8 @@ async function syncProducts(accountId: string, mlUserId: string): Promise<void> 
             thumbnail: values.thumbnail,
             permalink: values.permalink,
             mlCategoryId: values.mlCategoryId,
+            familyId: values.familyId,
+            familyName: values.familyName,
             variationsJson: values.variationsJson,
             lastSyncedAt: values.lastSyncedAt,
           },

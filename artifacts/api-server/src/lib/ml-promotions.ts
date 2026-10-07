@@ -928,11 +928,12 @@ export async function listPromotionItems(
     statusItem?: string;
     itemId?: string;
     limit?: number;
+    offset?: number;
     bypassCache?: boolean;
   },
 ): Promise<MlPromotionItem[]> {
   const status = filters?.status ?? "";
-  const cacheKey = `${accountId}:items:${promotionId}:${promotionType}:${status}:${filters?.itemId ?? ""}`;
+  const cacheKey = `${accountId}:items:${promotionId}:${promotionType}:${status}:${filters?.itemId ?? ""}:${filters?.limit ?? ""}:${filters?.offset ?? ""}`;
   if (!filters?.bypassCache) {
     const cached = promotionItemsCache.get(cacheKey);
     if (cached && Date.now() < cached.expiresAt) return cached.data;
@@ -946,6 +947,7 @@ export async function listPromotionItems(
   if (filters?.statusItem) params.set("status_item", filters.statusItem);
   if (filters?.itemId) params.set("item_id", filters.itemId);
   if (filters?.limit) params.set("limit", String(filters.limit));
+  if (filters?.offset) params.set("offset", String(filters.offset));
 
   const path =
     `/seller-promotions/promotions/${encodeURIComponent(promotionId)}/items?${params.toString()}`;

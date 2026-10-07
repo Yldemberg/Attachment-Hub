@@ -656,6 +656,17 @@ export function getMlVariationSku(v: MlVariation): string | null {
   return trimNonEmpty(byName?.value_name) ?? null;
 }
 
+/** User-product family that groups separate listings as variations of one product. */
+export function getMlFamilyMeta(item: Pick<MlItem, "family_id" | "family_name">): {
+  familyId: string | null;
+  familyName: string | null;
+} {
+  const raw = item.family_id;
+  const familyId = raw != null && String(raw).trim() ? String(raw).trim() : null;
+  const familyName = item.family_name?.trim() ? item.family_name.trim() : null;
+  return { familyId, familyName };
+}
+
 /** Item-level custom field, SELLER_SKU on the item, or first variation SKU. */
 export function getMlItemRepresentativeSku(item: MlItem): string | null {
   const fromCustom = trimNonEmpty(item.seller_custom_field);

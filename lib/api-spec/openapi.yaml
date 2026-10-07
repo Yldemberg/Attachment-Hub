@@ -1843,6 +1843,65 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /full/families:
+    get:
+      operationId: getFullFamilies
+      tags: [full]
+      summary: Anúncios Full agrupados por família, com 80/20, cobertura e promoção
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: account_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [all, ruptura, critico, saudavel, parado]
+            default: all
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: period_days
+          in: query
+          description: Janela de vendas (não persiste; override temporário)
+          schema:
+            type: integer
+            enum: [7, 15, 30, 60]
+        - name: pareto_only
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: without_promotion
+          in: query
+          schema:
+            type: boolean
+            default: false
+        - name: focus
+          in: query
+          schema:
+            type: string
+            enum: [all, pareto_risk, box_locked, pareto_no_promo]
+            default: all
+      responses:
+        "200":
+          description: KPIs e cards de família Full
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FullFamiliesResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /full/settings:
     get:
       operationId: getFullSettings
@@ -5451,6 +5510,160 @@ components:
             Total de itens na lista (1 por SKU/estoque) antes de filtros.
             Anúncios clássico+catálogo do mesmo SKU contam como 1.
       required: [accountId, settings, kpis, items, totalFullListings]
+
+    FullFamilyPromotion:
+      type: object
+      properties:
+        id:
+          type: string
+        type:
+          type: string
+        name:
+          type: string
+      required: [id, type, name]
+
+    FullFamilyVariation:
+      type: object
+      properties:
+        label:
+          type: string
+        sku:
+          type: string
+          nullable: true
+        productId:
+          type: string
+        mlItemId:
+          type: string
+          nullable: true
+        thumbnail:
+          type: string
+          nullable: true
+        unitsSold:
+          type: number
+        salesSharePct:
+          type: number
+          nullable: true
+        salesSource:
+          type: string
+          enum: [period, lifetime]
+        stockFull:
+          type: integer
+        coverageDays:
+          type: number
+          nullable: true
+        suggestedQty:
+          type: integer
+        sendBy:
+          type: string
+          nullable: true
+        status:
+          $ref: "#/components/schemas/FullSkuStatus"
+        onPromotion:
+          type: boolean
+        promotions:
+          type: array
+          items:
+            $ref: "#/components/schemas/FullFamilyPromotion"
+        isTopSeller:
+          type: boolean
+      required:
+        - label
+        - productId
+        - unitsSold
+        - salesSource
+        - stockFull
+        - suggestedQty
+        - status
+        - onPromotion
+        - promotions
+        - isTopSeller
+
+    FullFamilyCard:
+      type: object
+      properties:
+        id:
+          type: string
+        familyId:
+          type: string
+          nullable: true
+        name:
+          type: string
+        thumbnail:
+          type: string
+          nullable: true
+        isPareto:
+          type: boolean
+        paretoSharePct:
+          type: number
+        unitsSoldPeriod:
+          type: number
+        status:
+          $ref: "#/components/schemas/FullSkuStatus"
+        sendBy:
+          type: string
+          nullable: true
+        suggestedQty:
+          type: integer
+        onPromotionCount:
+          type: integer
+        variationCount:
+          type: integer
+        boxLocked:
+          type: boolean
+        boxLockedByLabel:
+          type: string
+          nullable: true
+        winnerLabel:
+          type: string
+          nullable: true
+        winnerCoverageDays:
+          type: number
+          nullable: true
+        variations:
+          type: array
+          items:
+            $ref: "#/components/schemas/FullFamilyVariation"
+      required:
+        - id
+        - name
+        - isPareto
+        - paretoSharePct
+        - unitsSoldPeriod
+        - status
+        - suggestedQty
+        - onPromotionCount
+        - variationCount
+        - boxLocked
+        - variations
+
+    FullFamiliesKpis:
+      type: object
+      properties:
+        paretoAtRiskCount:
+          type: integer
+        boxLockedCount:
+          type: integer
+        paretoWithoutPromotionCount:
+          type: integer
+      required: [paretoAtRiskCount, boxLockedCount, paretoWithoutPromotionCount]
+
+    FullFamiliesResponse:
+      type: object
+      properties:
+        accountId:
+          type: string
+        salesPeriodDays:
+          type: integer
+        kpis:
+          $ref: "#/components/schemas/FullFamiliesKpis"
+        families:
+          type: array
+          items:
+            $ref: "#/components/schemas/FullFamilyCard"
+        totalFamilies:
+          type: integer
+          description: Total de famílias antes dos filtros de busca, status, 80/20 e promoção
+      required: [accountId, salesPeriodDays, kpis, families, totalFamilies]
 
     FullStockSyncResponse:
       type: object

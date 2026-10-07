@@ -1211,7 +1211,7 @@ export const BulkUpdateProductListingStatusResponse = zod.object({
 });
 
 /**
- * Opts the listing into or out of Flex via ML shipping self-service API. Enabling requires an active listing; disabling is allowed for active or paused listings. The seller account must already be subscribed to Flex on Mercado Livre.
+ * Opts the listing into or out of Flex via ML Flex item API v2 (`/flex/sites/{site}/items/{id}/v2`). Enabling requires an active listing; disabling is allowed for active or paused listings. The seller account must already be subscribed to Flex on Mercado Livre.
  * @summary Enable or disable Mercado Envios Flex (Mercado Livre)
  */
 export const UpdateProductFlexParams = zod.object({
@@ -1909,6 +1909,7 @@ export const GetAdsOverviewResponse = zod.object({
  */
 export const listCriticalAdsQueryPageDefault = 1;
 export const listCriticalAdsQueryLimitDefault = 20;
+export const listCriticalAdsQueryRefreshDefault = false;
 
 export const ListCriticalAdsQueryParams = zod.object({
   search: zod.coerce
@@ -1917,6 +1918,12 @@ export const ListCriticalAdsQueryParams = zod.object({
     .describe("Filter by store name, title or problems"),
   page: zod.coerce.number().default(listCriticalAdsQueryPageDefault),
   limit: zod.coerce.number().default(listCriticalAdsQueryLimitDefault),
+  refresh: zod.coerce
+    .boolean()
+    .default(listCriticalAdsQueryRefreshDefault)
+    .describe(
+      "When true, sync listing diagnostics from Mercado Livre before listing",
+    ),
 });
 
 export const ListCriticalAdsResponse = zod.object({
@@ -2084,6 +2091,35 @@ export const GetListingTemplateResponse = zod.object({
  */
 export const DeleteListingTemplateParams = zod.object({
   id: zod.coerce.string(),
+});
+
+/**
+ * Lista os anúncios da mesma família no Mercado Livre (family_id), para publicar só algumas variações. Não publica nada.
+
+ * @summary Variações da mesma família do modelo
+ */
+export const GetListingTemplateFamilyParams = zod.object({
+  id: zod.coerce.string(),
+});
+
+export const GetListingTemplateFamilyResponse = zod.object({
+  data: zod.object({
+    familyId: zod.string().nullish(),
+    familyName: zod.string().nullish(),
+    members: zod.array(
+      zod.object({
+        templateId: zod.string().nullish(),
+        productId: zod.string().nullish(),
+        mlItemId: zod.string(),
+        name: zod.string(),
+        sku: zod.string().nullish(),
+        thumbnail: zod.string().nullish(),
+        isCurrent: zod.boolean(),
+        isCatalog: zod.boolean(),
+        isFull: zod.boolean(),
+      }),
+    ),
+  }),
 });
 
 /**
@@ -2276,6 +2312,96 @@ export const GetFullOverviewResponse = zod.object({
     .number()
     .describe(
       "Total de itens na lista (1 por SKU\/estoque) antes de filtros. Anúncios clássico+catálogo do mesmo SKU contam como 1.\n",
+    ),
+});
+
+/**
+ * @summary Anúncios Full agrupados por família, com 80/20, cobertura e promoção
+ */
+export const getFullFamiliesQueryStatusDefault = `all`;
+export const getFullFamiliesQueryParetoOnlyDefault = false;
+export const getFullFamiliesQueryWithoutPromotionDefault = false;
+export const getFullFamiliesQueryFocusDefault = `all`;
+
+export const GetFullFamiliesQueryParams = zod.object({
+  account_id: zod.coerce.string(),
+  status: zod
+    .enum(["all", "ruptura", "critico", "saudavel", "parado"])
+    .default(getFullFamiliesQueryStatusDefault),
+  search: zod.coerce.string().optional(),
+  period_days: zod
+    .union([zod.literal(7), zod.literal(15), zod.literal(30), zod.literal(60)])
+    .optional()
+    .describe("Janela de vendas (não persiste; override temporário)"),
+  pareto_only: zod.coerce
+    .boolean()
+    .default(getFullFamiliesQueryParetoOnlyDefault),
+  without_promotion: zod.coerce
+    .boolean()
+    .default(getFullFamiliesQueryWithoutPromotionDefault),
+  focus: zod
+    .enum(["all", "pareto_risk", "box_locked", "pareto_no_promo"])
+    .default(getFullFamiliesQueryFocusDefault),
+});
+
+export const GetFullFamiliesResponse = zod.object({
+  accountId: zod.string(),
+  salesPeriodDays: zod.number(),
+  kpis: zod.object({
+    paretoAtRiskCount: zod.number(),
+    boxLockedCount: zod.number(),
+    paretoWithoutPromotionCount: zod.number(),
+  }),
+  families: zod.array(
+    zod.object({
+      id: zod.string(),
+      familyId: zod.string().nullish(),
+      name: zod.string(),
+      thumbnail: zod.string().nullish(),
+      isPareto: zod.boolean(),
+      paretoSharePct: zod.number(),
+      unitsSoldPeriod: zod.number(),
+      status: zod.enum(["ruptura", "critico", "saudavel", "parado"]),
+      sendBy: zod.string().nullish(),
+      suggestedQty: zod.number(),
+      onPromotionCount: zod.number(),
+      variationCount: zod.number(),
+      boxLocked: zod.boolean(),
+      boxLockedByLabel: zod.string().nullish(),
+      winnerLabel: zod.string().nullish(),
+      winnerCoverageDays: zod.number().nullish(),
+      variations: zod.array(
+        zod.object({
+          label: zod.string(),
+          sku: zod.string().nullish(),
+          productId: zod.string(),
+          mlItemId: zod.string().nullish(),
+          thumbnail: zod.string().nullish(),
+          unitsSold: zod.number(),
+          salesSharePct: zod.number().nullish(),
+          salesSource: zod.enum(["period", "lifetime"]),
+          stockFull: zod.number(),
+          coverageDays: zod.number().nullish(),
+          suggestedQty: zod.number(),
+          sendBy: zod.string().nullish(),
+          status: zod.enum(["ruptura", "critico", "saudavel", "parado"]),
+          onPromotion: zod.boolean(),
+          promotions: zod.array(
+            zod.object({
+              id: zod.string(),
+              type: zod.string(),
+              name: zod.string(),
+            }),
+          ),
+          isTopSeller: zod.boolean(),
+        }),
+      ),
+    }),
+  ),
+  totalFamilies: zod
+    .number()
+    .describe(
+      "Total de famílias antes dos filtros de busca, status, 80\/20 e promoção",
     ),
 });
 

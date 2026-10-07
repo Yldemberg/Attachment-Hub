@@ -40,6 +40,7 @@ import type {
   DuplicateProductRequest,
   DuplicateProductResponse,
   ErrorResponse,
+  FullFamiliesResponse,
   FullInboundListResponse,
   FullInboundShipment,
   FullOverviewResponse,
@@ -50,6 +51,7 @@ import type {
   GetAmazonConnectUrl200,
   GetConnectUrl200,
   GetDashboardSummaryParams,
+  GetFullFamiliesParams,
   GetFullOverviewParams,
   GetFullSettingsParams,
   GetListingTemplate200,
@@ -86,6 +88,7 @@ import type {
   ListPromotionsParams,
   ListQuestionsParams,
   ListingPrepareJobResponse,
+  ListingTemplateFamilyResponse,
   ListingTemplateListResponse,
   MandateAdjustRequest,
   MandateAdjustResponse,
@@ -2808,7 +2811,7 @@ export const useBulkUpdateProductListingStatus = <
 };
 
 /**
- * Opts the listing into or out of Flex via ML shipping self-service API. Enabling requires an active listing; disabling is allowed for active or paused listings. The seller account must already be subscribed to Flex on Mercado Livre.
+ * Opts the listing into or out of Flex via ML Flex item API v2 (`/flex/sites/{site}/items/{id}/v2`). Enabling requires an active listing; disabling is allowed for active or paused listings. The seller account must already be subscribed to Flex on Mercado Livre.
  * @summary Enable or disable Mercado Envios Flex (Mercado Livre)
  */
 export const getUpdateProductFlexUrl = (id: string) => {
@@ -4926,6 +4929,102 @@ export const useDeleteListingTemplate = <
 };
 
 /**
+ * Lista os anúncios da mesma família no Mercado Livre (family_id), para publicar só algumas variações. Não publica nada.
+
+ * @summary Variações da mesma família do modelo
+ */
+export const getGetListingTemplateFamilyUrl = (id: string) => {
+  return `/api/listing-templates/${id}/family`;
+};
+
+export const getListingTemplateFamily = async (
+  id: string,
+  options?: RequestInit,
+): Promise<ListingTemplateFamilyResponse> => {
+  return customFetch<ListingTemplateFamilyResponse>(
+    getGetListingTemplateFamilyUrl(id),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getGetListingTemplateFamilyQueryKey = (id: string) => {
+  return [`/api/listing-templates/${id}/family`] as const;
+};
+
+export const getGetListingTemplateFamilyQueryOptions = <
+  TData = Awaited<ReturnType<typeof getListingTemplateFamily>>,
+  TError = ErrorType<UnauthorizedResponse | NotFoundResponse>,
+>(
+  id: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getListingTemplateFamily>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getGetListingTemplateFamilyQueryKey(id);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getListingTemplateFamily>>
+  > = ({ signal }) =>
+    getListingTemplateFamily(id, { signal, ...requestOptions });
+
+  return {
+    queryKey,
+    queryFn,
+    enabled: !!id,
+    ...queryOptions,
+  } as UseQueryOptions<
+    Awaited<ReturnType<typeof getListingTemplateFamily>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetListingTemplateFamilyQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getListingTemplateFamily>>
+>;
+export type GetListingTemplateFamilyQueryError = ErrorType<
+  UnauthorizedResponse | NotFoundResponse
+>;
+
+/**
+ * @summary Variações da mesma família do modelo
+ */
+
+export function useGetListingTemplateFamily<
+  TData = Awaited<ReturnType<typeof getListingTemplateFamily>>,
+  TError = ErrorType<UnauthorizedResponse | NotFoundResponse>,
+>(
+  id: string,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getListingTemplateFamily>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetListingTemplateFamilyQueryOptions(id, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
  * @summary Publicar novo anúncio a partir de um modelo
  */
 export const getPublishListingTemplateUrl = (id: string) => {
@@ -5213,6 +5312,106 @@ export function useGetFullOverview<
   },
 ): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
   const queryOptions = getGetFullOverviewQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * @summary Anúncios Full agrupados por família, com 80/20, cobertura e promoção
+ */
+export const getGetFullFamiliesUrl = (params: GetFullFamiliesParams) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/full/families?${stringifiedParams}`
+    : `/api/full/families`;
+};
+
+export const getFullFamilies = async (
+  params: GetFullFamiliesParams,
+  options?: RequestInit,
+): Promise<FullFamiliesResponse> => {
+  return customFetch<FullFamiliesResponse>(getGetFullFamiliesUrl(params), {
+    ...options,
+    method: "GET",
+  });
+};
+
+export const getGetFullFamiliesQueryKey = (params?: GetFullFamiliesParams) => {
+  return [`/api/full/families`, ...(params ? [params] : [])] as const;
+};
+
+export const getGetFullFamiliesQueryOptions = <
+  TData = Awaited<ReturnType<typeof getFullFamilies>>,
+  TError = ErrorType<
+    BadRequestResponse | UnauthorizedResponse | NotFoundResponse
+  >,
+>(
+  params: GetFullFamiliesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getFullFamilies>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey = queryOptions?.queryKey ?? getGetFullFamiliesQueryKey(params);
+
+  const queryFn: QueryFunction<Awaited<ReturnType<typeof getFullFamilies>>> = ({
+    signal,
+  }) => getFullFamilies(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getFullFamilies>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetFullFamiliesQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getFullFamilies>>
+>;
+export type GetFullFamiliesQueryError = ErrorType<
+  BadRequestResponse | UnauthorizedResponse | NotFoundResponse
+>;
+
+/**
+ * @summary Anúncios Full agrupados por família, com 80/20, cobertura e promoção
+ */
+
+export function useGetFullFamilies<
+  TData = Awaited<ReturnType<typeof getFullFamilies>>,
+  TError = ErrorType<
+    BadRequestResponse | UnauthorizedResponse | NotFoundResponse
+  >,
+>(
+  params: GetFullFamiliesParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getFullFamilies>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetFullFamiliesQueryOptions(params, options);
 
   const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
     queryKey: QueryKey;

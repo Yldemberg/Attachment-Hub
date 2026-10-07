@@ -21,6 +21,7 @@ import {
   buildMlItemProductRowSnapshot,
   fetchMlItemPricesBatch,
   getMlEffectiveLogisticType,
+  getMlFamilyMeta,
   getMlOriginalListPrice,
   itemIsMlFull,
 } from "../lib/mercadolivre";
@@ -280,6 +281,7 @@ router.post("/webhooks/mercadolivre", mlWebhookRateLimit, async (req, res) => {
         const logisticType = getMlEffectiveLogisticType(item);
 
         const { sku, variationsJson } = await buildMlItemProductRowSnapshot(account.id, item);
+        const { familyId, familyName } = getMlFamilyMeta(item);
         const originalPrice = getMlOriginalListPrice(item);
         const pricesMap = await fetchMlItemPricesBatch(account.id, [item.id]);
         const itemPrices = pricesMap.get(item.id) ?? { amount: null, regularAmount: null };
@@ -306,6 +308,8 @@ router.post("/webhooks/mercadolivre", mlWebhookRateLimit, async (req, res) => {
             thumbnail: item.thumbnail,
             permalink: item.permalink,
             mlCategoryId: item.category_id,
+            familyId,
+            familyName,
             variationsJson,
             lastSyncedAt: new Date(),
           })
@@ -328,6 +332,8 @@ router.post("/webhooks/mercadolivre", mlWebhookRateLimit, async (req, res) => {
               catalogListing: !!item.catalog_listing,
               thumbnail: item.thumbnail,
               permalink: item.permalink,
+              familyId,
+              familyName,
               variationsJson,
               lastSyncedAt: new Date(),
             },

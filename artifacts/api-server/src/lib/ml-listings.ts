@@ -9,6 +9,7 @@ import {
   enrichMlItem,
   fetchMlItemPricesBatch,
   getMlEffectiveLogisticType,
+  getMlFamilyMeta,
   getMlOriginalListPrice,
   itemIsMlFull,
 } from "./mercadolivre";
@@ -1167,6 +1168,7 @@ export async function upsertProductFromMlItem(accountId: string, item: MlItem): 
 
   const mlItemForDb = await enrichMlItem(accountId, item);
   const { sku, variationsJson } = await buildMlItemProductRowSnapshot(accountId, item);
+  const { familyId, familyName } = getMlFamilyMeta(mlItemForDb);
   const originalPrice = getMlOriginalListPrice(item);
   const pricesMap = await fetchMlItemPricesBatch(accountId, [item.id]);
   const itemPrices = pricesMap.get(item.id) ?? { amount: null, regularAmount: null };
@@ -1191,6 +1193,8 @@ export async function upsertProductFromMlItem(accountId: string, item: MlItem): 
     thumbnail: item.thumbnail,
     permalink: item.permalink,
     mlCategoryId: item.category_id,
+    familyId,
+    familyName,
     variationsJson,
     lastSyncedAt: new Date(),
   };
@@ -1218,6 +1222,8 @@ export async function upsertProductFromMlItem(accountId: string, item: MlItem): 
         thumbnail: values.thumbnail,
         permalink: values.permalink,
         mlCategoryId: values.mlCategoryId,
+        familyId: values.familyId,
+        familyName: values.familyName,
         variationsJson: values.variationsJson,
         lastSyncedAt: values.lastSyncedAt,
         updatedAt: new Date(),

@@ -7,6 +7,7 @@ import {
   getOrCreateFullSettings,
   updateFullSettings,
 } from "../lib/full-overview";
+import { buildFullFamiliesForAccount, type FullFamiliesFocus } from "../lib/full-families";
 import { syncFullStockForAccount } from "../lib/full-sync";
 import { runFullAlertsJob } from "../lib/full-alerts";
 import {
@@ -23,6 +24,15 @@ const router = Router();
 const auth = [requireAuth, requireActivePlan];
 
 const ALLOWED_PERIODS = new Set([7, 15, 30, 60]);
+
+function parseFocus(raw: unknown): FullFamiliesFocus {
+  if (raw === "pareto_risk" || raw === "box_locked" || raw === "pareto_no_promo") return raw;
+  return "all";
+}
+
+function parseBool(raw: unknown): boolean {
+  return raw === "true" || raw === "1" || raw === "yes";
+}
 
 function parseStatus(raw: unknown): FullSkuStatus | "all" {
   if (raw === "ruptura" || raw === "critico" || raw === "saudavel" || raw === "parado") {
@@ -62,6 +72,43 @@ router.get("/full/overview", ...auth, async (req, res) => {
   } catch (err) {
     logger.error({ err }, "GET /full/overview failed");
     res.status(500).json({ error: "Failed to load Full overview" });
+  }
+});
+
+router.get("/full/families", ...auth, async (req, res) => {
+  try {
+    const accountId = typeof req.query.account_id === "string" ? req.query.account_id : "";
+    if (!accountId) {
+      res.status(400).json({ error: "account_id is required" });
+      return;
+    }
+    const owns = await assertUserOwnsAccount(req.user!.id, accountId);
+    if (!owns) {
+      res.status(404).json({ error: "Account not found" });
+      return;
+    }
+
+    const status = parseStatus(req.query.status);
+    const search = typeof req.query.search === "string" ? req.query.search : undefined;
+    const periodRaw =
+      typeof req.query.period_days === "string" ? parseInt(req.query.period_days, 10) : NaN;
+    const periodDaysOverride = ALLOWED_PERIODS.has(periodRaw) ? periodRaw : undefined;
+
+    const overview = await buildFullFamiliesForAccount({
+      userId: req.user!.id,
+      accountId,
+      statusFilter: status,
+      search,
+      periodDaysOverride,
+      paretoOnly: parseBool(req.query.pareto_only),
+      withoutPromotion: parseBool(req.query.without_promotion),
+      focus: parseFocus(req.query.focus),
+    });
+
+    res.json(overview);
+  } catch (err) {
+    logger.error({ err }, "GET /full/families failed");
+    res.status(500).json({ error: "Não foi possível carregar os anúncios Full." });
   }
 });
 

@@ -1237,6 +1237,28 @@ export interface ListingTemplateListResponse {
   pagination: ListingTemplateListResponsePagination;
 }
 
+export interface ListingTemplateFamilyMember {
+  templateId?: string | null;
+  productId?: string | null;
+  mlItemId: string;
+  name: string;
+  sku?: string | null;
+  thumbnail?: string | null;
+  isCurrent: boolean;
+  isCatalog: boolean;
+  isFull: boolean;
+}
+
+export type ListingTemplateFamilyResponseData = {
+  familyId?: string | null;
+  familyName?: string | null;
+  members: ListingTemplateFamilyMember[];
+};
+
+export interface ListingTemplateFamilyResponse {
+  data: ListingTemplateFamilyResponseData;
+}
+
 /**
  * Campos opcionais para sobrescrever o payload do modelo
  */
@@ -1440,6 +1462,74 @@ export interface FullOverviewResponse {
   /** Total de itens na lista (1 por SKU/estoque) antes de filtros. Anúncios clássico+catálogo do mesmo SKU contam como 1.
    */
   totalFullListings: number;
+}
+
+export interface FullFamilyPromotion {
+  id: string;
+  type: string;
+  name: string;
+}
+
+export type FullFamilyVariationSalesSource =
+  (typeof FullFamilyVariationSalesSource)[keyof typeof FullFamilyVariationSalesSource];
+
+export const FullFamilyVariationSalesSource = {
+  period: "period",
+  lifetime: "lifetime",
+} as const;
+
+export interface FullFamilyVariation {
+  label: string;
+  sku?: string | null;
+  productId: string;
+  mlItemId?: string | null;
+  thumbnail?: string | null;
+  unitsSold: number;
+  salesSharePct?: number | null;
+  salesSource: FullFamilyVariationSalesSource;
+  stockFull: number;
+  coverageDays?: number | null;
+  suggestedQty: number;
+  sendBy?: string | null;
+  status: FullSkuStatus;
+  onPromotion: boolean;
+  promotions: FullFamilyPromotion[];
+  isTopSeller: boolean;
+}
+
+export interface FullFamilyCard {
+  id: string;
+  familyId?: string | null;
+  name: string;
+  thumbnail?: string | null;
+  isPareto: boolean;
+  paretoSharePct: number;
+  unitsSoldPeriod: number;
+  status: FullSkuStatus;
+  sendBy?: string | null;
+  suggestedQty: number;
+  onPromotionCount: number;
+  variationCount: number;
+  boxLocked: boolean;
+  boxLockedByLabel?: string | null;
+  winnerLabel?: string | null;
+  winnerCoverageDays?: number | null;
+  variations: FullFamilyVariation[];
+}
+
+export interface FullFamiliesKpis {
+  paretoAtRiskCount: number;
+  boxLockedCount: number;
+  paretoWithoutPromotionCount: number;
+}
+
+export interface FullFamiliesResponse {
+  accountId: string;
+  salesPeriodDays: number;
+  kpis: FullFamiliesKpis;
+  families: FullFamilyCard[];
+  /** Total de famílias antes dos filtros de busca, status, 80/20 e promoção */
+  totalFamilies: number;
 }
 
 export interface FullStockSyncResponse {
@@ -1904,6 +1994,50 @@ export const GetFullOverviewPeriodDays = {
   NUMBER_15: 15,
   NUMBER_30: 30,
   NUMBER_60: 60,
+} as const;
+
+export type GetFullFamiliesParams = {
+  account_id: string;
+  status?: GetFullFamiliesStatus;
+  search?: string;
+  /**
+   * Janela de vendas (não persiste; override temporário)
+   */
+  period_days?: GetFullFamiliesPeriodDays;
+  pareto_only?: boolean;
+  without_promotion?: boolean;
+  focus?: GetFullFamiliesFocus;
+};
+
+export type GetFullFamiliesStatus =
+  (typeof GetFullFamiliesStatus)[keyof typeof GetFullFamiliesStatus];
+
+export const GetFullFamiliesStatus = {
+  all: "all",
+  ruptura: "ruptura",
+  critico: "critico",
+  saudavel: "saudavel",
+  parado: "parado",
+} as const;
+
+export type GetFullFamiliesPeriodDays =
+  (typeof GetFullFamiliesPeriodDays)[keyof typeof GetFullFamiliesPeriodDays];
+
+export const GetFullFamiliesPeriodDays = {
+  NUMBER_7: 7,
+  NUMBER_15: 15,
+  NUMBER_30: 30,
+  NUMBER_60: 60,
+} as const;
+
+export type GetFullFamiliesFocus =
+  (typeof GetFullFamiliesFocus)[keyof typeof GetFullFamiliesFocus];
+
+export const GetFullFamiliesFocus = {
+  all: "all",
+  pareto_risk: "pareto_risk",
+  box_locked: "box_locked",
+  pareto_no_promo: "pareto_no_promo",
 } as const;
 
 export type GetFullSettingsParams = {
