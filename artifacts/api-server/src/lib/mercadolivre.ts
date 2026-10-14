@@ -1025,7 +1025,7 @@ export type MlUserProductStock = {
 
 export type MlFullLocalStockResult =
   | { status: "updated" }
-  | { status: "skipped"; reason: string };
+  | { status: "skipped"; reason: string; code: "unavailable" | "not_found" | "ambiguous" };
 
 const FULL_LOCAL_UNAVAILABLE =
   "Anúncio Full sem estoque local habilitado. O saldo do centro Full não é alterado por aqui.";
@@ -1067,22 +1067,32 @@ async function listUserProductIdsForSellerSku(
   accountId: string,
   mlItemId: string,
   sellerSku: string,
-): Promise<string[]> {
+): Promise<{ ids: string[]; reason: string | null }> {
   const item = await ml.get<MlItem>(accountId, `/items/${encodeURIComponent(mlItemId)}`);
   const hasVars = Array.isArray(item.variations) && item.variations.length > 0;
   if (!hasVars) {
     const id = trimNonEmpty(item.user_product_id);
-    return id ? [id] : [];
+    return id
+      ? { ids: [id], reason: null }
+      : { ids: [], reason: "Anúncio sem user product para atualizar o estoque do depósito." };
   }
 
   const detailed = await fetchMlItemVariations(accountId, mlItemId);
   const byId = new Map(detailed.map((d) => [d.id, d]));
   const merged = item.variations!.map((v) => mergeMlVariation(v, byId.get(v.id)));
-  const ids = merged
-    .filter((v) => sameSellerSku(getMlVariationSku(v), sellerSku))
-    .map((v) => trimNonEmpty(v.user_product_id))
-    .filter((id): id is string => !!id);
-  return [...new Set(ids)];
+  const matched = merged.filter((v) => sameSellerSku(getMlVariationSku(v), sellerSku));
+  if (matched.length === 0) {
+    return { ids: [], reason: "SKU não encontrado nas variações deste anúncio." };
+  }
+  const ids = [
+    ...new Set(
+      matched.map((v) => trimNonEmpty(v.user_product_id)).filter((id): id is string => !!id),
+    ),
+  ];
+  if (ids.length === 0) {
+    return { ids: [], reason: "Variação deste SKU sem user product para atualizar o depósito." };
+  }
+  return { ids, reason: null };
 }
 
 async function fetchUserProductStock(
@@ -1109,13 +1119,14 @@ async function writeUserProductLocalStock(
   const warehouses = locations.filter((loc) => loc.type === "seller_warehouse");
 
   if (!hasSellingAddress && warehouses.length === 0) {
-    return { status: "skipped", reason: FULL_LOCAL_UNAVAILABLE };
+    return { status: "skipped", code: "unavailable", reason: FULL_LOCAL_UNAVAILABLE };
   }
   if (!hasSellingAddress && warehouses.length > 1) {
     return {
       status: "skipped",
+      code: "ambiguous",
       reason:
-        "Anúncio Full com mais de um depósito local. O estoque mandatário é um saldo único por SKU.",
+        "Anúncio com mais de um depósito local. O estoque mandatário é um saldo único por SKU.",
     };
   }
   if (!version) {
@@ -1128,7 +1139,8 @@ async function writeUserProductLocalStock(
   if (!hasSellingAddress && (!storeId || !networkNodeId)) {
     return {
       status: "skipped",
-      reason: "Depósito local do anúncio Full sem identificador para atualizar o estoque.",
+      code: "ambiguous",
+      reason: "Depósito local sem identificador para atualizar o estoque.",
     };
   }
 
@@ -1155,7 +1167,7 @@ async function writeUserProductLocalStock(
       return writeUserProductLocalStock(accountId, userProductId, quantity, 1);
     }
     if (mlStockErrorIsMissingLocalOption(message)) {
-      return { status: "skipped", reason: FULL_LOCAL_UNAVAILABLE };
+      return { status: "skipped", code: "unavailable", reason: FULL_LOCAL_UNAVAILABLE };
     }
     throw err;
   }
@@ -1171,22 +1183,31 @@ export async function putMlFullLocalStockForSellerSku(
   sellerSku: string,
   quantity: number,
 ): Promise<MlFullLocalStockResult> {
-  const userProductIds = await listUserProductIdsForSellerSku(accountId, mlItemId, sellerSku);
+  const { ids: userProductIds, reason } = await listUserProductIdsForSellerSku(
+    accountId,
+    mlItemId,
+    sellerSku,
+  );
   if (userProductIds.length === 0) {
     return {
       status: "skipped",
-      reason: "Anúncio Full sem user product para este SKU.",
+      code: "not_found",
+      reason: reason ?? "Anúncio sem user product para este SKU.",
     };
   }
 
   let updatedAny = false;
-  let lastSkip = FULL_LOCAL_UNAVAILABLE;
+  let lastSkip: MlFullLocalStockResult = {
+    status: "skipped",
+    code: "unavailable",
+    reason: FULL_LOCAL_UNAVAILABLE,
+  };
   for (const userProductId of userProductIds) {
     const result = await writeUserProductLocalStock(accountId, userProductId, quantity);
     if (result.status === "updated") updatedAny = true;
-    else lastSkip = result.reason;
+    else lastSkip = result;
   }
-  return updatedAny ? { status: "updated" } : { status: "skipped", reason: lastSkip };
+  return updatedAny ? { status: "updated" } : lastSkip;
 }
 
 /** Quantidade atual do depósito local no anúncio Full, quando a opção existe. */
@@ -1195,7 +1216,7 @@ export async function readMlFullLocalStockQuantity(
   mlItemId: string,
   sellerSku: string,
 ): Promise<number | null> {
-  const userProductIds = await listUserProductIdsForSellerSku(accountId, mlItemId, sellerSku);
+  const { ids: userProductIds } = await listUserProductIdsForSellerSku(accountId, mlItemId, sellerSku);
   const quantities: number[] = [];
   for (const userProductId of userProductIds) {
     const { stock } = await fetchUserProductStock(accountId, userProductId);

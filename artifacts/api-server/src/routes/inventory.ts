@@ -15,7 +15,11 @@ import { patchAmazonListingQuantity } from "../lib/amazon-listings";
 import { recordSkuInventoryMovement, upsertSkuMandateQuantity } from "../lib/sku-mandate";
 import { propagateStockBySku } from "../lib/order-mandate-stock";
 import { getUserAccountIds } from "../lib/account-scope";
-import { isAmazonProductRow, productsMatchSellerSku } from "../lib/product-sku";
+import {
+  isAmazonProductRow,
+  productsMatchSellerSku,
+  productsMatchSellerSkuIncludingVariations,
+} from "../lib/product-sku";
 
 const router = Router();
 const auth = [requireAuth, requireActivePlan];
@@ -78,6 +82,13 @@ function productHasFullLocalStock(row: Pick<ProductRow, "isFull" | "isFlex" | "l
   if (!row.isFull) return false;
   if (row.isFlex) return true;
   return (row.logisticType ?? "").toLowerCase().includes("self_service");
+}
+
+function accountLabel(nickname: string | null | undefined, platform: string | null | undefined): string {
+  const name = nickname?.trim();
+  if (name) return name;
+  if (platform === "amazon") return "Amazon";
+  return "Mercado Livre";
 }
 
 /** Anúncio exibido na lista: combina com o termo; senão prioriza não Full; senão Full. */
@@ -494,16 +505,20 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
       .select({
         product: productsTable,
         platform: accountsTable.platform,
+        nickname: accountsTable.mlNickname,
       })
       .from(productsTable)
       .innerJoin(accountsTable, eq(productsTable.accountId, accountsTable.id))
       .where(
-        and(inArray(productsTable.accountId, accountIds), productsMatchSellerSku(sku)),
+        and(
+          inArray(productsTable.accountId, accountIds),
+          productsMatchSellerSkuIncludingVariations(sku),
+        ),
       );
 
     const localRows = rows.filter(({ product }) => !product.isFull);
-    const fullLocalRows = rows.filter(({ product, platform }) => {
-      if (!productHasFullLocalStock(product) || !product.mlItemId) return false;
+    const fullRows = rows.filter(({ product, platform }) => {
+      if (!product.isFull || !product.mlItemId) return false;
       return !isAmazonProductRow({
         platform,
         amazonSku: product.amazonSku,
@@ -511,7 +526,7 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
       });
     });
 
-    if (localRows.length === 0 && fullLocalRows.length === 0) {
+    if (localRows.length === 0 && fullRows.length === 0) {
       res.status(404).json({
         error: {
           code: "NOT_FOUND",
@@ -538,7 +553,7 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
 
     if (!mandateRow && localRows.length === 0) {
       const localQtys: number[] = [];
-      for (const { product } of fullLocalRows) {
+      for (const { product } of fullRows) {
         try {
           const qty = await readMlFullLocalStockQuantity(product.accountId, product.mlItemId!, sku);
           if (qty != null) localQtys.push(qty);
@@ -576,7 +591,8 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
     let updated = 0;
     let failed = 0;
 
-    for (const { product, platform } of localRows) {
+    for (const { product, platform, nickname } of localRows) {
+      const label = accountLabel(nickname, platform);
       if (isAmazonProductRow({ platform, amazonSku: product.amazonSku, mlItemId: product.mlItemId })) {
         const sellerSku = product.amazonSku || product.sku || sku;
         if (!sellerSku) {
@@ -585,7 +601,7 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
             productId: product.id,
             mlItemId: "",
             success: false,
-            reason: "Amazon listing without seller SKU",
+            reason: `${label}: anúncio Amazon sem SKU`,
           });
           continue;
         }
@@ -612,7 +628,7 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
             productId: product.id,
             mlItemId: "",
             success: false,
-            reason: (err as Error).message,
+            reason: `${label}: ${(err as Error).message}`,
           });
         }
         continue;
@@ -624,7 +640,7 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
           productId: product.id,
           mlItemId: "",
           success: false,
-          reason: "missing mlItemId",
+          reason: `${label}: anúncio sem MLB`,
         });
         continue;
       }
@@ -638,17 +654,51 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
         updated++;
         results.push({ productId: product.id, mlItemId: product.mlItemId, success: true, reason: null });
       } catch (err) {
-        failed++;
-        results.push({
-          productId: product.id,
-          mlItemId: product.mlItemId,
-          success: false,
-          reason: (err as Error).message,
-        });
+        try {
+          const localStock = await putMlFullLocalStockForSellerSku(
+            product.accountId,
+            product.mlItemId,
+            sku,
+            mandateQty,
+          );
+          if (localStock.status === "updated") {
+            const after = await ml.get<MlItem>(
+              product.accountId,
+              `/items/${encodeURIComponent(product.mlItemId)}`,
+            );
+            await db
+              .update(productsTable)
+              .set({ availableQuantity: after.available_quantity, updatedAt: new Date() })
+              .where(eq(productsTable.id, product.id));
+            updated++;
+            results.push({ productId: product.id, mlItemId: product.mlItemId, success: true, reason: null });
+            continue;
+          }
+          failed++;
+          results.push({
+            productId: product.id,
+            mlItemId: product.mlItemId,
+            success: false,
+            reason: `${label}: ${localStock.code === "unavailable" ? (err as Error).message : localStock.reason}`,
+          });
+        } catch (fallbackErr) {
+          failed++;
+          req.log.warn(
+            { err, fallbackErr, productId: product.id, mlItemId: product.mlItemId, sku, nickname: label },
+            "mandate-adjust: local listing stock failed",
+          );
+          results.push({
+            productId: product.id,
+            mlItemId: product.mlItemId,
+            success: false,
+            reason: `${label}: ${(err as Error).message}`,
+          });
+        }
       }
     }
 
-    for (const { product } of fullLocalRows) {
+    for (const { product, nickname } of fullRows) {
+      const label = accountLabel(nickname, "mercadolivre");
       const mlItemId = product.mlItemId!;
       try {
         const result = await putMlFullLocalStockForSellerSku(
@@ -658,34 +708,40 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
           mandateQty,
         );
         if (result.status === "updated") {
+          if (!product.isFlex) {
+            await db
+              .update(productsTable)
+              .set({ isFlex: true, updatedAt: new Date() })
+              .where(eq(productsTable.id, product.id));
+          }
           updated++;
           results.push({ productId: product.id, mlItemId, success: true, reason: null });
           continue;
         }
         req.log.info(
-          { productId: product.id, mlItemId, sku, reason: result.reason },
+          { productId: product.id, mlItemId, sku, nickname: label, reason: result.reason, code: result.code },
           "mandate-adjust: Full listing local stock not updated",
         );
-        if (localRows.length === 0) {
+        if (result.code !== "unavailable" || productHasFullLocalStock(product)) {
           failed++;
           results.push({
             productId: product.id,
             mlItemId,
             success: false,
-            reason: result.reason,
+            reason: `${label}: ${result.reason}`,
           });
         }
       } catch (err) {
         failed++;
         req.log.warn(
-          { err, productId: product.id, mlItemId, sku },
+          { err, productId: product.id, mlItemId, sku, nickname: label },
           "mandate-adjust: Full listing local stock failed",
         );
         results.push({
           productId: product.id,
           mlItemId,
           success: false,
-          reason: (err as Error).message,
+          reason: `${label}: ${(err as Error).message}`,
         });
       }
     }
