@@ -863,6 +863,7 @@ export function installMockFetch(): void {
         const title = (rep.title ?? "").trim();
         const titleShort = title.length <= 72 ? title : `${title.slice(0, 71)}…`;
         const nonFullListingCount = list.filter((p) => !p.isFull).length;
+        const fullLocalListingCount = list.filter((p) => p.isFull && p.isFlex).length;
         return {
           sku,
           mandateQuantity: _mockMandateQty[sku] ?? null,
@@ -875,6 +876,7 @@ export function installMockFetch(): void {
           representativeProductId: rep.id,
           listingCount: list.length,
           nonFullListingCount,
+          fullLocalListingCount,
         };
       });
       return jsonResponse({ data });

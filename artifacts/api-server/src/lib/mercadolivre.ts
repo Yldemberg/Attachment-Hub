@@ -145,12 +145,14 @@ async function getValidToken(accountId: string): Promise<string> {
   return account.accessToken!;
 }
 
-async function mlFetch<T>(
+type MlFetchMeta<T> = { data: T; headers: Headers };
+
+async function mlFetchMeta<T>(
   accountId: string,
   path: string,
   options: RequestInit = {},
   retries = MAX_RETRIES,
-): Promise<T> {
+): Promise<MlFetchMeta<T>> {
   const token = await getValidToken(accountId);
   const url = path.startsWith("http") ? path : `${ML_BASE_URL}${path}`;
 
@@ -199,15 +201,15 @@ async function mlFetch<T>(
       }
 
       if (res.status === 204) {
-        return undefined as T;
+        return { data: undefined as T, headers: res.headers };
       }
 
       const text = await res.text();
       if (!text) {
-        return undefined as T;
+        return { data: undefined as T, headers: res.headers };
       }
 
-      return JSON.parse(text) as T;
+      return { data: JSON.parse(text) as T, headers: res.headers };
     } catch (err) {
       clearTimeout(timeoutId);
       lastError = err as Error;
@@ -219,6 +221,16 @@ async function mlFetch<T>(
   }
 
   throw lastError ?? new Error("ML API request failed");
+}
+
+async function mlFetch<T>(
+  accountId: string,
+  path: string,
+  options: RequestInit = {},
+  retries = MAX_RETRIES,
+): Promise<T> {
+  const { data } = await mlFetchMeta<T>(accountId, path, options, retries);
+  return data;
 }
 
 export const ml = {
@@ -238,6 +250,21 @@ export const ml = {
     mlFetch<T>(accountId, path, {
       method: "PUT",
       body: JSON.stringify(body),
+    }),
+
+  getMeta: <T>(accountId: string, path: string) =>
+    mlFetchMeta<T>(accountId, path, { method: "GET" }),
+
+  putWithHeaders: <T>(
+    accountId: string,
+    path: string,
+    body: unknown,
+    extraHeaders: Record<string, string>,
+  ) =>
+    mlFetch<T>(accountId, path, {
+      method: "PUT",
+      body: JSON.stringify(body),
+      headers: extraHeaders,
     }),
 
   delete: <T>(accountId: string, path: string) =>
@@ -406,6 +433,8 @@ export type MlVariation = {
   seller_sku?: string | null;
   /** Fulfillment inventory id for this variation (Envios Full). */
   inventory_id?: string | null;
+  /** User Product id — stock locations (Full e depósito do vendedor) ficam neste recurso. */
+  user_product_id?: string | null;
   /**
    * Per-variation attributes from GET /items/{id}/variations (e.g. SELLER_SKU).
    * Multiget /items?ids= often omits these.
@@ -979,6 +1008,202 @@ export async function putMlItemStockForSellerSku(
     available_quantity: getMlVariationSku(v) === sellerSku ? quantity : v.available_quantity,
   }));
   await ml.put(accountId, `/items/${encodeURIComponent(mlItemId)}`, { variations: payloadVars });
+}
+
+export type MlUserProductStockLocation = {
+  type?: string;
+  quantity?: number;
+  store_id?: string | number;
+  network_node_id?: string | number;
+};
+
+export type MlUserProductStock = {
+  locations?: MlUserProductStockLocation[] | null;
+  id?: string;
+  user_id?: number;
+};
+
+export type MlFullLocalStockResult =
+  | { status: "updated" }
+  | { status: "skipped"; reason: string };
+
+const FULL_LOCAL_UNAVAILABLE =
+  "Anúncio Full sem estoque local habilitado. O saldo do centro Full não é alterado por aqui.";
+
+function sameSellerSku(a: string | null | undefined, b: string): boolean {
+  return !!a && a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+function mlStockLocationId(value: string | number | null | undefined): string | null {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (typeof value === "string" && value.trim()) return value.trim();
+  return null;
+}
+
+function mlStockErrorIsMissingLocalOption(message: string): boolean {
+  const m = message.toLowerCase();
+  return (
+    m.includes("ml api 404") ||
+    m.includes("fulfillment only") ||
+    m.includes("without inventory id") ||
+    m.includes("full inbound") ||
+    m.includes("cannot modify selling address")
+  );
+}
+
+/** Saldo que o vendedor controla no mesmo anúncio Full (depósito local), sem o estoque do centro Full. */
+export function mlFullLocalQuantity(stock: MlUserProductStock): number | null {
+  const locations = stock.locations ?? [];
+  const selling = locations.find((loc) => loc.type === "selling_address");
+  if (selling && typeof selling.quantity === "number") return selling.quantity;
+  const warehouses = locations.filter((loc) => loc.type === "seller_warehouse");
+  if (warehouses.length === 1 && typeof warehouses[0]?.quantity === "number") {
+    return warehouses[0].quantity;
+  }
+  return null;
+}
+
+async function listUserProductIdsForSellerSku(
+  accountId: string,
+  mlItemId: string,
+  sellerSku: string,
+): Promise<string[]> {
+  const item = await ml.get<MlItem>(accountId, `/items/${encodeURIComponent(mlItemId)}`);
+  const hasVars = Array.isArray(item.variations) && item.variations.length > 0;
+  if (!hasVars) {
+    const id = trimNonEmpty(item.user_product_id);
+    return id ? [id] : [];
+  }
+
+  const detailed = await fetchMlItemVariations(accountId, mlItemId);
+  const byId = new Map(detailed.map((d) => [d.id, d]));
+  const merged = item.variations!.map((v) => mergeMlVariation(v, byId.get(v.id)));
+  const ids = merged
+    .filter((v) => sameSellerSku(getMlVariationSku(v), sellerSku))
+    .map((v) => trimNonEmpty(v.user_product_id))
+    .filter((id): id is string => !!id);
+  return [...new Set(ids)];
+}
+
+async function fetchUserProductStock(
+  accountId: string,
+  userProductId: string,
+): Promise<{ stock: MlUserProductStock; version: string | null }> {
+  const { data, headers } = await ml.getMeta<MlUserProductStock>(
+    accountId,
+    `/user-products/${encodeURIComponent(userProductId)}/stock`,
+  );
+  return { stock: data, version: headers.get("x-version") };
+}
+
+async function writeUserProductLocalStock(
+  accountId: string,
+  userProductId: string,
+  quantity: number,
+  attempt = 0,
+): Promise<MlFullLocalStockResult> {
+  try {
+  const { stock, version } = await fetchUserProductStock(accountId, userProductId);
+  const locations = stock.locations ?? [];
+  const hasSellingAddress = locations.some((loc) => loc.type === "selling_address");
+  const warehouses = locations.filter((loc) => loc.type === "seller_warehouse");
+
+  if (!hasSellingAddress && warehouses.length === 0) {
+    return { status: "skipped", reason: FULL_LOCAL_UNAVAILABLE };
+  }
+  if (!hasSellingAddress && warehouses.length > 1) {
+    return {
+      status: "skipped",
+      reason:
+        "Anúncio Full com mais de um depósito local. O estoque mandatário é um saldo único por SKU.",
+    };
+  }
+  if (!version) {
+    throw new Error("Mercado Livre não retornou o header x-version do estoque");
+  }
+
+  const warehouse = warehouses[0];
+  const storeId = mlStockLocationId(warehouse?.store_id);
+  const networkNodeId = mlStockLocationId(warehouse?.network_node_id);
+  if (!hasSellingAddress && (!storeId || !networkNodeId)) {
+    return {
+      status: "skipped",
+      reason: "Depósito local do anúncio Full sem identificador para atualizar o estoque.",
+    };
+  }
+
+  const path = hasSellingAddress
+    ? `/user-products/${encodeURIComponent(userProductId)}/stock/type/selling_address`
+    : `/user-products/${encodeURIComponent(userProductId)}/stock/type/seller_warehouse`;
+  const body = hasSellingAddress
+    ? { quantity }
+    : {
+        locations: [
+          {
+            store_id: storeId,
+            network_node_id: networkNodeId,
+            quantity,
+          },
+        ],
+      };
+
+    await ml.putWithHeaders(accountId, path, body, { "x-version": version });
+    return { status: "updated" };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (attempt === 0 && message.includes("409")) {
+      return writeUserProductLocalStock(accountId, userProductId, quantity, 1);
+    }
+    if (mlStockErrorIsMissingLocalOption(message)) {
+      return { status: "skipped", reason: FULL_LOCAL_UNAVAILABLE };
+    }
+    throw err;
+  }
+}
+
+/**
+ * Atualiza o estoque do depósito do vendedor em um anúncio Full que também vende estoque local.
+ * Não altera `meli_facility` (saldo do centro Full).
+ */
+export async function putMlFullLocalStockForSellerSku(
+  accountId: string,
+  mlItemId: string,
+  sellerSku: string,
+  quantity: number,
+): Promise<MlFullLocalStockResult> {
+  const userProductIds = await listUserProductIdsForSellerSku(accountId, mlItemId, sellerSku);
+  if (userProductIds.length === 0) {
+    return {
+      status: "skipped",
+      reason: "Anúncio Full sem user product para este SKU.",
+    };
+  }
+
+  let updatedAny = false;
+  let lastSkip = FULL_LOCAL_UNAVAILABLE;
+  for (const userProductId of userProductIds) {
+    const result = await writeUserProductLocalStock(accountId, userProductId, quantity);
+    if (result.status === "updated") updatedAny = true;
+    else lastSkip = result.reason;
+  }
+  return updatedAny ? { status: "updated" } : { status: "skipped", reason: lastSkip };
+}
+
+/** Quantidade atual do depósito local no anúncio Full, quando a opção existe. */
+export async function readMlFullLocalStockQuantity(
+  accountId: string,
+  mlItemId: string,
+  sellerSku: string,
+): Promise<number | null> {
+  const userProductIds = await listUserProductIdsForSellerSku(accountId, mlItemId, sellerSku);
+  const quantities: number[] = [];
+  for (const userProductId of userProductIds) {
+    const { stock } = await fetchUserProductStock(accountId, userProductId);
+    const qty = mlFullLocalQuantity(stock);
+    if (qty != null) quantities.push(qty);
+  }
+  if (quantities.length === 0) return null;
+  return Math.min(...quantities);
 }
 
 export type MlQuestion = {

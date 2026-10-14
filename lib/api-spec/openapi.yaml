@@ -3852,6 +3852,9 @@ components:
         nonFullListingCount:
           type: integer
           description: Quantidade de anúncios não Full com este SKU (0 = só Full)
+        fullLocalListingCount:
+          type: integer
+          description: Anúncios Full que também vendem estoque do depósito do vendedor (Flex no mesmo anúncio)
         taxPercent:
           type: number
           nullable: true
@@ -3867,6 +3870,7 @@ components:
         - representativeProductId
         - listingCount
         - nonFullListingCount
+        - fullLocalListingCount
 
     InventorySkuFinancialsPatchRequest:
       type: object

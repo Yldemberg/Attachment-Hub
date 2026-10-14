@@ -231,7 +231,7 @@ export default function GeneralInventory() {
         if (data.failed > 0) {
           toast({
             variant: data.updated > 0 ? "default" : "destructive",
-            title: data.updated > 0 ? "Estoque parcialmente atualizado" : "Falha ao atualizar Amazon",
+            title: data.updated > 0 ? "Estoque parcialmente atualizado" : "Falha ao atualizar estoque",
             description:
               data.updated > 0
                 ? `SKU ${data.sku}: ${data.updated} ok, ${data.failed} falha(s).${failedReasons.length ? ` ${failedReasons.join(" · ")}` : ""}`
@@ -240,7 +240,7 @@ export default function GeneralInventory() {
         } else {
           toast({
             title: "Estoque atualizado",
-            description: `SKU ${data.sku}: mandatário ${data.mandateQuantity} un. · ${data.updated} anúncio(s) atualizado(s) (ML e Amazon).`,
+            description: `SKU ${data.sku}: mandatário ${data.mandateQuantity} un. · ${data.updated} anúncio(s) atualizado(s), incluindo o depósito de anúncios Full com estoque local.`,
           });
         }
         queryClient.invalidateQueries({ queryKey: ["/api/inventory/search"] });
@@ -401,7 +401,8 @@ export default function GeneralInventory() {
   const nonFullListingCount = selected
     ? (selected.nonFullListingCount ?? selected.listingCount)
     : 0;
-  const canMandateMirror = nonFullListingCount > 0;
+  const fullLocalListingCount = selected?.fullLocalListingCount ?? 0;
+  const canMandateMirror = nonFullListingCount > 0 || fullLocalListingCount > 0;
 
   return (
     <div className="h-full flex flex-col overflow-hidden bg-background">
@@ -411,7 +412,7 @@ export default function GeneralInventory() {
           <p className="text-muted-foreground text-xs leading-snug">
             {tab === "history"
               ? "Consulte entradas e saídas por SKU e data (ajustes manuais, vendas, produto e sync)."
-              : "Busque por SKU, descrição ou MLB. Inclui anúncios Full e não Full (ML e Amazon). O estoque mandatário só pode ser espelhado nos anúncios não Full."}
+              : "Busque por SKU, descrição ou MLB. Inclui anúncios Full e não Full (ML e Amazon). O estoque mandatário espelha nos anúncios locais e no depósito dos anúncios Full que também vendem estoque local."}
           </p>
         </div>
         <Tabs
@@ -516,7 +517,9 @@ export default function GeneralInventory() {
                             {item.titleShort}
                           </p>
                           {(item.nonFullListingCount ?? item.listingCount) === 0 ? (
-                            <p className="mt-0.5 text-[10px] font-medium text-sky-700">Somente Full</p>
+                            <p className="mt-0.5 text-[10px] font-medium text-sky-700">
+                              {(item.fullLocalListingCount ?? 0) > 0 ? "Full com estoque local" : "Somente Full"}
+                            </p>
                           ) : null}
                           {item.variationLabel && (
                             <p className="mt-0.5 line-clamp-1 text-[10px] text-muted-foreground">
@@ -605,7 +608,7 @@ export default function GeneralInventory() {
                       </span>
                       {(item.nonFullListingCount ?? item.listingCount) === 0 && (
                         <span className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-800">
-                          Somente Full
+                          {(item.fullLocalListingCount ?? 0) > 0 ? "Full com estoque local" : "Somente Full"}
                         </span>
                       )}
                       {item.listingCount > 1 && (
@@ -674,8 +677,8 @@ export default function GeneralInventory() {
                 <div className="mt-2 text-xs space-y-0.5">
                   {!canMandateMirror && (
                     <p className="text-amber-800 dark:text-amber-200/90 rounded-md border border-amber-200 bg-amber-50 dark:bg-amber-950/40 dark:border-amber-900 px-2 py-1.5 leading-snug mb-2">
-                      Este SKU está apenas em anúncios Full (Fulfillment). O ajuste mandatário e o espelhamento
-                      automático valem só para anúncios não Full; no Full o estoque é tratado pelo Mercado Envios.
+                      Este SKU está apenas em anúncios Full (Fulfillment). O ajuste mandatário não altera o estoque
+                      do centro Full. Ele só espelha anúncios locais e anúncios Full que também vendem do seu depósito.
                     </p>
                   )}
                   <p>
@@ -747,6 +750,12 @@ export default function GeneralInventory() {
 
             {canMandateMirror && (
               <>
+            {fullLocalListingCount > 0 && (
+              <p className="text-[11px] text-muted-foreground leading-snug mb-3">
+                {fullLocalListingCount} anúncio(s) Full com estoque local também recebem esta quantidade no depósito.
+                O saldo do centro Full não muda.
+              </p>
+            )}
             <RadioGroup
               value={operation}
               onValueChange={(v) => setOperation(v as Operation)}

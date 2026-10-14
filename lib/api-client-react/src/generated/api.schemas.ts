@@ -604,6 +604,8 @@ export interface InventorySearchItem {
   listingCount: number;
   /** Quantidade de anúncios não Full com este SKU (0 = só Full) */
   nonFullListingCount: number;
+  /** Anúncios Full que também vendem estoque do depósito do vendedor */
+  fullLocalListingCount: number;
   /** Percentual de imposto (0–100) salvo pelo usuário */
   taxPercent?: number | null;
   /** Preço de compra de referência (BRL) */

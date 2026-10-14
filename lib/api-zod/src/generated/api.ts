@@ -1357,6 +1357,11 @@ export const SearchInventoryResponse = zod.object({
       nonFullListingCount: zod
         .number()
         .describe("Quantidade de anúncios não Full com este SKU (0 = só Full)"),
+      fullLocalListingCount: zod
+        .number()
+        .describe(
+          "Anúncios Full que também vendem estoque do depósito do vendedor (Flex no mesmo anúncio)",
+        ),
       taxPercent: zod
         .number()
         .nullish()

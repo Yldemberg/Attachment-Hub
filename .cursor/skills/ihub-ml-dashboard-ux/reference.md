@@ -26,7 +26,7 @@ Rotas em `artifacts/ihub/src/App.tsx`. Navegação em `navItems` de `artifacts/i
 | `/products/new`, `/products/:id`, `/products/:id/edit` | Criar / ver / editar anúncio | Publicar e manter o anúncio MLB. Criação em passos: conta e título, categoria, atributos, fotos e preço, revisão. |
 | `/listing-templates`, `/listing-templates/:id` | Modelos de anúncio | Reusar ficha para publicar família ou anúncio sem preencher atributo do zero. |
 | `/promotions`, `/promotions/:promotionId` | Promoções | Entrar em campanha ou criar desconto. Preço fora da faixa da campanha o Mercado Livre recusa. |
-| `/inventory` | Inventário geral | Buscar por SKU, descrição ou MLB. Inclui anúncio Full e não Full (ML e Amazon). Estoque mandatário só espelha nos anúncios não Full do mesmo SKU. Aba de histórico: entradas e saídas. |
+| `/inventory` | Inventário geral | Buscar por SKU, descrição ou MLB. Inclui anúncio Full e não Full (ML e Amazon). Estoque mandatário espelha nos anúncios locais e no estoque do depósito dos anúncios Full que também vendem estoque local (mesmo SKU). O saldo do centro Full não muda. Aba de histórico: entradas e saídas. |
 | `/full` | Gestão Full | Evitar ruptura e estoque parado no Full: cobertura em dias, quanto enviar, alertas. Sem conta Mercado Livre, a tela manda conectar em Integrações. |
 | `/anuncios-full` | Anúncios Full | Decidir a família: 80/20 do período, ruptura, data de envio, promoções e a variação lenta que trava a caixa fechada. O envio em si continua em Gestão Full. |
 
