@@ -49,7 +49,7 @@ import { useToast } from "@/hooks/use-toast";
 import { PromotionTypeBadge, formatDeadline } from "./components/PromotionTypeBadge";
 import { ActivatePromotionDialog } from "./components/ActivatePromotionDialog";
 import { CreatePriceDiscountDialog } from "./components/CreatePriceDiscountDialog";
-import { PromotionEarningsBlock } from "./components/PromotionEarningsBlock";
+import { PromotionEarningsBlock, calcNetProfit } from "./components/PromotionEarningsBlock";
 import {
   bulkActivateToastContent,
   buildBulkActivatePayloadItems,
@@ -58,6 +58,9 @@ import {
 } from "./components/bulkActivateFeedback";
 
 const ALL_CANDIDATES = "all-candidates";
+const NET_PROFIT_THRESHOLD = 15;
+
+type ProfitBand = "all" | "above" | "below";
 
 const SELLER_CREATED_TYPES = new Set([
   "PRICE_DISCOUNT",
@@ -82,6 +85,28 @@ function isNonActivatedItem(entry: PromotionInboxEntry): boolean {
 
 function hasPositiveStock(entry: { availableQuantity?: number | null }): boolean {
   return (entry.availableQuantity ?? 0) > 0;
+}
+
+function entryNetProfitPercent(entry: PromotionInboxEntry): number | null {
+  return (
+    calcNetProfit({
+      netProceeds: entry.netProceeds?.amount,
+      promoPrice: entry.suggestedDiscountedPrice,
+      taxPercent: entry.taxPercent,
+      purchasePrice: entry.purchasePrice,
+    })?.percent ?? null
+  );
+}
+
+function matchesProfitBand(entry: PromotionInboxEntry, band: ProfitBand): boolean {
+  if (band === "all") return true;
+  const percent = entryNetProfitPercent(entry);
+  if (percent == null) return false;
+  return band === "above" ? percent > NET_PROFIT_THRESHOLD : percent < NET_PROFIT_THRESHOLD;
+}
+
+function profitBandPhrase(band: Exclude<ProfitBand, "all">): string {
+  return band === "above" ? "lucro líquido acima de 15%" : "lucro líquido abaixo de 15%";
 }
 
 function parseCampaignValue(value: string): {
@@ -329,6 +354,7 @@ export default function Promotions() {
   const [accountId, setAccountId] = useState<string>("all");
   const [selectedCampaign, setSelectedCampaign] = useState(ALL_CANDIDATES);
   const [search, setSearch] = useState("");
+  const [profitBand, setProfitBand] = useState<ProfitBand>("all");
   const [page, setPage] = useState(1);
   const [refreshing, setRefreshing] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -476,6 +502,11 @@ export default function Promotions() {
     return entries.filter((e) => isNonActivatedItem(e) && hasPositiveStock(e));
   }, [campaignFilter, selectedCampaignMeta, itemsData?.data, inboxData?.data]);
 
+  const visibleEntries = useMemo(
+    () => candidateEntries.filter((entry) => matchesProfitBand(entry, profitBand)),
+    [candidateEntries, profitBand],
+  );
+
   const pagination = campaignFilter ? itemsData?.pagination : inboxData?.pagination;
 
   const isLoading = campaignFilter ? itemsLoading : inboxLoading;
@@ -519,8 +550,8 @@ export default function Promotions() {
   }
 
   const currentPageKeys = useMemo(
-    () => candidateEntries.map(entrySelectionKey),
-    [candidateEntries],
+    () => visibleEntries.map(entrySelectionKey),
+    [visibleEntries],
   );
 
   const allPageSelected =
@@ -540,7 +571,7 @@ export default function Promotions() {
   }
 
   async function handleBulkActivate() {
-    const entries = candidateEntries.filter((e) => selected.has(entrySelectionKey(e)));
+    const entries = visibleEntries.filter((e) => selected.has(entrySelectionKey(e)));
     if (entries.length === 0 || bulkPending) return;
 
     const byPromo = new Map<string, PromotionInboxEntry[]>();
@@ -708,6 +739,26 @@ export default function Promotions() {
             </Select>
           )}
 
+          {!isCreatedTab && (
+            <Select
+              value={profitBand}
+              onValueChange={(v) => {
+                setProfitBand(v as ProfitBand);
+                setPage(1);
+                setSelected(new Set());
+              }}
+            >
+              <SelectTrigger className="w-[200px] h-8 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Lucro líquido: todos</SelectItem>
+                <SelectItem value="above">Acima de 15%</SelectItem>
+                <SelectItem value="below">Abaixo de 15%</SelectItem>
+              </SelectContent>
+            </Select>
+          )}
+
           <div className="relative flex-1 min-w-[180px]">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
             <Input
@@ -758,7 +809,7 @@ export default function Promotions() {
           </>
         ) : (
           <>
-        {candidateEntries.length > 0 && (
+        {visibleEntries.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 bg-muted/40 border border-border rounded-lg px-3 py-2">
             <button
               type="button"
@@ -773,11 +824,13 @@ export default function Promotions() {
                 <Square className="w-4 h-4 text-muted-foreground" />
               )}
               {allPageSelected ? "Desmarcar todos" : "Selecionar todos"}
-              {pagination && pagination.total > candidateEntries.length
-                ? ` (${candidateEntries.length} nesta página)`
-                : pagination
-                  ? ` (${pagination.total})`
-                  : ""}
+              {profitBand !== "all"
+                ? ` (${visibleEntries.length})`
+                : pagination && pagination.total > candidateEntries.length
+                  ? ` (${candidateEntries.length} nesta página)`
+                  : pagination
+                    ? ` (${pagination.total})`
+                    : ""}
             </button>
 
             {selected.size > 0 && (
@@ -828,26 +881,50 @@ export default function Promotions() {
                 ? `Nenhum anúncio candidato para "${skuQuery}" nesta campanha.`
                 : "Nenhum anúncio candidato nesta campanha."}
           </div>
+        ) : visibleEntries.length === 0 ? (
+          <div className="text-center py-12 text-muted-foreground text-sm space-y-1">
+            <p>
+              {candidateEntries.every((entry) => entryNetProfitPercent(entry) == null)
+                ? `Nenhum anúncio${pagination && pagination.totalPages > 1 ? " nesta página" : ""} tem % Lucro Líquido calculado.`
+                : `Nenhum anúncio com ${profitBandPhrase(profitBand === "below" ? "below" : "above")}${pagination && pagination.totalPages > 1 ? " nesta página" : ""}.`}
+            </p>
+            {pagination && page < pagination.totalPages && (
+              <p>Avance para a próxima página para continuar o filtro.</p>
+            )}
+          </div>
         ) : (
           <div className="space-y-2">
-            {skuQuery && (
+            {profitBand !== "all" ? (
               <p className="text-xs text-muted-foreground">
-                {candidateEntries.length} resultado(s)
-                {campaignFilter ? " nesta campanha" : ""} para &quot;{skuQuery}&quot;
+                {visibleEntries.length} anúncio(s) com {profitBandPhrase(profitBand)}
+                {pagination && pagination.totalPages > 1 ? " nesta página" : ""}
+                {skuQuery ? ` para "${skuQuery}"` : ""}
+                {campaignFilter && selectedCampaignMeta
+                  ? ` em ${selectedCampaignMeta.promotionName ?? selectedCampaignMeta.promotionTypeLabel}`
+                  : ""}
               </p>
+            ) : (
+              <>
+                {skuQuery && (
+                  <p className="text-xs text-muted-foreground">
+                    {visibleEntries.length} resultado(s)
+                    {campaignFilter ? " nesta campanha" : ""} para &quot;{skuQuery}&quot;
+                  </p>
+                )}
+                {!campaignFilter && pagination && (
+                  <p className="text-xs text-muted-foreground">
+                    {pagination.total} anúncio(s) não ativado(s) em todas as campanhas
+                  </p>
+                )}
+                {!skuQuery && campaignFilter && selectedCampaignMeta && (
+                  <p className="text-xs text-muted-foreground">
+                    {visibleEntries.length} anúncio(s) candidato(s) em{" "}
+                    {selectedCampaignMeta.promotionName ?? selectedCampaignMeta.promotionTypeLabel}
+                  </p>
+                )}
+              </>
             )}
-            {!campaignFilter && pagination && (
-              <p className="text-xs text-muted-foreground">
-                {pagination.total} anúncio(s) não ativado(s) em todas as campanhas
-              </p>
-            )}
-            {!skuQuery && campaignFilter && selectedCampaignMeta && (
-              <p className="text-xs text-muted-foreground">
-                {candidateEntries.length} anúncio(s) candidato(s) em{" "}
-                {selectedCampaignMeta.promotionName ?? selectedCampaignMeta.promotionTypeLabel}
-              </p>
-            )}
-            {candidateEntries.map((entry) => (
+            {visibleEntries.map((entry) => (
               <CandidateCard
                 key={`${entry.promotionId}-${entry.itemId}`}
                 entry={entry}
