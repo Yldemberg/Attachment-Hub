@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   useGetPromotionsSummary,
   useListPromotionInbox,
@@ -8,6 +8,7 @@ import {
   useListAccounts,
   useListProducts,
   listPromotionInbox,
+  listPromotionItems,
   getListPromotionInboxQueryKey,
   getListPromotionsQueryKey,
   getListPromotionItemsQueryKey,
@@ -129,18 +130,16 @@ function listingPrice(product: Product): number | null {
   return null;
 }
 
+function priceAbove(listPrice: number | null | undefined, salePrice: number | null | undefined): boolean {
+  return listPrice != null && salePrice != null && listPrice > salePrice;
+}
+
 function hasActivePricePromotion(product: Product): boolean {
-  if (
-    product.regularAmount != null &&
-    product.amount != null &&
-    product.regularAmount > product.amount
-  ) {
-    return true;
-  }
   return (
-    product.originalPrice != null &&
-    product.price != null &&
-    product.originalPrice > product.price
+    priceAbove(product.regularAmount, product.amount) ||
+    priceAbove(product.regularAmount, product.price) ||
+    priceAbove(product.originalPrice, product.amount) ||
+    priceAbove(product.originalPrice, product.price)
   );
 }
 
@@ -631,6 +630,27 @@ export default function Promotions() {
     [candidateEntries, profitBand],
   );
 
+  const needsParticipatingLookup =
+    showUnoffered && !inboxLoading && inboxData != null && inboxData.activeItemIds == null;
+  const participatingCampaigns = needsParticipatingLookup ? (campaignsDropdownData?.data ?? []) : [];
+  const participatingQueries = useQueries({
+    queries: participatingCampaigns.map((promo) => ({
+      queryKey: ["promotion-active-items", promo.accountId, promo.id, promo.type, refreshing],
+      queryFn: () =>
+        listPromotionItems(promo.id, {
+          account_id: promo.accountId,
+          promotion_type: promo.type,
+          status: "started",
+          page: 1,
+          limit: 200,
+        }),
+      enabled: !!promo.id && !!promo.accountId && !!promo.type,
+    })),
+  });
+  const participatingLoading =
+    needsParticipatingLookup &&
+    (campaignsDropdownLoading || participatingQueries.some((query) => query.isLoading));
+
   const offeredIdsFallback = useQuery({
     queryKey: ["promotions", "offered-item-ids", accountFilter ?? "all", refreshing],
     enabled: showUnoffered && !inboxLoading && inboxData != null && inboxData.offeredItemIds == null,
@@ -661,6 +681,15 @@ export default function Promotions() {
   const offeredIdsReady = inboxData?.offeredItemIds != null || offeredIdsFallback.isSuccess;
   const offeredIdsLoading =
     inboxLoading || (inboxData?.offeredItemIds == null && offeredIdsFallback.isFetching);
+  const activeItemIds = useMemo(() => {
+    const ids = new Set<string>(inboxData?.activeItemIds ?? []);
+    if (inboxData?.activeItemIds == null) {
+      for (const query of participatingQueries) {
+        for (const item of query.data?.data ?? []) ids.add(item.itemId);
+      }
+    }
+    return ids;
+  }, [inboxData?.activeItemIds, participatingQueries]);
 
   const productByMlId = useMemo(() => {
     const map = new Map<string, Product>();
@@ -671,12 +700,12 @@ export default function Promotions() {
   }, [catalogData?.data]);
 
   const unofferedProducts = useMemo(() => {
-    if (!showUnoffered || !offeredIdsReady) return [];
+    if (!showUnoffered || !offeredIdsReady || participatingLoading) return [];
     const q = skuQuery.toLowerCase();
     return (catalogData?.data ?? []).filter((product) => {
       if (!product.mlItemId) return false;
       if ((product.availableQuantity ?? 0) <= 0) return false;
-      if (offeredItemIds.has(product.mlItemId)) return false;
+      if (offeredItemIds.has(product.mlItemId) || activeItemIds.has(product.mlItemId)) return false;
       if (hasActivePricePromotion(product)) return false;
       if (!q) return true;
       return (
@@ -685,7 +714,7 @@ export default function Promotions() {
         product.mlItemId.toLowerCase().includes(q)
       );
     });
-  }, [showUnoffered, offeredIdsReady, catalogData?.data, offeredItemIds, skuQuery]);
+  }, [showUnoffered, offeredIdsReady, participatingLoading, catalogData?.data, offeredItemIds, activeItemIds, skuQuery]);
 
   const unofferedTotalPages = Math.max(1, Math.ceil(unofferedProducts.length / UNOFFERED_PAGE_SIZE));
   const unofferedPageSafe = Math.min(unofferedPage, unofferedTotalPages);
@@ -1170,7 +1199,7 @@ export default function Promotions() {
 
         {showUnoffered && (
           <div className="space-y-2 pt-2">
-            {catalogLoading || offeredIdsLoading ? (
+            {catalogLoading || offeredIdsLoading || participatingLoading ? (
               <div className="flex justify-center py-6">
                 <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
               </div>

@@ -4622,8 +4622,15 @@ components:
         offeredItemIds:
           type: array
           description: >
-            MLB de todos os anúncios candidatos com estoque nas campanhas da conta,
-            independente da página e da busca. Usado para achar anúncios sem oferta.
+            MLB que já têm oferta de promoção: candidatos com estoque e anúncios
+            que já estão em promoção ativa ou agendada. Independente da página e da busca.
+          items:
+            type: string
+        activeItemIds:
+          type: array
+          description: >
+            MLB que já participam de uma promoção (ativa, agendada ou em processamento).
+            Ausente em servidores antigos.
           items:
             type: string
       required: [data, pagination]

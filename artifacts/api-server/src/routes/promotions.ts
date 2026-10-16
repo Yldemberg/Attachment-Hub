@@ -175,26 +175,26 @@ router.get("/promotions/inbox", ...auth, async (req, res) => {
     const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
 
     const accounts = await getUserAccounts(req.user!.id, account_id);
-    let inbox = (
-      await Promise.all(
-        accounts.map((acc) =>
-          aggregateInboxForAccount(acc.id, acc.mlUserId, acc.mlNickname, {
-            bypassCache: refresh === "true",
-          }),
-        ),
-      )
-    ).flat();
+    const aggregates = await Promise.all(
+      accounts.map((acc) =>
+        aggregateInboxForAccount(acc.id, acc.mlUserId, acc.mlNickname, {
+          bypassCache: refresh === "true",
+        }),
+      ),
+    );
+    let inbox = aggregates.flatMap((aggregate) => aggregate.entries);
 
     const offeredItemIds = [
-      ...new Set(
-        inbox
+      ...new Set([
+        ...inbox
           .filter(
             (e) =>
               isPromotionItemCandidate(e.itemStatus) &&
               hasPositiveAvailableQuantity(e.availableQuantity),
           )
           .map((e) => e.itemId),
-      ),
+        ...aggregates.flatMap((aggregate) => aggregate.activeItemIds),
+      ]),
     ];
 
     if (promotion_id) {
@@ -242,6 +242,9 @@ router.get("/promotions/inbox", ...auth, async (req, res) => {
       })),
       pagination: pageResult.pagination,
       offeredItemIds,
+      activeItemIds: [
+        ...new Set(aggregates.flatMap((aggregate) => aggregate.activeItemIds)),
+      ],
     });
   } catch (err) {
     res.status(500).json({ error: mapMlPromotionError(err) });

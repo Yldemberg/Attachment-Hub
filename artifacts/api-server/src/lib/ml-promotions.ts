@@ -120,6 +120,23 @@ export function isPromotionItemCandidate(status: string | null | undefined): boo
   return status === "candidate";
 }
 
+/** Promoção já criada e ainda vigente, mesmo que o prazo para entrar já tenha passado. */
+export function isPromotionStillRunning(promo: MlPromotion): boolean {
+  if (promo.status === "finished") return false;
+  if (promo.status !== "started" && promo.status !== "pending") return false;
+  if (promo.finish_date) {
+    const end = new Date(promo.finish_date).getTime();
+    if (!Number.isNaN(end) && end < Date.now()) return false;
+  }
+  return true;
+}
+
+const PARTICIPATING_ITEM_STATUSES = ["started", "pending", "sync_requested"] as const;
+
+function isParticipatingPromotionItem(status: string | null | undefined): boolean {
+  return PARTICIPATING_ITEM_STATUSES.some((value) => value === status);
+}
+
 /** Só exibe para ativação anúncios com estoque disponível (> 0). */
 export function hasPositiveAvailableQuantity(
   availableQuantity: number | null | undefined,
@@ -1010,22 +1027,75 @@ export async function enrichItemsWithProducts(
   });
 }
 
+async function listPromotionItemIdsByStatus(
+  accountId: string,
+  promotionId: string,
+  promotionType: string,
+  status: string,
+  options?: { bypassCache?: boolean },
+): Promise<string[]> {
+  const pageSize = 50;
+  const ids: string[] = [];
+  let offset = 0;
+  for (let page = 0; page < 20; page++) {
+    const batch = await listPromotionItems(accountId, promotionId, promotionType, {
+      status,
+      limit: pageSize,
+      offset,
+      bypassCache: options?.bypassCache,
+    });
+    for (const item of batch) {
+      if (!item.id) continue;
+      if (!item.status || isParticipatingPromotionItem(item.status)) ids.push(item.id);
+    }
+    if (batch.length < pageSize) break;
+    offset += pageSize;
+  }
+  return ids;
+}
+
+export type AccountPromotionInbox = {
+  entries: InboxEntry[];
+  /** MLB que já estão em promoção (criada/ativa), além dos candidatos. */
+  activeItemIds: string[];
+};
+
 export async function aggregateInboxForAccount(
   accountId: string,
   mlUserId: string,
   accountNickname: string | null,
   options?: { bypassCache?: boolean },
-): Promise<InboxEntry[]> {
+): Promise<AccountPromotionInbox> {
   const promotions = await listSellerPromotions(accountId, mlUserId, options);
-  const activeOrPending = promotions.filter(isPromotionCurrentlyOpen);
+  const running = promotions.filter(isPromotionStillRunning);
 
   const inbox: InboxEntry[] = [];
+  const activeItemIds: string[] = [];
   const chunkSize = 3;
 
-  for (let i = 0; i < activeOrPending.length; i += chunkSize) {
-    const chunk = activeOrPending.slice(i, i + chunkSize);
+  for (let i = 0; i < running.length; i += chunkSize) {
+    const chunk = running.slice(i, i + chunkSize);
     await Promise.all(
       chunk.map(async (promo) => {
+        await Promise.all(
+          PARTICIPATING_ITEM_STATUSES.map(async (status) => {
+            try {
+              const ids = await listPromotionItemIdsByStatus(
+                accountId,
+                promo.id,
+                promo.type,
+                status,
+                options,
+              );
+              activeItemIds.push(...ids);
+            } catch {
+              // este tipo de campanha pode não aceitar o status
+            }
+          }),
+        );
+
+        if (!isPromotionCurrentlyOpen(promo)) return;
+
         try {
           const items = await listPromotionItems(accountId, promo.id, promo.type, {
             status: "candidate",
@@ -1078,7 +1148,7 @@ export async function aggregateInboxForAccount(
     );
   }
 
-  return inbox;
+  return { entries: inbox, activeItemIds: [...new Set(activeItemIds)] };
 }
 
 type MlListingPriceRow = {
@@ -1461,7 +1531,7 @@ export async function buildPromotionSummary(
       let accCandidates = 0;
       try {
         const inbox = await aggregateInboxForAccount(acc.id, acc.mlUserId, acc.mlNickname, options);
-        accCandidates = inbox.length;
+        accCandidates = inbox.entries.length;
       } catch {
         // skip
       }
