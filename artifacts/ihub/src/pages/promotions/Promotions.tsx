@@ -1,16 +1,20 @@
 import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import {
   useGetPromotionsSummary,
   useListPromotionInbox,
   useListPromotions,
   useListPromotionItems,
   useListAccounts,
+  useListProducts,
+  listPromotionInbox,
   getListPromotionInboxQueryKey,
   getListPromotionsQueryKey,
   getListPromotionItemsQueryKey,
   getGetPromotionsSummaryQueryKey,
+  getListProductsQueryKey,
 } from "@workspace/api-client-react";
-import type { Promotion, PromotionInboxEntry, PromotionItem } from "@workspace/api-client-react";
+import type { Product, Promotion, PromotionInboxEntry, PromotionItem } from "@workspace/api-client-react";
 import { Link } from "wouter";
 import { cn, formatCurrency } from "@/lib/utils";
 import {
@@ -58,9 +62,11 @@ import {
 } from "./components/bulkActivateFeedback";
 
 const ALL_CANDIDATES = "all-candidates";
-const NET_PROFIT_THRESHOLD = 15;
+const NET_PROFIT_THRESHOLD = 25;
 
-type ProfitBand = "all" | "above" | "below";
+type ProfitBand = "all" | "above" | "below" | "eligible";
+
+const UNOFFERED_PAGE_SIZE = 20;
 
 const SELLER_CREATED_TYPES = new Set([
   "PRICE_DISCOUNT",
@@ -102,11 +108,39 @@ function matchesProfitBand(entry: PromotionInboxEntry, band: ProfitBand): boolea
   if (band === "all") return true;
   const percent = entryNetProfitPercent(entry);
   if (percent == null) return false;
-  return band === "above" ? percent > NET_PROFIT_THRESHOLD : percent < NET_PROFIT_THRESHOLD;
+  return band === "below" ? percent < NET_PROFIT_THRESHOLD : percent > NET_PROFIT_THRESHOLD;
 }
 
 function profitBandPhrase(band: Exclude<ProfitBand, "all">): string {
-  return band === "above" ? "lucro líquido acima de 15%" : "lucro líquido abaixo de 15%";
+  if (band === "eligible") {
+    return `oferta e lucro líquido acima de ${NET_PROFIT_THRESHOLD}%`;
+  }
+  return band === "above"
+    ? `lucro líquido acima de ${NET_PROFIT_THRESHOLD}%`
+    : `lucro líquido abaixo de ${NET_PROFIT_THRESHOLD}%`;
+}
+
+function listingPrice(product: Product): number | null {
+  const candidates = [product.regularAmount, product.originalPrice, product.amount, product.price];
+  for (const value of candidates) {
+    if (value != null && value > 0) return value;
+  }
+  return null;
+}
+
+function hasActivePricePromotion(product: Product): boolean {
+  if (
+    product.regularAmount != null &&
+    product.amount != null &&
+    product.regularAmount > product.amount
+  ) {
+    return true;
+  }
+  return (
+    product.originalPrice != null &&
+    product.price != null &&
+    product.originalPrice > product.price
+  );
 }
 
 function parseCampaignValue(value: string): {
@@ -180,6 +214,61 @@ function KpiCard({ label, value, accent }: { label: string; value: number; accen
     <div className="bg-card border border-card-border rounded-xl px-4 py-3">
       <p className={cn("text-2xl font-bold tabular-nums", accent ?? "text-foreground")}>{value}</p>
       <p className="text-xs text-muted-foreground mt-0.5">{label}</p>
+    </div>
+  );
+}
+
+function UnofferedListingCard({
+  product,
+  onCreateDiscount,
+}: {
+  product: Product;
+  onCreateDiscount: () => void;
+}) {
+  const price = listingPrice(product);
+
+  return (
+    <div className="flex items-center gap-2 bg-card border border-card-border rounded-xl px-3 py-2 hover:border-primary/40 transition-all">
+      {product.thumbnail ? (
+        <img src={product.thumbnail} alt="" className="size-14 rounded-lg object-cover bg-muted flex-shrink-0" />
+      ) : (
+        <div className="size-14 rounded-lg bg-muted flex items-center justify-center flex-shrink-0">
+          <Package className="w-6 h-6 text-muted-foreground/40" />
+        </div>
+      )}
+
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-medium text-foreground truncate">{product.title ?? product.mlItemId}</p>
+        <p className="text-[11px] font-mono text-muted-foreground truncate">
+          {product.sku ? `SKU ${product.sku}` : product.mlItemId}
+        </p>
+        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+          <span className="inline-flex items-center text-[10px] font-medium px-1.5 py-0.5 rounded-md border bg-muted text-muted-foreground border-border">
+            Sem oferta
+          </span>
+          {price != null && <span className="text-xs font-semibold text-foreground">{formatCurrency(price)}</span>}
+          {product.account?.mlNickname && (
+            <span className="text-xs text-muted-foreground ml-auto truncate">{product.account.mlNickname}</span>
+          )}
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-1 flex-shrink-0">
+        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={onCreateDiscount}>
+          Criar desconto
+        </Button>
+        {product.permalink && (
+          <a
+            href={product.permalink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-muted-foreground hover:text-primary p-0.5 self-center"
+            title="Abrir no ML"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        )}
+      </div>
     </div>
   );
 }
@@ -354,12 +443,14 @@ export default function Promotions() {
   const [accountId, setAccountId] = useState<string>("all");
   const [selectedCampaign, setSelectedCampaign] = useState(ALL_CANDIDATES);
   const [search, setSearch] = useState("");
-  const [profitBand, setProfitBand] = useState<ProfitBand>("all");
+  const [profitBand, setProfitBand] = useState<ProfitBand>("eligible");
   const [page, setPage] = useState(1);
+  const [unofferedPage, setUnofferedPage] = useState(1);
   const [refreshing, setRefreshing] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [activateTarget, setActivateTarget] = useState<PromotionInboxEntry | null>(null);
   const [createDiscountOpen, setCreateDiscountOpen] = useState(false);
+  const [presetProduct, setPresetProduct] = useState<Product | null>(null);
   const [bulkPending, setBulkPending] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
 
@@ -451,6 +542,23 @@ export default function Promotions() {
     refresh: refreshing,
   };
 
+  const showUnoffered = mainTab === "candidates" && !campaignFilter && profitBand === "eligible";
+
+  const catalogParams = {
+    account_id: accountFilter,
+    listing_filter: "active" as const,
+    picker: true,
+    page: 1,
+    limit: 5000,
+  };
+
+  const { data: catalogData, isLoading: catalogLoading } = useListProducts(catalogParams, {
+    query: {
+      queryKey: getListProductsQueryKey(catalogParams),
+      enabled: showUnoffered,
+    },
+  });
+
   const inboxEnabled = !campaignFilter;
 
   const { data: inboxData, isLoading: inboxLoading } = useListPromotionInbox(inboxParams, {
@@ -506,6 +614,62 @@ export default function Promotions() {
     () => candidateEntries.filter((entry) => matchesProfitBand(entry, profitBand)),
     [candidateEntries, profitBand],
   );
+
+  const offeredIdsFallback = useQuery({
+    queryKey: ["promotions", "offered-item-ids", accountFilter ?? "all", refreshing],
+    enabled: showUnoffered && !inboxLoading && inboxData != null && inboxData.offeredItemIds == null,
+    queryFn: async () => {
+      const ids = new Set<string>();
+      let pageNum = 1;
+      let totalPages = 1;
+      do {
+        const res = await listPromotionInbox({
+          account_id: accountFilter,
+          page: pageNum,
+          limit: 100,
+          refresh: refreshing,
+        });
+        if (res.offeredItemIds) return res.offeredItemIds;
+        for (const entry of res.data ?? []) ids.add(entry.itemId);
+        totalPages = res.pagination?.totalPages ?? 1;
+        pageNum += 1;
+      } while (pageNum <= totalPages && pageNum <= 20);
+      return [...ids];
+    },
+  });
+
+  const offeredItemIds = useMemo(() => {
+    if (inboxData?.offeredItemIds) return new Set(inboxData.offeredItemIds);
+    return new Set(offeredIdsFallback.data ?? []);
+  }, [inboxData?.offeredItemIds, offeredIdsFallback.data]);
+  const offeredIdsReady = inboxData?.offeredItemIds != null || offeredIdsFallback.isSuccess;
+  const offeredIdsLoading =
+    inboxLoading || (inboxData?.offeredItemIds == null && offeredIdsFallback.isFetching);
+
+  const unofferedProducts = useMemo(() => {
+    if (!showUnoffered || !offeredIdsReady) return [];
+    const q = skuQuery.toLowerCase();
+    return (catalogData?.data ?? []).filter((product) => {
+      if (!product.mlItemId) return false;
+      if ((product.availableQuantity ?? 0) <= 0) return false;
+      if (offeredItemIds.has(product.mlItemId)) return false;
+      if (hasActivePricePromotion(product)) return false;
+      if (!q) return true;
+      return (
+        (product.title ?? "").toLowerCase().includes(q) ||
+        (product.sku ?? "").toLowerCase().includes(q) ||
+        product.mlItemId.toLowerCase().includes(q)
+      );
+    });
+  }, [showUnoffered, offeredIdsReady, catalogData?.data, offeredItemIds, skuQuery]);
+
+  const unofferedTotalPages = Math.max(1, Math.ceil(unofferedProducts.length / UNOFFERED_PAGE_SIZE));
+  const unofferedPageSafe = Math.min(unofferedPage, unofferedTotalPages);
+  const unofferedSlice = unofferedProducts.slice(
+    (unofferedPageSafe - 1) * UNOFFERED_PAGE_SIZE,
+    unofferedPageSafe * UNOFFERED_PAGE_SIZE,
+  );
+  const catalogTruncated = (catalogData?.pagination?.total ?? 0) > (catalogData?.data?.length ?? 0);
 
   const pagination = campaignFilter ? itemsData?.pagination : inboxData?.pagination;
 
@@ -699,6 +863,7 @@ export default function Promotions() {
               setAccountId(v);
               setSelectedCampaign(ALL_CANDIDATES);
               setPage(1);
+              setUnofferedPage(1);
               setSelected(new Set());
             }}
           >
@@ -721,6 +886,7 @@ export default function Promotions() {
               onValueChange={(v) => {
                 setSelectedCampaign(v);
                 setPage(1);
+                setUnofferedPage(1);
                 setSelected(new Set());
               }}
               disabled={campaignsDropdownLoading}
@@ -745,16 +911,18 @@ export default function Promotions() {
               onValueChange={(v) => {
                 setProfitBand(v as ProfitBand);
                 setPage(1);
+                setUnofferedPage(1);
                 setSelected(new Set());
               }}
             >
-              <SelectTrigger className="w-[200px] h-8 text-xs">
+              <SelectTrigger className="w-[250px] h-8 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
+                <SelectItem value="eligible">Sem oferta ou acima de {NET_PROFIT_THRESHOLD}%</SelectItem>
                 <SelectItem value="all">Lucro líquido: todos</SelectItem>
-                <SelectItem value="above">Acima de 15%</SelectItem>
-                <SelectItem value="below">Abaixo de 15%</SelectItem>
+                <SelectItem value="above">Acima de {NET_PROFIT_THRESHOLD}%</SelectItem>
+                <SelectItem value="below">Abaixo de {NET_PROFIT_THRESHOLD}%</SelectItem>
               </SelectContent>
             </Select>
           )}
@@ -766,6 +934,7 @@ export default function Promotions() {
               onChange={(e) => {
                 setSearch(e.target.value);
                 setPage(1);
+                setUnofferedPage(1);
                 setSelected(new Set());
               }}
               placeholder={
@@ -872,21 +1041,21 @@ export default function Promotions() {
             <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
           </div>
         ) : candidateEntries.length === 0 ? (
-          <div className="text-center py-12 text-muted-foreground text-sm">
+          <div className={cn("text-muted-foreground text-sm", showUnoffered ? "text-xs" : "text-center py-12")}>
             {!campaignFilter
               ? skuQuery
-                ? `Nenhum anúncio candidato para "${skuQuery}".`
-                : "Nenhum anúncio candidato no momento."
+                ? `Nenhum anúncio com oferta de promoção para "${skuQuery}".`
+                : "Nenhum anúncio com oferta de promoção no momento."
               : skuQuery
                 ? `Nenhum anúncio candidato para "${skuQuery}" nesta campanha.`
                 : "Nenhum anúncio candidato nesta campanha."}
           </div>
         ) : visibleEntries.length === 0 ? (
-          <div className="text-center py-12 text-muted-foreground text-sm space-y-1">
+          <div className={cn("text-muted-foreground text-sm space-y-1", showUnoffered ? "text-xs" : "text-center py-12")}>
             <p>
               {candidateEntries.every((entry) => entryNetProfitPercent(entry) == null)
                 ? `Nenhum anúncio${pagination && pagination.totalPages > 1 ? " nesta página" : ""} tem % Lucro Líquido calculado.`
-                : `Nenhum anúncio com ${profitBandPhrase(profitBand === "below" ? "below" : "above")}${pagination && pagination.totalPages > 1 ? " nesta página" : ""}.`}
+                : `Nenhum anúncio com ${profitBandPhrase(profitBand as Exclude<ProfitBand, "all">)}${pagination && pagination.totalPages > 1 ? " nesta página" : ""}.`}
             </p>
             {pagination && page < pagination.totalPages && (
               <p>Avance para a próxima página para continuar o filtro.</p>
@@ -962,6 +1131,73 @@ export default function Promotions() {
             </Button>
           </div>
         )}
+
+        {showUnoffered && (
+          <div className="space-y-2 pt-2">
+            {catalogLoading || offeredIdsLoading ? (
+              <div className="flex justify-center py-6">
+                <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+              </div>
+            ) : !offeredIdsReady ? (
+              <p className="text-xs text-muted-foreground">
+                Não foi possível separar os anúncios sem oferta de promoção.
+              </p>
+            ) : unofferedProducts.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                {skuQuery
+                  ? `Nenhum anúncio ativo sem oferta de promoção para "${skuQuery}".`
+                  : "Nenhum anúncio ativo sem oferta de promoção."}
+              </p>
+            ) : (
+              <>
+                <p className="text-xs text-muted-foreground">
+                  {unofferedProducts.length} anúncio(s) sem oferta de promoção
+                  {skuQuery ? ` para "${skuQuery}"` : ""}
+                </p>
+                {unofferedSlice.map((product) => (
+                  <UnofferedListingCard
+                    key={product.id}
+                    product={product}
+                    onCreateDiscount={() => {
+                      setPresetProduct(product);
+                      setCreateDiscountOpen(true);
+                    }}
+                  />
+                ))}
+                {catalogTruncated && (
+                  <p className="text-xs text-muted-foreground">
+                    A lista considera os primeiros 5.000 anúncios ativos.
+                  </p>
+                )}
+                {unofferedTotalPages > 1 && (
+                  <div className="flex items-center justify-center gap-2 pt-1">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7"
+                      disabled={unofferedPageSafe <= 1}
+                      onClick={() => setUnofferedPage(unofferedPageSafe - 1)}
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </Button>
+                    <span className="text-xs text-muted-foreground">
+                      Sem oferta {unofferedPageSafe} / {unofferedTotalPages}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7"
+                      disabled={unofferedPageSafe >= unofferedTotalPages}
+                      onClick={() => setUnofferedPage(unofferedPageSafe + 1)}
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </Button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
           </>
         )}
       </div>
@@ -979,8 +1215,12 @@ export default function Promotions() {
 
       <CreatePriceDiscountDialog
         open={createDiscountOpen}
-        onOpenChange={setCreateDiscountOpen}
+        onOpenChange={(open) => {
+          setCreateDiscountOpen(open);
+          if (!open) setPresetProduct(null);
+        }}
         defaultAccountId={accountId}
+        presetProduct={presetProduct}
       />
     </div>
   );

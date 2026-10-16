@@ -4599,6 +4599,13 @@ components:
             $ref: "#/components/schemas/PromotionInboxEntry"
         pagination:
           $ref: "#/components/schemas/Pagination"
+        offeredItemIds:
+          type: array
+          description: >
+            MLB de todos os anúncios candidatos com estoque nas campanhas da conta,
+            independente da página e da busca. Usado para achar anúncios sem oferta.
+          items:
+            type: string
       required: [data, pagination]
 
     PromotionSummaryAccount:

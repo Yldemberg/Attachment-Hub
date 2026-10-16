@@ -182,6 +182,18 @@ router.get("/promotions/inbox", ...auth, async (req, res) => {
       )
     ).flat();
 
+    const offeredItemIds = [
+      ...new Set(
+        inbox
+          .filter(
+            (e) =>
+              isPromotionItemCandidate(e.itemStatus) &&
+              hasPositiveAvailableQuantity(e.availableQuantity),
+          )
+          .map((e) => e.itemId),
+      ),
+    ];
+
     if (promotion_id) {
       inbox = inbox.filter((e) => e.promotionId === promotion_id);
     }
@@ -226,6 +238,7 @@ router.get("/promotions/inbox", ...auth, async (req, res) => {
           e.promotionType,
       })),
       pagination: pageResult.pagination,
+      offeredItemIds,
     });
   } catch (err) {
     res.status(500).json({ error: mapMlPromotionError(err) });

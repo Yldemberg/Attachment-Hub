@@ -11,4 +11,6 @@ import type { PromotionInboxEntry } from "./promotionInboxEntry";
 export interface PromotionInboxListResponse {
   data: PromotionInboxEntry[];
   pagination: Pagination;
+  /** MLB de todos os candidatos com estoque, independente da página e da busca */
+  offeredItemIds?: string[];
 }

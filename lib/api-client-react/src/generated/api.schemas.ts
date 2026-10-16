@@ -977,6 +977,8 @@ export interface PromotionInboxEntry {
 export interface PromotionInboxListResponse {
   data: PromotionInboxEntry[];
   pagination: Pagination;
+  /** MLB de todos os candidatos com estoque, independente da página e da busca */
+  offeredItemIds?: string[];
 }
 
 export interface PromotionSummaryAccount {

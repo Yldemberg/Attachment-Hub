@@ -84,10 +84,13 @@ export function CreatePriceDiscountDialog({
   open,
   onOpenChange,
   defaultAccountId,
+  presetProduct = null,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   defaultAccountId?: string;
+  /** Quando definido, abre direto na confirmação deste anúncio. */
+  presetProduct?: Product | null;
 }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -115,24 +118,33 @@ export function CreatePriceDiscountDialog({
 
   useEffect(() => {
     if (!open) return;
-    setStep("pick");
     setSearch("");
     setDebouncedSearch("");
-    setSelected(null);
     setTopDealPrice("");
     const start = todayIsoDate();
     setStartDate(start);
     setFinishDate(addDaysIso(start, 6));
     setDiscountPercent("10");
-    setFinalPrice("");
     setLastEdited("percent");
 
+    const presetPrice = presetProduct ? resolveOriginalPrice(presetProduct) : null;
+    if (presetProduct?.mlItemId && presetPrice != null) {
+      setAccountId(presetProduct.accountId);
+      setSelected(presetProduct);
+      setFinalPrice(formatPriceInput(calcFinalFromDiscount(presetPrice, 10)));
+      setStep("confirm");
+      return;
+    }
+
+    setStep("pick");
+    setSelected(null);
+    setFinalPrice("");
     const preferred =
       defaultAccountId && defaultAccountId !== "all"
         ? defaultAccountId
         : accounts[0]?.id ?? "";
     setAccountId(preferred);
-  }, [open, defaultAccountId, accounts]);
+  }, [open, defaultAccountId, accounts, presetProduct]);
 
   const productsParams = {
     account_id: accountId || undefined,
