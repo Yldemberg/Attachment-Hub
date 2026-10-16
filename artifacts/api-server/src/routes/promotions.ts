@@ -126,6 +126,9 @@ function mapPromotionItem(item: EnrichedPromotionItem, promotionType?: string) {
     permalink: item.permalink ?? null,
     availableQuantity: item.availableQuantity ?? null,
     offerId: item.offer_id ?? null,
+    logisticType: item.logisticType ?? null,
+    isFull: item.isFull ?? null,
+    isFlex: item.isFlex ?? null,
   };
 }
 

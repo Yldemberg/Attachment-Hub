@@ -40,4 +40,8 @@ export interface PromotionInboxEntry {
   taxPercent?: number | null;
   /** Preço de compra (BRL) salvo no inventário geral / Custos (relatórios), por SKU */
   purchasePrice?: number | null;
+  /** Formas de logística do anúncio, separadas por vírgula */
+  logisticType?: string | null;
+  isFull?: boolean | null;
+  isFlex?: boolean | null;
 }

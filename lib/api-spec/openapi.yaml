@@ -4477,6 +4477,16 @@ components:
         offerId:
           type: string
           nullable: true
+        logisticType:
+          type: string
+          nullable: true
+          description: Formas de logística do anúncio, separadas por vírgula (ex. fulfillment,self_service_in)
+        isFull:
+          type: boolean
+          nullable: true
+        isFlex:
+          type: boolean
+          nullable: true
       required: [itemId, status]
 
     PromotionItemListResponse:
@@ -4588,6 +4598,16 @@ components:
           type: number
           nullable: true
           description: Preço de compra (BRL) salvo no inventário geral / Custos (relatórios), por SKU
+        logisticType:
+          type: string
+          nullable: true
+          description: Formas de logística do anúncio, separadas por vírgula (ex. fulfillment,self_service_in)
+        isFull:
+          type: boolean
+          nullable: true
+        isFlex:
+          type: boolean
+          nullable: true
       required: [itemId, promotionId, promotionType, itemStatus, accountId]
 
     PromotionInboxListResponse:

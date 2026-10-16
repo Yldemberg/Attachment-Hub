@@ -591,6 +591,8 @@ export type EnrichedPromotionItem = MlPromotionItem & {
   mlCategoryId?: string | null;
   listingType?: string | null;
   logisticType?: string | null;
+  isFull?: boolean | null;
+  isFlex?: boolean | null;
   /** Inventário geral / Custos (relatórios) — por SKU do usuário */
   taxPercent?: number | null;
   purchasePrice?: number | null;
@@ -688,6 +690,9 @@ export type InboxEntry = {
   feeSubsidyAmount?: number | null;
   taxPercent?: number | null;
   purchasePrice?: number | null;
+  logisticType?: string | null;
+  isFull?: boolean | null;
+  isFlex?: boolean | null;
 };
 
 export type PromotionSummary = {
@@ -978,6 +983,8 @@ export async function enrichItemsWithProducts(
       mlCategoryId: productsTable.mlCategoryId,
       listingType: productsTable.listingType,
       logisticType: productsTable.logisticType,
+      isFull: productsTable.isFull,
+      isFlex: productsTable.isFlex,
     })
     .from(productsTable)
     .where(and(eq(productsTable.accountId, accountId), inArray(productsTable.mlItemId, itemIds)));
@@ -997,6 +1004,8 @@ export async function enrichItemsWithProducts(
       mlCategoryId: p?.mlCategoryId ?? null,
       listingType: p?.listingType ?? null,
       logisticType: p?.logisticType ?? null,
+      isFull: p?.isFull ?? null,
+      isFlex: p?.isFlex ?? null,
     };
   });
 }
@@ -1057,6 +1066,9 @@ export async function aggregateInboxForAccount(
               offerId: resolveOfferIdFromMlItem(item) ?? null,
               netProceeds: normalizeNetProceeds(item.net_proceeds),
               feeSubsidyAmount: resolveFeeSubsidyAmount(item),
+              logisticType: item.logisticType ?? null,
+              isFull: item.isFull ?? null,
+              isFlex: item.isFlex ?? null,
             });
           }
         } catch {

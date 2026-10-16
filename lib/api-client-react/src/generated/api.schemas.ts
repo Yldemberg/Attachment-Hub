@@ -926,6 +926,10 @@ export interface PromotionItem {
   permalink?: string | null;
   availableQuantity?: number | null;
   offerId?: string | null;
+  /** Formas de logística do anúncio, separadas por vírgula */
+  logisticType?: string | null;
+  isFull?: boolean | null;
+  isFlex?: boolean | null;
 }
 
 export interface PromotionItemListResponse {
@@ -972,6 +976,10 @@ export interface PromotionInboxEntry {
   taxPercent?: number | null;
   /** Preço de compra (BRL) salvo no inventário geral / Custos (relatórios), por SKU */
   purchasePrice?: number | null;
+  /** Formas de logística do anúncio, separadas por vírgula */
+  logisticType?: string | null;
+  isFull?: boolean | null;
+  isFlex?: boolean | null;
 }
 
 export interface PromotionInboxListResponse {

@@ -51,6 +51,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
 import { PromotionTypeBadge, formatDeadline } from "./components/PromotionTypeBadge";
+import { LogisticForms } from "./components/ListingLogistics";
 import { ActivatePromotionDialog } from "./components/ActivatePromotionDialog";
 import { CreatePriceDiscountDialog } from "./components/CreatePriceDiscountDialog";
 import { PromotionEarningsBlock, calcNetProfit } from "./components/PromotionEarningsBlock";
@@ -206,6 +207,9 @@ function promotionItemToInboxEntry(
     feeSubsidyAmount: item.feeSubsidyAmount,
     taxPercent: item.taxPercent,
     purchasePrice: item.purchasePrice,
+    logisticType: item.logisticType,
+    isFull: item.isFull,
+    isFlex: item.isFlex,
   };
 }
 
@@ -240,12 +244,18 @@ function UnofferedListingCard({
       <div className="flex-1 min-w-0">
         <p className="text-sm font-medium text-foreground truncate">{product.title ?? product.mlItemId}</p>
         <p className="text-[11px] font-mono text-muted-foreground truncate">
-          {product.sku ? `SKU ${product.sku}` : product.mlItemId}
+          {product.sku ? `SKU ${product.sku} · ` : ""}
+          {product.mlItemId}
         </p>
         <div className="flex flex-wrap items-center gap-1.5 mt-1">
           <span className="inline-flex items-center text-[10px] font-medium px-1.5 py-0.5 rounded-md border bg-muted text-muted-foreground border-border">
             Sem oferta
           </span>
+          <LogisticForms
+            logisticType={product.logisticType}
+            isFull={product.isFull}
+            isFlex={product.isFlex}
+          />
           {price != null && <span className="text-xs font-semibold text-foreground">{formatCurrency(price)}</span>}
           {product.account?.mlNickname && (
             <span className="text-xs text-muted-foreground ml-auto truncate">{product.account.mlNickname}</span>
@@ -318,12 +328,18 @@ function CandidateCard({
           {entry.title ?? entry.itemId}
         </p>
         <p className="text-[11px] font-mono text-muted-foreground truncate">
-          {entry.sku ? `SKU ${entry.sku}` : entry.itemId}
+          {entry.sku ? `SKU ${entry.sku} · ` : ""}
+          {entry.itemId}
         </p>
         <div className="flex flex-wrap items-center gap-1.5 mt-1">
           {showCampaignName && (
             <PromotionTypeBadge type={entry.promotionType} label={entry.promotionTypeLabel ?? undefined} />
           )}
+          <LogisticForms
+            logisticType={entry.logisticType}
+            isFull={entry.isFull}
+            isFlex={entry.isFlex}
+          />
           {deadline && (
             <span
               className={cn(
@@ -555,7 +571,7 @@ export default function Promotions() {
   const { data: catalogData, isLoading: catalogLoading } = useListProducts(catalogParams, {
     query: {
       queryKey: getListProductsQueryKey(catalogParams),
-      enabled: showUnoffered,
+      enabled: mainTab === "candidates",
     },
   });
 
@@ -645,6 +661,14 @@ export default function Promotions() {
   const offeredIdsReady = inboxData?.offeredItemIds != null || offeredIdsFallback.isSuccess;
   const offeredIdsLoading =
     inboxLoading || (inboxData?.offeredItemIds == null && offeredIdsFallback.isFetching);
+
+  const productByMlId = useMemo(() => {
+    const map = new Map<string, Product>();
+    for (const product of catalogData?.data ?? []) {
+      if (product.mlItemId) map.set(product.mlItemId, product);
+    }
+    return map;
+  }, [catalogData?.data]);
 
   const unofferedProducts = useMemo(() => {
     if (!showUnoffered || !offeredIdsReady) return [];
@@ -1093,16 +1117,28 @@ export default function Promotions() {
                 )}
               </>
             )}
-            {visibleEntries.map((entry) => (
-              <CandidateCard
-                key={`${entry.promotionId}-${entry.itemId}`}
-                entry={entry}
-                selected={selected.has(entrySelectionKey(entry))}
-                onToggle={() => toggleSelect(entry.itemId, entry.promotionId)}
-                onActivate={() => setActivateTarget(entry)}
-                showCampaignName={showCampaignNameInCards}
-              />
-            ))}
+            {visibleEntries.map((entry) => {
+              const product = productByMlId.get(entry.itemId);
+              const withLogistics: PromotionInboxEntry =
+                entry.logisticType || entry.isFull || entry.isFlex
+                  ? entry
+                  : {
+                      ...entry,
+                      logisticType: product?.logisticType,
+                      isFull: product?.isFull,
+                      isFlex: product?.isFlex,
+                    };
+              return (
+                <CandidateCard
+                  key={`${entry.promotionId}-${entry.itemId}`}
+                  entry={withLogistics}
+                  selected={selected.has(entrySelectionKey(entry))}
+                  onToggle={() => toggleSelect(entry.itemId, entry.promotionId)}
+                  onActivate={() => setActivateTarget(entry)}
+                  showCampaignName={showCampaignNameInCards}
+                />
+              );
+            })}
           </div>
         )}
 

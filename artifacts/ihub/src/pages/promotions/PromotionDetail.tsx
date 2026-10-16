@@ -11,6 +11,7 @@ import {
 } from "@workspace/api-client-react";
 import type { PromotionItem } from "@workspace/api-client-react";
 import { cn, formatCurrency } from "@/lib/utils";
+import { LogisticForms } from "./components/ListingLogistics";
 import {
   ArrowLeft,
   Package,
@@ -94,7 +95,10 @@ function ItemCard({
 
       <div className="flex-1 min-w-0">
         <p className="text-sm font-medium truncate">{item.title ?? item.itemId}</p>
-        <p className="text-[11px] font-mono text-muted-foreground">{item.itemId}</p>
+        <p className="text-[11px] font-mono text-muted-foreground truncate">
+          {item.sku ? `SKU ${item.sku} · ` : ""}
+          {item.itemId}
+        </p>
         <div className="flex items-center gap-2 mt-1 text-xs flex-wrap">
           <span
             className={cn(
@@ -108,6 +112,7 @@ function ItemCard({
           >
             {statusLabel}
           </span>
+          <LogisticForms logisticType={item.logisticType} isFull={item.isFull} isFlex={item.isFlex} />
           {item.originalPrice != null && (
             <span className="text-muted-foreground line-through">{formatCurrency(item.originalPrice)}</span>
           )}
