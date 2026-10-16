@@ -85,12 +85,14 @@ export function CreatePriceDiscountDialog({
   onOpenChange,
   defaultAccountId,
   presetProduct = null,
+  onCreated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   defaultAccountId?: string;
   /** Quando definido, abre direto na confirmação deste anúncio. */
   presetProduct?: Product | null;
+  onCreated?: (itemId: string) => void;
 }) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -210,6 +212,8 @@ export function CreatePriceDiscountDialog({
         queryClient.invalidateQueries({ queryKey: getListPromotionInboxQueryKey() });
         queryClient.invalidateQueries({ queryKey: getListPromotionsQueryKey() });
         queryClient.invalidateQueries({ queryKey: getGetPromotionsSummaryQueryKey() });
+        queryClient.invalidateQueries({ queryKey: ["promotion-active-items"] });
+        if (selected?.mlItemId) onCreated?.(selected.mlItemId);
         onOpenChange(false);
       },
       onError: (err: unknown) => {

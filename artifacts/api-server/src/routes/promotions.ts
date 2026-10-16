@@ -185,16 +185,15 @@ router.get("/promotions/inbox", ...auth, async (req, res) => {
     let inbox = aggregates.flatMap((aggregate) => aggregate.entries);
 
     const offeredItemIds = [
-      ...new Set([
-        ...inbox
+      ...new Set(
+        inbox
           .filter(
             (e) =>
               isPromotionItemCandidate(e.itemStatus) &&
               hasPositiveAvailableQuantity(e.availableQuantity),
           )
           .map((e) => e.itemId),
-        ...aggregates.flatMap((aggregate) => aggregate.activeItemIds),
-      ]),
+      ),
     ];
 
     if (promotion_id) {
