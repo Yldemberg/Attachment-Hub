@@ -1,0 +1,629 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { createPriceDiscount } from "@workspace/api-client-react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  getGetPromotionsSummaryQueryKey,
+  getListPromotionInboxQueryKey,
+  getListPromotionsQueryKey,
+} from "@workspace/api-client-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { cn, formatCurrency } from "@/lib/utils";
+import { useToast } from "@/hooks/use-toast";
+import { Loader2, Package } from "lucide-react";
+import {
+  calcDiscountPercent,
+  calcFinalFromDiscount,
+  formatPriceInput,
+} from "./promotionActivationConfig";
+
+const MIN_DISCOUNT_PERCENT = 5;
+const MAX_DISCOUNT_PERCENT = 80;
+const MAX_DURATION_DAYS = 14;
+const DEFAULT_PERCENT = "10";
+const PAGE_SIZE = 20;
+
+export type BulkDiscountListing = {
+  itemId: string;
+  accountId: string;
+  title: string | null;
+  sku: string | null;
+  thumbnail: string | null;
+  originalPrice: number;
+};
+
+type Draft = {
+  percent: string;
+  finalPrice: string;
+  lastEdited: "percent" | "price";
+};
+
+type Mode = "each" | "sku";
+
+function todayIsoDate(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function addDaysIso(isoDate: string, days: number): string {
+  const [y, m, d] = isoDate.split("-").map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + days);
+  const yy = dt.getFullYear();
+  const mm = String(dt.getMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
+}
+
+function daysInclusive(start: string, finish: string): number {
+  const [ys, ms, ds] = start.split("-").map(Number);
+  const [yf, mf, df] = finish.split("-").map(Number);
+  const a = new Date(ys, ms - 1, ds).getTime();
+  const b = new Date(yf, mf - 1, df).getTime();
+  return Math.floor((b - a) / (24 * 60 * 60 * 1000)) + 1;
+}
+
+function parseDecimal(raw: string): number {
+  return parseFloat(raw.replace(",", "."));
+}
+
+function skuKey(listing: BulkDiscountListing): string {
+  const sku = listing.sku?.trim();
+  return sku ? `sku:${sku.toLowerCase()}` : `mlb:${listing.itemId}`;
+}
+
+function skuLabel(listing: BulkDiscountListing): string {
+  return listing.sku?.trim() || listing.itemId;
+}
+
+function defaultDraft(original: number): Draft {
+  const percent = DEFAULT_PERCENT;
+  return {
+    percent,
+    finalPrice: formatPriceInput(calcFinalFromDiscount(original, parseDecimal(percent))),
+    lastEdited: "percent",
+  };
+}
+
+function dealFor(original: number, draft: Draft): { deal: number; percent: number } | { error: string } {
+  if (draft.lastEdited === "price") {
+    const deal = parseDecimal(draft.finalPrice);
+    if (Number.isNaN(deal) || deal <= 0) return { error: "Preço final inválido" };
+    if (deal >= original) return { error: "O preço final precisa ser menor que o original" };
+    const percent = calcDiscountPercent(original, deal);
+    if (percent < MIN_DISCOUNT_PERCENT || percent > MAX_DISCOUNT_PERCENT) {
+      return { error: `Fica em ${percent}%, fora de ${MIN_DISCOUNT_PERCENT}%–${MAX_DISCOUNT_PERCENT}%` };
+    }
+    return { deal: Math.round(deal * 100) / 100, percent };
+  }
+
+  const percent = parseDecimal(draft.percent);
+  if (Number.isNaN(percent)) return { error: "Desconto inválido" };
+  if (percent < MIN_DISCOUNT_PERCENT || percent > MAX_DISCOUNT_PERCENT) {
+    return { error: `Use entre ${MIN_DISCOUNT_PERCENT}% e ${MAX_DISCOUNT_PERCENT}%` };
+  }
+  const deal = calcFinalFromDiscount(original, percent);
+  if (deal <= 0 || deal >= original) return { error: "Preço final inválido" };
+  return { deal, percent };
+}
+
+function errorMessage(err: unknown): string {
+  if (err && typeof err === "object" && "message" in err) return String((err as { message: string }).message);
+  return "Não foi possível criar o desconto.";
+}
+
+export function BulkPriceDiscountDialog({
+  open,
+  onOpenChange,
+  listings,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  listings: BulkDiscountListing[];
+  onCreated: (itemIds: string[]) => void;
+}) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [snapshot, setSnapshot] = useState<BulkDiscountListing[]>([]);
+  const [mode, setMode] = useState<Mode>("sku");
+  const [startDate, setStartDate] = useState(todayIsoDate());
+  const [finishDate, setFinishDate] = useState(addDaysIso(todayIsoDate(), 6));
+  const [eachDrafts, setEachDrafts] = useState<Record<string, Draft>>({});
+  const [skuDrafts, setSkuDrafts] = useState<Record<string, Draft>>({});
+  const [page, setPage] = useState(1);
+  const [pending, setPending] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [failures, setFailures] = useState<Array<{ itemId: string; label: string; message: string }>>([]);
+  const cancelRef = useRef(false);
+  const listingsRef = useRef(listings);
+  listingsRef.current = listings;
+
+  useEffect(() => {
+    if (!open) return;
+    const current = listingsRef.current;
+    const start = todayIsoDate();
+    setSnapshot(current);
+    setMode("sku");
+    setStartDate(start);
+    setFinishDate(addDaysIso(start, 6));
+    setPage(1);
+    setPending(false);
+    setProgress(null);
+    setFailures([]);
+    cancelRef.current = false;
+    const each: Record<string, Draft> = {};
+    const bySku: Record<string, Draft> = {};
+    for (const listing of current) {
+      each[listing.itemId] = defaultDraft(listing.originalPrice);
+      const key = skuKey(listing);
+      if (!bySku[key]) bySku[key] = defaultDraft(listing.originalPrice);
+    }
+    setEachDrafts(each);
+    setSkuDrafts(bySku);
+  }, [open]);
+
+  const groups = useMemo(() => {
+    const map = new Map<string, BulkDiscountListing[]>();
+    for (const listing of snapshot) {
+      const key = skuKey(listing);
+      const list = map.get(key) ?? [];
+      list.push(listing);
+      map.set(key, list);
+    }
+    return [...map.entries()].map(([key, items]) => ({
+      key,
+      items,
+      label: skuLabel(items[0]),
+      hasSku: !!items[0].sku?.trim(),
+    }));
+  }, [snapshot]);
+
+  const rows = mode === "sku" ? groups : snapshot;
+  const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const pageSafe = Math.min(page, totalPages);
+  const pageRows = rows.slice((pageSafe - 1) * PAGE_SIZE, pageSafe * PAGE_SIZE);
+  const span = startDate && finishDate ? daysInclusive(startDate, finishDate) : 0;
+  const durationOk = span >= 1 && span <= MAX_DURATION_DAYS;
+  const maxFinish = addDaysIso(startDate || todayIsoDate(), MAX_DURATION_DAYS - 1);
+
+  function updateEach(itemId: string, patch: Partial<Draft>, original: number) {
+    setEachDrafts((current) => {
+      const prev = current[itemId] ?? defaultDraft(original);
+      const next = { ...prev, ...patch };
+      if (patch.percent != null && patch.lastEdited === "percent") {
+        const pct = parseDecimal(patch.percent);
+        if (!Number.isNaN(pct)) next.finalPrice = formatPriceInput(calcFinalFromDiscount(original, pct));
+      }
+      if (patch.finalPrice != null && patch.lastEdited === "price") {
+        const price = parseDecimal(patch.finalPrice);
+        if (!Number.isNaN(price)) next.percent = String(calcDiscountPercent(original, price));
+      }
+      return { ...current, [itemId]: next };
+    });
+  }
+
+  function updateSku(key: string, patch: Partial<Draft>, sampleOriginal: number) {
+    setSkuDrafts((current) => {
+      const prev = current[key] ?? defaultDraft(sampleOriginal);
+      const next = { ...prev, ...patch };
+      if (patch.percent != null && patch.lastEdited === "percent") {
+        const pct = parseDecimal(patch.percent);
+        if (!Number.isNaN(pct)) next.finalPrice = formatPriceInput(calcFinalFromDiscount(sampleOriginal, pct));
+      }
+      if (patch.finalPrice != null && patch.lastEdited === "price") {
+        const price = parseDecimal(patch.finalPrice);
+        if (!Number.isNaN(price)) next.percent = String(calcDiscountPercent(sampleOriginal, price));
+      }
+      return { ...current, [key]: next };
+    });
+  }
+
+  function plannedDeals(): Array<{ listing: BulkDiscountListing; deal: number } | { listing: BulkDiscountListing; error: string }> {
+    return snapshot.map((listing) => {
+      const draft =
+        mode === "each"
+          ? eachDrafts[listing.itemId] ?? defaultDraft(listing.originalPrice)
+          : skuDrafts[skuKey(listing)] ?? defaultDraft(listing.originalPrice);
+      const result = dealFor(listing.originalPrice, draft);
+      if ("error" in result) return { listing, error: result.error };
+      return { listing, deal: result.deal };
+    });
+  }
+
+  async function handleConfirm() {
+    if (!durationOk || pending || snapshot.length === 0) return;
+    const planned = plannedDeals();
+    const invalid = planned.filter((row): row is { listing: BulkDiscountListing; error: string } => "error" in row);
+    if (invalid.length > 0) {
+      setFailures(
+        invalid.slice(0, 8).map((row) => ({
+          itemId: row.listing.itemId,
+          label: row.listing.sku?.trim() || row.listing.itemId,
+          message: row.error,
+        })),
+      );
+      toast({
+        title: "Revise o desconto",
+        description: `${invalid.length} anúncio(s) estão fora da faixa de ${MIN_DISCOUNT_PERCENT}% a ${MAX_DISCOUNT_PERCENT}%.`,
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const ready = planned.filter(
+      (row): row is { listing: BulkDiscountListing; deal: number } => "deal" in row,
+    );
+    cancelRef.current = false;
+    setPending(true);
+    setFailures([]);
+    setProgress({ done: 0, total: ready.length });
+    const created: string[] = [];
+    const failed: Array<{ itemId: string; label: string; message: string }> = [];
+
+    for (const row of ready) {
+      if (cancelRef.current) break;
+      try {
+        await createPriceDiscount({
+          accountId: row.listing.accountId,
+          itemId: row.listing.itemId,
+          dealPrice: row.deal,
+          topDealPrice: null,
+          startDate,
+          finishDate,
+        });
+        created.push(row.listing.itemId);
+      } catch (err) {
+        failed.push({
+          itemId: row.listing.itemId,
+          label: row.listing.sku?.trim() || row.listing.title || row.listing.itemId,
+          message: errorMessage(err),
+        });
+      }
+      setProgress({ done: created.length + failed.length, total: ready.length });
+    }
+
+    setPending(false);
+    setProgress(null);
+    if (created.length > 0) {
+      onCreated(created);
+      queryClient.invalidateQueries({ queryKey: getListPromotionInboxQueryKey() });
+      queryClient.invalidateQueries({ queryKey: getListPromotionsQueryKey() });
+      queryClient.invalidateQueries({ queryKey: getGetPromotionsSummaryQueryKey() });
+      queryClient.invalidateQueries({ queryKey: ["promotion-active-items"] });
+      setSnapshot((current) => current.filter((listing) => !created.includes(listing.itemId)));
+    }
+    setFailures(failed);
+
+    if (failed.length === 0 && !cancelRef.current) {
+      toast({
+        title: "Descontos criados",
+        description: `${created.length} anúncio(s) saíram da lista.`,
+      });
+      onOpenChange(false);
+      return;
+    }
+
+    toast({
+      title: cancelRef.current ? "Criação interrompida" : "Alguns descontos não foram criados",
+      description: `${created.length} criado(s), ${failed.length} com erro.`,
+      variant: failed.length > 0 ? "destructive" : "default",
+    });
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
+      <DialogContent className="max-w-2xl gap-0 p-0 overflow-hidden">
+        <DialogHeader className="px-5 pt-5 pb-3 border-b border-border">
+          <DialogTitle className="text-base font-semibold">
+            Desconto em massa · {snapshot.length} anúncio(s)
+          </DialogTitle>
+        </DialogHeader>
+
+        <div className="px-5 py-4 space-y-4 max-h-[70vh] overflow-y-auto">
+          <div>
+            <p className="text-sm font-medium text-foreground">Vigência para todos</p>
+            <div className="grid grid-cols-2 gap-3 mt-2">
+              <div>
+                <Label htmlFor="bulk-start" className="text-xs">
+                  Início
+                </Label>
+                <Input
+                  id="bulk-start"
+                  type="date"
+                  value={startDate}
+                  min={todayIsoDate()}
+                  disabled={pending}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setStartDate(next);
+                    if (finishDate && daysInclusive(next, finishDate) > MAX_DURATION_DAYS) {
+                      setFinishDate(addDaysIso(next, MAX_DURATION_DAYS - 1));
+                    } else if (finishDate && finishDate < next) {
+                      setFinishDate(next);
+                    }
+                  }}
+                  className="mt-1 h-9 bg-background"
+                />
+              </div>
+              <div>
+                <Label htmlFor="bulk-finish" className="text-xs">
+                  Fim
+                </Label>
+                <Input
+                  id="bulk-finish"
+                  type="date"
+                  value={finishDate}
+                  min={startDate || todayIsoDate()}
+                  max={maxFinish}
+                  disabled={pending}
+                  onChange={(e) => setFinishDate(e.target.value)}
+                  className="mt-1 h-9 bg-background"
+                />
+              </div>
+            </div>
+            <p className="text-[11px] text-muted-foreground mt-1">
+              Até {MAX_DURATION_DAYS} dias
+              {durationOk ? ` · ${span} dia(s)` : " · ajuste as datas"}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => {
+                setMode("each");
+                setPage(1);
+              }}
+              className={cn(
+                "h-8 px-3 rounded-full text-xs font-medium border",
+                mode === "each"
+                  ? "bg-primary text-primary-foreground border-primary"
+                  : "bg-background text-muted-foreground border-border",
+              )}
+            >
+              Valor um a um
+            </button>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => {
+                setMode("sku");
+                setPage(1);
+              }}
+              className={cn(
+                "h-8 px-3 rounded-full text-xs font-medium border",
+                mode === "sku"
+                  ? "bg-primary text-primary-foreground border-primary"
+                  : "bg-background text-muted-foreground border-border",
+              )}
+            >
+              Valor por SKU
+            </button>
+          </div>
+
+          {snapshot.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nenhum anúncio restante nesta seleção.</p>
+          ) : mode === "sku" ? (
+            <div className="space-y-2">
+              {(pageRows as typeof groups).map((group) => {
+                const originals = group.items.map((item) => item.originalPrice);
+                const minOriginal = Math.min(...originals);
+                const maxOriginal = Math.max(...originals);
+                const draft = skuDrafts[group.key] ?? defaultDraft(minOriginal);
+                const preview = group.items.map((item) => dealFor(item.originalPrice, draft));
+                const invalid = preview.filter((row) => "error" in row).length;
+                const deals = preview.flatMap((row) => ("deal" in row ? [row.deal] : []));
+                const minDeal = deals.length ? Math.min(...deals) : null;
+                const maxDeal = deals.length ? Math.max(...deals) : null;
+                return (
+                  <div key={group.key} className="border border-border rounded-xl p-3 space-y-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-foreground truncate">
+                        {group.hasSku ? `SKU ${group.label}` : group.label}
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {group.items.length} anúncio(s)
+                        {minOriginal === maxOriginal
+                          ? ` · original ${formatCurrency(minOriginal)}`
+                          : ` · original de ${formatCurrency(minOriginal)} a ${formatCurrency(maxOriginal)}`}
+                      </p>
+                    </div>
+                    <DiscountInputs
+                      percentId={`sku-pct-${group.key}`}
+                      priceId={`sku-price-${group.key}`}
+                      draft={draft}
+                      finalPriceValue={
+                        draft.lastEdited === "price" || minOriginal === maxOriginal ? draft.finalPrice : ""
+                      }
+                      pricePlaceholder={minOriginal === maxOriginal ? undefined : "Varia"}
+                      disabled={pending}
+                      onPercent={(value) =>
+                        updateSku(group.key, { percent: value, lastEdited: "percent" }, minOriginal)
+                      }
+                      onPrice={(value) =>
+                        updateSku(group.key, { finalPrice: value, lastEdited: "price" }, minOriginal)
+                      }
+                    />
+                    <p className={cn("text-[11px]", invalid > 0 ? "text-destructive" : "text-muted-foreground")}>
+                      {invalid > 0
+                        ? `${invalid} anúncio(s) fora de ${MIN_DISCOUNT_PERCENT}%–${MAX_DISCOUNT_PERCENT}%`
+                        : minDeal != null && maxDeal != null && minDeal !== maxDeal
+                          ? `Preço final de ${formatCurrency(minDeal)} a ${formatCurrency(maxDeal)}`
+                          : minDeal != null
+                            ? `Preço final ${formatCurrency(minDeal)}`
+                            : "Informe o desconto ou o preço final"}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {(pageRows as BulkDiscountListing[]).map((listing) => {
+                const draft = eachDrafts[listing.itemId] ?? defaultDraft(listing.originalPrice);
+                const result = dealFor(listing.originalPrice, draft);
+                return (
+                  <div key={listing.itemId} className="border border-border rounded-xl p-3 space-y-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {listing.thumbnail ? (
+                        <img src={listing.thumbnail} alt="" className="size-10 rounded-md object-cover bg-muted flex-shrink-0" />
+                      ) : (
+                        <div className="size-10 rounded-md bg-muted flex items-center justify-center flex-shrink-0">
+                          <Package className="w-4 h-4 text-muted-foreground/40" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-foreground truncate">{listing.title ?? listing.itemId}</p>
+                        <p className="text-[11px] text-muted-foreground truncate">
+                          {listing.sku ? `SKU ${listing.sku} · ` : ""}
+                          {listing.itemId} · {formatCurrency(listing.originalPrice)}
+                        </p>
+                      </div>
+                    </div>
+                    <DiscountInputs
+                      percentId={`each-pct-${listing.itemId}`}
+                      priceId={`each-price-${listing.itemId}`}
+                      draft={draft}
+                      disabled={pending}
+                      onPercent={(value) =>
+                        updateEach(listing.itemId, { percent: value, lastEdited: "percent" }, listing.originalPrice)
+                      }
+                      onPrice={(value) =>
+                        updateEach(listing.itemId, { finalPrice: value, lastEdited: "price" }, listing.originalPrice)
+                      }
+                    />
+                    {"error" in result && <p className="text-[11px] text-destructive">{result.error}</p>}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-center gap-2">
+              <Button variant="outline" size="sm" className="h-7" disabled={pageSafe <= 1} onClick={() => setPage(pageSafe - 1)}>
+                Anterior
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                {pageSafe} / {totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7"
+                disabled={pageSafe >= totalPages}
+                onClick={() => setPage(pageSafe + 1)}
+              >
+                Próxima
+              </Button>
+            </div>
+          )}
+
+          {failures.length > 0 && (
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-destructive">Não publicados</p>
+              {failures.slice(0, 6).map((failure) => (
+                <p key={failure.itemId} className="text-[11px] text-muted-foreground">
+                  {failure.label}: {failure.message}
+                </p>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <DialogFooter className="px-5 py-4 border-t border-border flex-col sm:flex-col gap-2">
+          <Button onClick={handleConfirm} disabled={!durationOk || pending || snapshot.length === 0} className="w-full h-11">
+            {pending ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                {progress ? `Criando ${progress.done}/${progress.total}…` : "Criando…"}
+              </>
+            ) : (
+              `Criar ${snapshot.length} desconto(s)`
+            )}
+          </Button>
+          {pending ? (
+            <Button variant="ghost" className="w-full" onClick={() => { cancelRef.current = true; }}>
+              Interromper
+            </Button>
+          ) : (
+            <Button variant="ghost" className="w-full text-primary" onClick={() => onOpenChange(false)}>
+              Cancelar
+            </Button>
+          )}
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DiscountInputs({
+  percentId,
+  priceId,
+  draft,
+  finalPriceValue,
+  pricePlaceholder,
+  disabled,
+  onPercent,
+  onPrice,
+}: {
+  percentId: string;
+  priceId: string;
+  draft: Draft;
+  finalPriceValue?: string;
+  pricePlaceholder?: string;
+  disabled: boolean;
+  onPercent: (value: string) => void;
+  onPrice: (value: string) => void;
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <div>
+        <Label htmlFor={percentId} className="text-xs">
+          Desconto
+        </Label>
+        <div className="relative mt-1">
+          <Input
+            id={percentId}
+            inputMode="decimal"
+            value={draft.percent}
+            disabled={disabled}
+            onChange={(e) => onPercent(e.target.value.replace(",", "."))}
+            className="h-9 pr-8 bg-background"
+          />
+          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">%</span>
+        </div>
+      </div>
+      <div>
+        <Label htmlFor={priceId} className="text-xs">
+          Preço final
+        </Label>
+        <div className="relative mt-1">
+          <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">R$</span>
+          <Input
+            id={priceId}
+            inputMode="decimal"
+            value={finalPriceValue ?? draft.finalPrice}
+            placeholder={pricePlaceholder}
+            disabled={disabled}
+            onChange={(e) => onPrice(e.target.value)}
+            className="h-9 pl-9 bg-background"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}

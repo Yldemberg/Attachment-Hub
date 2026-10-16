@@ -55,6 +55,7 @@ import { PromotionTypeBadge, formatDeadline } from "./components/PromotionTypeBa
 import { LogisticForms } from "./components/ListingLogistics";
 import { ActivatePromotionDialog } from "./components/ActivatePromotionDialog";
 import { CreatePriceDiscountDialog } from "./components/CreatePriceDiscountDialog";
+import { BulkPriceDiscountDialog, type BulkDiscountListing } from "./components/BulkPriceDiscountDialog";
 import { PromotionEarningsBlock, calcNetProfit } from "./components/PromotionEarningsBlock";
 import {
   bulkActivateToastContent,
@@ -227,15 +228,29 @@ function KpiCard({ label, value, accent }: { label: string; value: number; accen
 function MlActiveListingCard({
   item,
   promoName,
+  selected = false,
+  onToggle,
   onCreateDiscount,
 }: {
   item: PromotionItem;
   promoName: string;
+  selected?: boolean;
+  onToggle?: () => void;
   onCreateDiscount: () => void;
 }) {
   const promoPrice = item.price ?? item.suggestedDiscountedPrice;
   return (
     <div className="flex items-center gap-2 bg-card border border-card-border rounded-xl px-3 py-2 hover:border-primary/40 transition-all">
+      {onToggle && (
+        <button
+          type="button"
+          onClick={onToggle}
+          className="flex-shrink-0 text-muted-foreground hover:text-foreground p-1"
+          aria-label={selected ? "Desmarcar" : "Selecionar"}
+        >
+          {selected ? <CheckSquare className="w-4 h-4 text-primary" /> : <Square className="w-4 h-4" />}
+        </button>
+      )}
       {item.thumbnail ? (
         <img src={item.thumbnail} alt="" className="size-14 rounded-lg object-cover bg-muted flex-shrink-0" />
       ) : (
@@ -293,15 +308,29 @@ function MlActiveListingCard({
 
 function UnofferedListingCard({
   product,
+  selected = false,
+  onToggle,
   onCreateDiscount,
 }: {
   product: Product;
+  selected?: boolean;
+  onToggle?: () => void;
   onCreateDiscount: () => void;
 }) {
   const price = listingPrice(product);
 
   return (
     <div className="flex items-center gap-2 bg-card border border-card-border rounded-xl px-3 py-2 hover:border-primary/40 transition-all">
+      {onToggle && (
+        <button
+          type="button"
+          onClick={onToggle}
+          className="flex-shrink-0 text-muted-foreground hover:text-foreground p-1"
+          aria-label={selected ? "Desmarcar" : "Selecionar"}
+        >
+          {selected ? <CheckSquare className="w-4 h-4 text-primary" /> : <Square className="w-4 h-4" />}
+        </button>
+      )}
       {product.thumbnail ? (
         <img src={product.thumbnail} alt="" className="size-14 rounded-lg object-cover bg-muted flex-shrink-0" />
       ) : (
@@ -538,6 +567,8 @@ export default function Promotions() {
   const [createDiscountOpen, setCreateDiscountOpen] = useState(false);
   const [presetProduct, setPresetProduct] = useState<Product | null>(null);
   const [manualDiscountCreatedIds, setManualDiscountCreatedIds] = useState<Set<string>>(() => new Set());
+  const [discountSelected, setDiscountSelected] = useState<Set<string>>(() => new Set());
+  const [bulkDiscountOpen, setBulkDiscountOpen] = useState(false);
   const [bulkPending, setBulkPending] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
 
@@ -933,6 +964,49 @@ export default function Promotions() {
     };
   }
 
+  const discountTargets = useMemo(() => {
+    if (!showUnoffered) return [] as BulkDiscountListing[];
+    const byId = new Map<string, BulkDiscountListing>();
+    for (const { promo, item } of mlActiveEligible) {
+      const product = productForManualDiscount(item, promo);
+      const price = product ? listingPrice(product) : null;
+      if (!product?.mlItemId || !product.accountId || price == null) continue;
+      byId.set(product.mlItemId, {
+        itemId: product.mlItemId,
+        accountId: product.accountId,
+        title: product.title ?? item.title ?? null,
+        sku: product.sku ?? item.sku ?? null,
+        thumbnail: product.thumbnail ?? item.thumbnail ?? null,
+        originalPrice: price,
+      });
+    }
+    for (const product of unofferedProducts) {
+      if (!product.mlItemId || !product.accountId || byId.has(product.mlItemId)) continue;
+      const price = listingPrice(product);
+      if (price == null) continue;
+      byId.set(product.mlItemId, {
+        itemId: product.mlItemId,
+        accountId: product.accountId,
+        title: product.title ?? null,
+        sku: product.sku ?? null,
+        thumbnail: product.thumbnail ?? null,
+        originalPrice: price,
+      });
+    }
+    return [...byId.values()];
+  }, [showUnoffered, mlActiveEligible, unofferedProducts, productByMlId]);
+
+  const discountTargetIds = useMemo(
+    () => new Set(discountTargets.map((listing) => listing.itemId)),
+    [discountTargets],
+  );
+  const selectedDiscountListings = useMemo(
+    () => discountTargets.filter((listing) => discountSelected.has(listing.itemId)),
+    [discountTargets, discountSelected],
+  );
+  const allDiscountsSelected =
+    discountTargets.length > 0 && selectedDiscountListings.length === discountTargets.length;
+
   const pagination = campaignFilter ? itemsData?.pagination : inboxData?.pagination;
 
   const isLoading = campaignFilter ? itemsLoading : inboxLoading;
@@ -1132,6 +1206,7 @@ export default function Promotions() {
               setPage(1);
               setUnofferedPage(1);
               setMlActivePage(1);
+              setDiscountSelected(new Set());
               setSelected(new Set());
             }}
           >
@@ -1156,6 +1231,7 @@ export default function Promotions() {
                 setPage(1);
                 setUnofferedPage(1);
               setMlActivePage(1);
+              setDiscountSelected(new Set());
                 setSelected(new Set());
               }}
               disabled={campaignsDropdownLoading}
@@ -1182,6 +1258,7 @@ export default function Promotions() {
                 setPage(1);
                 setUnofferedPage(1);
               setMlActivePage(1);
+              setDiscountSelected(new Set());
                 setSelected(new Set());
               }}
             >
@@ -1206,6 +1283,7 @@ export default function Promotions() {
                 setPage(1);
                 setUnofferedPage(1);
               setMlActivePage(1);
+              setDiscountSelected(new Set());
                 setSelected(new Set());
               }}
               placeholder={
@@ -1417,6 +1495,49 @@ export default function Promotions() {
 
         {showUnoffered && (
           <div className="space-y-2 pt-2">
+            {discountTargets.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 bg-muted/40 border border-border rounded-lg px-3 py-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDiscountSelected((current) => {
+                      if (allDiscountsSelected) return new Set();
+                      return new Set(discountTargets.map((listing) => listing.itemId));
+                    });
+                  }}
+                  className="flex items-center gap-1.5 text-xs font-medium text-foreground hover:text-primary"
+                >
+                  {allDiscountsSelected ? (
+                    <CheckSquare className="w-4 h-4 text-primary" />
+                  ) : selectedDiscountListings.length > 0 ? (
+                    <MinusSquare className="w-4 h-4 text-primary" />
+                  ) : (
+                    <Square className="w-4 h-4 text-muted-foreground" />
+                  )}
+                  {allDiscountsSelected ? "Desmarcar todos" : `Selecionar todos (${discountTargets.length})`}
+                </button>
+                {selectedDiscountListings.length > 0 && (
+                  <>
+                    <span className="text-xs text-foreground">{selectedDiscountListings.length} selecionado(s)</span>
+                    <Button
+                      size="sm"
+                      className="h-7 text-xs ml-auto"
+                      onClick={() => setBulkDiscountOpen(true)}
+                    >
+                      Vigência e desconto
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-xs"
+                      onClick={() => setDiscountSelected(new Set())}
+                    >
+                      Limpar
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
             {catalogLoading || offeredIdsLoading || participatingLoading ? (
               <div className="flex justify-center py-6">
                 <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
@@ -1446,6 +1567,19 @@ export default function Promotions() {
                       key={`${promo.id}-${item.itemId}`}
                       item={withLogistics}
                       promoName={promo.name ?? promo.typeLabel ?? promo.type}
+                      selected={discountSelected.has(item.itemId)}
+                      onToggle={
+                        discountTargetIds.has(item.itemId)
+                          ? () => {
+                              setDiscountSelected((current) => {
+                                const next = new Set(current);
+                                if (next.has(item.itemId)) next.delete(item.itemId);
+                                else next.add(item.itemId);
+                                return next;
+                              });
+                            }
+                          : undefined
+                      }
                       onCreateDiscount={() => {
                         const product = productForManualDiscount(item, promo);
                         if (!product) return;
@@ -1498,6 +1632,20 @@ export default function Promotions() {
                   <UnofferedListingCard
                     key={product.id}
                     product={product}
+                    selected={!!product.mlItemId && discountSelected.has(product.mlItemId)}
+                    onToggle={
+                      product.mlItemId && discountTargetIds.has(product.mlItemId)
+                        ? () => {
+                            const itemId = product.mlItemId!;
+                            setDiscountSelected((current) => {
+                              const next = new Set(current);
+                              if (next.has(itemId)) next.delete(itemId);
+                              else next.add(itemId);
+                              return next;
+                            });
+                          }
+                        : undefined
+                    }
                     onCreateDiscount={() => {
                       setPresetProduct(product);
                       setCreateDiscountOpen(true);
@@ -1554,6 +1702,24 @@ export default function Promotions() {
           item={activateTarget}
         />
       )}
+
+      <BulkPriceDiscountDialog
+        open={bulkDiscountOpen}
+        onOpenChange={setBulkDiscountOpen}
+        listings={selectedDiscountListings}
+        onCreated={(itemIds) => {
+          setManualDiscountCreatedIds((current) => {
+            const next = new Set(current);
+            for (const itemId of itemIds) next.add(itemId);
+            return next;
+          });
+          setDiscountSelected((current) => {
+            const next = new Set(current);
+            for (const itemId of itemIds) next.delete(itemId);
+            return next;
+          });
+        }}
+      />
 
       <CreatePriceDiscountDialog
         open={createDiscountOpen}
