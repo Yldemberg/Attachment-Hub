@@ -55,6 +55,30 @@ function getNum(params: URLSearchParams, key: string, def: number): number {
   return v !== null && !isNaN(Number(v)) ? Number(v) : def;
 }
 
+function demoMlOffer(
+  itemId: string,
+  title: string,
+  sku: string,
+  status: "started" | "candidate",
+  percent: number,
+) {
+  const net = 100;
+  return {
+    itemId,
+    status,
+    title,
+    sku,
+    originalPrice: 100,
+    price: status === "started" ? 80 : null,
+    suggestedDiscountedPrice: 80,
+    availableQuantity: 5,
+    netProceeds: { amount: net, currency: "BRL" },
+    taxPercent: 0,
+    purchasePrice: Math.round((net - net * (percent / 100)) * 100) / 100,
+    accountId: DEMO_ACCOUNT.id,
+  };
+}
+
 function demoInboxEntry(index: number, percent: number | null) {
   const net = 50;
   const amount = percent == null ? null : Math.round(net * (percent / 100) * 100) / 100;
@@ -1141,6 +1165,65 @@ export function installMockFetch(): void {
       });
     }
 
+    if (path === "/promotions" && method === "GET") {
+      if (params.get("status") !== "started") {
+        return jsonResponse(paginate([], getNum(params, "page", 1), getNum(params, "limit", 20)));
+      }
+      return jsonResponse(
+        paginate(
+          [
+            {
+              id: "PROMO-ML-DEMO",
+              type: "DEAL",
+              typeLabel: "Oferta do Mercado Livre",
+              name: "Oferta do Mercado Livre",
+              status: "started",
+              accountId: DEMO_ACCOUNT.id,
+              accountNickname: DEMO_ACCOUNT.mlNickname,
+            },
+            {
+              id: "PROMO-SELLER-DEMO",
+              type: "PRICE_DISCOUNT",
+              typeLabel: "Desconto do seller",
+              name: "Desconto do seller",
+              status: "started",
+              accountId: DEMO_ACCOUNT.id,
+              accountNickname: DEMO_ACCOUNT.mlNickname,
+            },
+          ],
+          getNum(params, "page", 1),
+          getNum(params, "limit", 20),
+        ),
+      );
+    }
+
+    const promotionItemsMatch = path.match(/^\/promotions\/([^/]+)\/items$/);
+    if (promotionItemsMatch && method === "GET") {
+      const promotionId = decodeURIComponent(promotionItemsMatch[1]);
+      const status = params.get("status") ?? "";
+      const rows =
+        promotionId === "PROMO-ML-DEMO"
+          ? status === "started"
+            ? [
+                demoMlOffer("MLB2345678901", "Tênis Nike Air Max 270 Masculino Preto", "TNK-AIR-270-BLK", "started", 40),
+                demoMlOffer("MLB2345678902", "Smartphone Samsung Galaxy A54 128GB Azul", "SMS-A54-128-AZL", "started", 18),
+                demoMlOffer("MLB2345678909", "Mouse Logitech G203 LIGHTSYNC RGB 8000DPI", "LGT-G203-LSYNC", "started", 35),
+                demoMlOffer("MLB2345678911", "Impressora HP DeskJet 2776 Multifuncional WiFi", "HP-DJ2776-WIFI", "started", 25),
+              ]
+            : status === "candidate"
+              ? [
+                  demoMlOffer("MLB5015715957", "Bolsa Academia Mala Mão Viagem Transversal Blogueira Grande Preto Alsa Transversal", "BolsaLofre", "candidate", 32),
+                  demoMlOffer("MLB2345678903", "Fone de Ouvido Bluetooth JBL Tune 510BT", "JBL-T510BT-WHT", "candidate", 30),
+                  demoMlOffer("MLB2345678907", "Câmera IP WiFi Intelbras Full HD 1080p", "ITB-CAM-IP1080W", "candidate", 10),
+                  demoMlOffer("MLB2345678910", "SSD Kingston A400 480GB 2.5 SATA III", "KST-A400-480GB", "candidate", 26),
+                ]
+              : []
+          : promotionId === "PROMO-SELLER-DEMO" && status === "started"
+            ? [demoMlOffer("MLB2345678908", "Teclado Mecânico Redragon Kumara K552 RGB", "RD-K552-RGB-BRK", "started", 40)]
+            : [];
+      return jsonResponse(paginate(rows, getNum(params, "page", 1), getNum(params, "limit", 200)));
+    }
+
     if (path === "/promotions/inbox" && method === "GET") {
       const page = getNum(params, "page", 1);
       const limit = Math.min(100, Math.max(1, getNum(params, "limit", 20)));
@@ -1155,10 +1238,6 @@ export function installMockFetch(): void {
         offeredItemIds: DEMO_PROMOTION_INBOX.map((entry) => entry.itemId),
         activeItemIds: [],
       });
-    }
-
-    if (path === "/promotions" && method === "GET") {
-      return jsonResponse(paginate([], getNum(params, "page", 1), getNum(params, "limit", 20)));
     }
 
     return _originalFetch(input, init);

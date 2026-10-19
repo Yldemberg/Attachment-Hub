@@ -249,11 +249,15 @@ function UnofferedListingCard({
   selected = false,
   onToggle,
   onCreateDiscount,
+  netPercent,
+  mlPromotionActive,
 }: {
   product: Product;
   selected?: boolean;
   onToggle?: () => void;
   onCreateDiscount: () => void;
+  netPercent: number;
+  mlPromotionActive: boolean;
 }) {
   const price = listingPrice(product);
 
@@ -286,6 +290,12 @@ function UnofferedListingCard({
         <div className="flex flex-wrap items-center gap-1.5 mt-1">
           <span className="inline-flex items-center text-[10px] font-medium px-1.5 py-0.5 rounded-md border bg-muted text-muted-foreground border-border">
             Candidato a desconto
+          </span>
+          <span className="inline-flex items-center text-[10px] font-medium px-1.5 py-0.5 rounded-md border bg-muted text-muted-foreground border-border">
+            {mlPromotionActive ? "Promoção Mercado Livre" : "Candidato Mercado Livre"}
+          </span>
+          <span className="inline-flex items-center text-[10px] font-medium px-1.5 py-0.5 rounded-md border bg-emerald-50 text-emerald-700 border-emerald-200">
+            Líquido {netPercent.toLocaleString("pt-BR")}%
           </span>
           <LogisticForms
             logisticType={product.logisticType}
@@ -788,18 +798,26 @@ export default function Promotions() {
   });
   const sellerCandidatesLoading =
     needsParticipatingLookup && sellerCandidateQueries.some((query) => query.isLoading);
-  const sellerCandidateIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const query of sellerCandidateQueries) {
-      for (const item of query.data?.data ?? []) ids.add(item.itemId);
-    }
-    return ids;
-  }, [sellerCandidateQueries]);
+  const mlCandidateQueries = useQueries({
+    queries: mlCampaigns.map((promo) => ({
+      queryKey: ["promotion-ml-candidates", promo.accountId, promo.id, promo.type, refreshing],
+      queryFn: () =>
+        listPromotionItems(promo.id, {
+          account_id: promo.accountId,
+          promotion_type: promo.type,
+          status: "candidate",
+          page: 1,
+          limit: 200,
+        }),
+      enabled: !!promo.id && !!promo.accountId && !!promo.type,
+    })),
+  });
   const participatingLoading =
     needsParticipatingLookup &&
     (runningPromosLoading ||
       pendingDiscountLoading ||
       mlItemQueries.some((query) => query.isLoading) ||
+      mlCandidateQueries.some((query) => query.isLoading) ||
       manualItemQueries.some((query) => query.isLoading));
 
   const offeredIdsFallback = useQuery({
@@ -936,11 +954,67 @@ export default function Promotions() {
     },
   });
 
+  const mlPromotionProfit = useMemo(() => {
+    const byId = new Map<string, { percent: number | null; active: boolean }>();
+    const consider = (itemId: string, active: boolean, percent: number | null) => {
+      const prev = byId.get(itemId);
+      if (!prev) {
+        byId.set(itemId, { percent, active });
+        return;
+      }
+      if (active && !prev.active) {
+        byId.set(itemId, { percent, active: true });
+        return;
+      }
+      if (!active && prev.active) return;
+      if (percent != null && (prev.percent == null || percent > prev.percent)) {
+        byId.set(itemId, { percent, active: prev.active });
+      }
+    };
+    for (const entry of inboxAll?.data ?? []) {
+      if (SELLER_CREATED_TYPES.has(entry.promotionType)) continue;
+      if (!isNonActivatedItem(entry)) continue;
+      consider(entry.itemId, false, entryNetProfitPercent(entry));
+    }
+    mlCampaigns.forEach((_, index) => {
+      for (const item of mlCandidateQueries[index]?.data?.data ?? []) {
+        consider(
+          item.itemId,
+          false,
+          calcNetProfit({
+            netProceeds: item.netProceeds?.amount,
+            promoPrice: item.suggestedDiscountedPrice ?? item.price,
+            taxPercent: item.taxPercent,
+            purchasePrice: item.purchasePrice,
+          })?.percent ?? null,
+        );
+      }
+    });
+    mlCampaigns.forEach((_, index) => {
+      for (const item of mlItemQueries[index]?.data?.data ?? []) {
+        consider(
+          item.itemId,
+          true,
+          calcNetProfit({
+            netProceeds: item.netProceeds?.amount,
+            promoPrice: item.price ?? item.suggestedDiscountedPrice,
+            taxPercent: item.taxPercent,
+            purchasePrice: item.purchasePrice,
+          })?.percent ?? null,
+        );
+      }
+    });
+    return byId;
+  }, [inboxAll?.data, mlCampaigns, mlCandidateQueries, mlItemQueries]);
+
   const candidateUnofferedProducts = useMemo(() => {
-    const ids = new Set<string>(sellerCandidateIds);
+    const ids = new Set<string>();
     if (priceDiscountCandidateIds) {
       for (const itemId of priceDiscountCandidateIds) ids.add(itemId);
     }
+    manualCampaigns.forEach((_, index) => {
+      for (const item of sellerCandidateQueries[index]?.data?.data ?? []) ids.add(item.itemId);
+    });
     if (ids.size === 0) return [];
     const q = skuQuery.toLowerCase();
     return (catalogData?.data ?? []).filter((product) => {
@@ -948,6 +1022,8 @@ export default function Promotions() {
       if ((product.availableQuantity ?? 0) <= 0) return false;
       if (manualDiscountIds.has(product.mlItemId)) return false;
       if (!canRequestPriceDiscount(product)) return false;
+      const offer = mlPromotionProfit.get(product.mlItemId);
+      if (!offer || offer.percent == null || offer.percent <= NET_PROFIT_THRESHOLD) return false;
       if (!q) return true;
       return (
         (product.title ?? "").toLowerCase().includes(q) ||
@@ -955,7 +1031,15 @@ export default function Promotions() {
         product.mlItemId.toLowerCase().includes(q)
       );
     });
-  }, [sellerCandidateIds, priceDiscountCandidateIds, catalogData?.data, manualDiscountIds, skuQuery]);
+  }, [
+    priceDiscountCandidateIds,
+    manualCampaigns,
+    sellerCandidateQueries,
+    catalogData?.data,
+    manualDiscountIds,
+    skuQuery,
+    mlPromotionProfit,
+  ]);
 
   const unofferedTotalPages =
     candidateUnofferedProducts.length === 0
@@ -1568,38 +1652,45 @@ export default function Promotions() {
                 )}
               </div>
             )}
-            {catalogLoading || sellerCandidatesLoading || (priceDiscountProbes.length > 0 && priceDiscountCandidatesLoading) ? (
+            {catalogLoading ||
+            inboxLoading ||
+            sellerCandidatesLoading ||
+            participatingLoading ||
+            (priceDiscountProbes.length > 0 && priceDiscountCandidatesLoading) ? (
               <div className="flex flex-col items-center gap-2 py-6">
                 <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
                 <p className="text-xs text-muted-foreground">Verificando candidatos ao desconto seu…</p>
               </div>
-            ) : !offeredIdsReady ? (
-              <p className="text-xs text-muted-foreground">
-                Não foi possível separar os anúncios candidatos.
-              </p>
             ) : candidateUnofferedProducts.length === 0 ? (
               <p className="text-xs text-muted-foreground">
                 {priceDiscountCandidatesError
                   ? "Não foi possível confirmar os candidatos ao desconto criado por você."
-                  : skuQuery
-                    ? `Nenhum anúncio candidato ao desconto seu para "${skuQuery}".`
-                    : "Nenhum anúncio candidato a desconto criado por você."}
+                  : inboxError
+                    ? "Não foi possível confirmar as promoções do Mercado Livre."
+                    : skuQuery
+                      ? `Nenhum anúncio com os quatro critérios para "${skuQuery}".`
+                      : "Nenhum anúncio reúne candidato ao desconto seu, promoção do Mercado Livre e lucro líquido acima de 25%."}
               </p>
             ) : (
               <>
             {candidateUnofferedProducts.length > 0 && (
               <>
                 <p className="text-xs text-muted-foreground">
-                  {candidateUnofferedProducts.length} anúncio(s) candidato(s) ao desconto seu
+                  {candidateUnofferedProducts.length} anúncio(s) com desconto seu disponível, promoção do Mercado Livre e lucro acima de {NET_PROFIT_THRESHOLD}%
                   {skuQuery ? ` para "${skuQuery}"` : ""}
                 </p>
-                {unofferedSlice.map((product) => (
+                {unofferedSlice.map((product) => {
+                  const offer = product.mlItemId ? mlPromotionProfit.get(product.mlItemId) : undefined;
+                  if (!product.mlItemId || offer?.percent == null) return null;
+                  return (
                   <UnofferedListingCard
                     key={product.id}
                     product={product}
-                    selected={!!product.mlItemId && discountSelected.has(product.mlItemId)}
+                    netPercent={offer.percent}
+                    mlPromotionActive={offer.active}
+                    selected={discountSelected.has(product.mlItemId)}
                     onToggle={
-                      product.mlItemId && discountTargetIds.has(product.mlItemId)
+                      discountTargetIds.has(product.mlItemId)
                         ? () => toggleDiscount(product.mlItemId!)
                         : undefined
                     }
@@ -1608,7 +1699,8 @@ export default function Promotions() {
                       setCreateDiscountOpen(true);
                     }}
                   />
-                ))}
+                  );
+                })}
                 {catalogTruncated && (
                   <p className="text-xs text-muted-foreground">
                     A lista considera os primeiros 5.000 anúncios ativos.
