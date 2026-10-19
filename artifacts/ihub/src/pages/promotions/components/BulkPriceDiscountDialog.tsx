@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { createPriceDiscount } from "@workspace/api-client-react";
+import { createPriceDiscount, previewPriceDiscountProfit } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   getGetPromotionsSummaryQueryKey,
@@ -24,12 +24,15 @@ import {
   calcFinalFromDiscount,
   formatPriceInput,
 } from "./promotionActivationConfig";
+import { calcNetProfit } from "./PromotionEarningsBlock";
 
 const MIN_DISCOUNT_PERCENT = 5;
 const MAX_DISCOUNT_PERCENT = 80;
 const MAX_DURATION_DAYS = 14;
 const DEFAULT_PERCENT = "10";
 const PAGE_SIZE = 20;
+const PREVIEW_BATCH = 100;
+const PREVIEW_DEBOUNCE_MS = 400;
 
 export type BulkDiscountListing = {
   itemId: string;
@@ -123,6 +126,127 @@ function errorMessage(err: unknown): string {
   return "Não foi possível criar o desconto.";
 }
 
+type CachedPreview = {
+  netProceeds: number | null;
+  taxPercent: number | null;
+  purchasePrice: number | null;
+};
+
+type ProfitView = {
+  percentText: string;
+  amountText: string;
+  tone: "text-emerald-600" | "text-red-600";
+  missingPurchase: boolean;
+};
+
+type PreviewTarget = {
+  accountId: string;
+  itemId: string;
+  price: number;
+};
+
+function previewKey(itemId: string, price: number): string {
+  return `${itemId}:${price.toFixed(2)}`;
+}
+
+function formatProfitPercent(value: number): string {
+  return value.toLocaleString("pt-BR", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function profitViewForDeals(
+  deals: Array<{ itemId: string; price: number }>,
+  cache: Map<string, CachedPreview>,
+): ProfitView | "loading" | "unavailable" {
+  const rows = deals.map((deal) => {
+    const cached = cache.get(previewKey(deal.itemId, deal.price));
+    return cached ? { deal, cached } : null;
+  });
+  if (rows.some((row) => row == null)) return "loading";
+
+  const ready = rows.flatMap((row) => {
+    if (!row) return [];
+    const profit = calcNetProfit({
+      netProceeds: row.cached.netProceeds,
+      promoPrice: row.deal.price,
+      taxPercent: row.cached.taxPercent,
+      purchasePrice: row.cached.purchasePrice,
+    });
+    if (!profit) return [];
+    return [{ profit, missingPurchase: row.cached.purchasePrice == null }];
+  });
+  if (ready.length === 0) return "unavailable";
+
+  const percents = ready.map((row) => row.profit.percent);
+  const amounts = ready.map((row) => row.profit.amount);
+  const minPercent = Math.min(...percents);
+  const maxPercent = Math.max(...percents);
+  const minAmount = Math.min(...amounts);
+  const maxAmount = Math.max(...amounts);
+  const samePercent = minPercent === maxPercent;
+  const sameAmount = minAmount === maxAmount;
+
+  return {
+    percentText: samePercent
+      ? `% Lucro Líquido: ${formatProfitPercent(minPercent)}%`
+      : `% Lucro Líquido de ${formatProfitPercent(minPercent)}% a ${formatProfitPercent(maxPercent)}%`,
+    amountText: sameAmount
+      ? `$ Lucro Líquido: ${formatCurrency(minAmount)}`
+      : `$ Lucro Líquido de ${formatCurrency(minAmount)} a ${formatCurrency(maxAmount)}`,
+    tone: minAmount < 0 || minPercent < 0 ? "text-red-600" : "text-emerald-600",
+    missingPurchase: ready.some((row) => row.missingPurchase),
+  };
+}
+
+function resolveCardProfit(
+  cardKey: string,
+  deals: Array<{ itemId: string; price: number }>,
+  cache: Map<string, CachedPreview>,
+  last: Map<string, ProfitView>,
+  cacheGeneration: number,
+): ProfitView | "loading" | "unavailable" | null {
+  void cacheGeneration;
+  if (deals.length === 0) {
+    last.delete(cardKey);
+    return null;
+  }
+  const next = profitViewForDeals(deals, cache);
+  if (next === "loading") return last.get(cardKey) ?? "loading";
+  if (next === "unavailable") {
+    last.delete(cardKey);
+    return "unavailable";
+  }
+  last.set(cardKey, next);
+  return next;
+}
+
+async function fetchProfitPreview(items: PreviewTarget[]): Promise<Map<string, CachedPreview>> {
+  const next = new Map<string, CachedPreview>();
+  for (let i = 0; i < items.length; i += PREVIEW_BATCH) {
+    const batch = items.slice(i, i + PREVIEW_BATCH);
+    const res = await previewPriceDiscountProfit({ items: batch });
+    const returned = new Map<string, CachedPreview>();
+    for (const row of res.items ?? []) {
+      const price = Math.round(row.price * 100) / 100;
+      returned.set(previewKey(row.itemId, price), {
+        netProceeds: row.netProceeds ?? null,
+        taxPercent: row.taxPercent ?? null,
+        purchasePrice: row.purchasePrice ?? null,
+      });
+    }
+    for (const item of batch) {
+      const key = previewKey(item.itemId, item.price);
+      next.set(
+        key,
+        returned.get(key) ?? { netProceeds: null, taxPercent: null, purchasePrice: null },
+      );
+    }
+  }
+  return next;
+}
+
 export function BulkPriceDiscountDialog({
   open,
   onOpenChange,
@@ -149,6 +273,9 @@ export function BulkPriceDiscountDialog({
   const cancelRef = useRef(false);
   const listingsRef = useRef(listings);
   listingsRef.current = listings;
+  const profitCacheRef = useRef(new Map<string, CachedPreview>());
+  const lastProfitRef = useRef(new Map<string, ProfitView>());
+  const [previewVersion, setPreviewVersion] = useState(0);
 
   useEffect(() => {
     if (!open) return;
@@ -163,6 +290,9 @@ export function BulkPriceDiscountDialog({
     setProgress(null);
     setFailures([]);
     cancelRef.current = false;
+    profitCacheRef.current.clear();
+    lastProfitRef.current.clear();
+    setPreviewVersion(0);
     const each: Record<string, Draft> = {};
     const bySku: Record<string, Draft> = {};
     for (const listing of current) {
@@ -197,6 +327,75 @@ export function BulkPriceDiscountDialog({
   const span = startDate && finishDate ? daysInclusive(startDate, finishDate) : 0;
   const durationOk = span >= 1 && span <= MAX_DURATION_DAYS;
   const maxFinish = addDaysIso(startDate || todayIsoDate(), MAX_DURATION_DAYS - 1);
+
+  const previewTargets = useMemo(() => {
+    const source = mode === "sku" ? groups : snapshot;
+    const total = Math.max(1, Math.ceil(source.length / PAGE_SIZE));
+    const safe = Math.min(page, total);
+    const visible = source.slice((safe - 1) * PAGE_SIZE, safe * PAGE_SIZE);
+    const targets: PreviewTarget[] = [];
+    const seen = new Set<string>();
+
+    const pushListing = (listing: BulkDiscountListing, draft: Draft) => {
+      const result = dealFor(listing.originalPrice, draft);
+      if ("error" in result) return;
+      const key = previewKey(listing.itemId, result.deal);
+      if (seen.has(key)) return;
+      seen.add(key);
+      targets.push({ accountId: listing.accountId, itemId: listing.itemId, price: result.deal });
+    };
+
+    if (mode === "sku") {
+      for (const group of visible as typeof groups) {
+        const minOriginal = Math.min(...group.items.map((item) => item.originalPrice));
+        const draft = skuDrafts[group.key] ?? defaultDraft(minOriginal);
+        for (const item of group.items) pushListing(item, draft);
+      }
+    } else {
+      for (const listing of visible as BulkDiscountListing[]) {
+        pushListing(listing, eachDrafts[listing.itemId] ?? defaultDraft(listing.originalPrice));
+      }
+    }
+    return targets;
+  }, [mode, page, groups, snapshot, skuDrafts, eachDrafts]);
+
+  const previewSignature = previewTargets
+    .map((target) => `${target.accountId}:${previewKey(target.itemId, target.price)}`)
+    .join("|");
+  const previewTargetsRef = useRef(previewTargets);
+  previewTargetsRef.current = previewTargets;
+
+  useEffect(() => {
+    if (!open) return;
+    const needed = previewTargetsRef.current.filter(
+      (target) => !profitCacheRef.current.has(previewKey(target.itemId, target.price)),
+    );
+    if (needed.length === 0) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const fetched = await fetchProfitPreview(needed);
+          if (cancelled) return;
+          for (const [key, value] of fetched) profitCacheRef.current.set(key, value);
+        } catch {
+          if (cancelled) return;
+          for (const target of needed) {
+            profitCacheRef.current.set(previewKey(target.itemId, target.price), {
+              netProceeds: null,
+              taxPercent: null,
+              purchasePrice: null,
+            });
+          }
+        }
+        if (!cancelled) setPreviewVersion((version) => version + 1);
+      })();
+    }, PREVIEW_DEBOUNCE_MS);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, previewSignature]);
 
   function updateEach(itemId: string, patch: Partial<Draft>, original: number) {
     setEachDrafts((current) => {
@@ -466,6 +665,19 @@ export function BulkPriceDiscountDialog({
                             ? `Preço final ${formatCurrency(minDeal)}`
                             : "Informe o desconto ou o preço final"}
                     </p>
+                    <ProfitPreview
+                      line={resolveCardProfit(
+                        group.key,
+                        group.items.flatMap((item) => {
+                          const row = dealFor(item.originalPrice, draft);
+                          if ("error" in row) return [];
+                          return [{ itemId: item.itemId, price: row.deal }];
+                        }),
+                        profitCacheRef.current,
+                        lastProfitRef.current,
+                        previewVersion,
+                      )}
+                    />
                   </div>
                 );
               })}
@@ -506,6 +718,15 @@ export function BulkPriceDiscountDialog({
                       }
                     />
                     {"error" in result && <p className="text-[11px] text-destructive">{result.error}</p>}
+                    <ProfitPreview
+                      line={resolveCardProfit(
+                        listing.itemId,
+                        "error" in result ? [] : [{ itemId: listing.itemId, price: result.deal }],
+                        profitCacheRef.current,
+                        lastProfitRef.current,
+                        previewVersion,
+                      )}
+                    />
                   </div>
                 );
               })}
@@ -567,6 +788,25 @@ export function BulkPriceDiscountDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function ProfitPreview({ line }: { line: ProfitView | "loading" | "unavailable" | null }) {
+  if (line == null) return null;
+  if (line === "loading") {
+    return <p className="text-[11px] text-muted-foreground">Calculando lucro…</p>;
+  }
+  if (line === "unavailable") {
+    return <p className="text-[11px] text-muted-foreground">Lucro líquido indisponível</p>;
+  }
+  return (
+    <div className={cn("text-xs font-medium leading-snug tabular-nums", line.tone)}>
+      <p>{line.percentText}</p>
+      <p>{line.amountText}</p>
+      {line.missingPurchase && (
+        <p className="text-[11px] font-normal text-muted-foreground">sem preço de compra</p>
+      )}
+    </div>
   );
 }
 

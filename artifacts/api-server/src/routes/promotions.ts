@@ -31,6 +31,7 @@ import {
   enrichInboxEntriesWithItemContext,
   enrichPromotionItemsWithItemContext,
   attachInventorySkuFinancials,
+  previewPriceDiscountProfits,
   PROMOTION_TYPE_LABELS,
   type MlPromotion,
   type EnrichedPromotionItem,
@@ -484,6 +485,43 @@ router.post("/promotions/price-discount", ...auth, async (req, res) => {
       finishDate: String(finishDate),
     });
     res.json(result ?? { ok: true });
+  } catch (err) {
+    res.status(400).json({ error: mapMlPromotionError(err) });
+  }
+});
+
+router.post("/promotions/price-discount/profit-preview", ...auth, async (req, res) => {
+  try {
+    const body = req.body as {
+      items?: Array<{ accountId?: unknown; itemId?: unknown; price?: unknown }>;
+    };
+    const raw = body.items;
+    if (!Array.isArray(raw) || raw.length === 0) {
+      res.status(400).json({ error: "items é obrigatório" });
+      return;
+    }
+    if (raw.length > 100) {
+      res.status(400).json({ error: "No máximo 100 anúncios por consulta" });
+      return;
+    }
+
+    const items: Array<{ accountId: string; itemId: string; price: number }> = [];
+    for (const row of raw) {
+      if (!row || typeof row.accountId !== "string" || typeof row.itemId !== "string") {
+        res.status(400).json({ error: "Cada item precisa de accountId, itemId e price" });
+        return;
+      }
+      const price = typeof row.price === "number" ? row.price : Number(row.price);
+      if (!row.accountId || !row.itemId || !Number.isFinite(price) || price <= 0) {
+        res.status(400).json({ error: "Cada item precisa de accountId, itemId e price" });
+        return;
+      }
+      items.push({ accountId: row.accountId, itemId: row.itemId, price });
+    }
+
+    const accounts = await getUserAccounts(req.user!.id);
+    const rows = await previewPriceDiscountProfits(req.user!.id, accounts, items);
+    res.json({ items: rows });
   } catch (err) {
     res.status(400).json({ error: mapMlPromotionError(err) });
   }

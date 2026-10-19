@@ -2267,6 +2267,35 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /promotions/price-discount/profit-preview:
+    post:
+      operationId: previewPriceDiscountProfit
+      tags: [promotions]
+      summary: Estimate net profit inputs for seller price discounts
+      description: >
+        Estima "você recebe" (tarifa e frete do Mercado Livre), imposto e preço de compra
+        para cada preço final informado. Usado pelo desconto em massa para recalcular
+        o lucro líquido enquanto o vendedor edita o desconto.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PriceDiscountProfitPreviewRequest"
+      responses:
+        "200":
+          description: Estimated proceeds and SKU costs for each requested price
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceDiscountProfitPreviewResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
   /promotions/{promotionId}:
     get:
       operationId: getPromotion
@@ -4716,6 +4745,61 @@ components:
           type: string
           description: Data de fim (YYYY-MM-DD ou ISO datetime)
       required: [accountId, itemId, dealPrice, startDate, finishDate]
+
+    PriceDiscountProfitPreviewItem:
+      type: object
+      properties:
+        accountId:
+          type: string
+        itemId:
+          type: string
+          description: MLB item ID
+        price:
+          type: number
+          description: Preço final com desconto para o qual estimar o lucro
+          exclusiveMinimum: 0
+      required: [accountId, itemId, price]
+
+    PriceDiscountProfitPreviewRequest:
+      type: object
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/PriceDiscountProfitPreviewItem"
+      required: [items]
+
+    PriceDiscountProfitPreviewResult:
+      type: object
+      properties:
+        itemId:
+          type: string
+        price:
+          type: number
+        netProceeds:
+          type: number
+          nullable: true
+          description: Valor estimado que o vendedor recebe nesse preço (tarifa e frete descontados)
+        taxPercent:
+          type: number
+          nullable: true
+          description: Percentual de imposto salvo no inventário geral, por SKU
+        purchasePrice:
+          type: number
+          nullable: true
+          description: Preço de compra salvo no inventário geral, por SKU
+      required: [itemId, price]
+
+    PriceDiscountProfitPreviewResponse:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PriceDiscountProfitPreviewResult"
+      required: [items]
 
     BulkActivatePromotionItem:
       type: object

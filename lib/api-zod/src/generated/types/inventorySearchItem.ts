@@ -21,7 +21,7 @@ export interface InventorySearchItem {
   listingCount: number;
   /** Quantidade de anúncios não Full com este SKU (0 = só Full) */
   nonFullListingCount: number;
-  /** Anúncios Full que também vendem estoque do depósito do vendedor */
+  /** Anúncios Full que também vendem estoque do depósito do vendedor (Flex no mesmo anúncio) */
   fullLocalListingCount: number;
   /** Percentual de imposto (0–100) salvo pelo usuário */
   taxPercent?: number | null;

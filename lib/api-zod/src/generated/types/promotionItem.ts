@@ -35,7 +35,7 @@ export interface PromotionItem {
   permalink?: string | null;
   availableQuantity?: number | null;
   offerId?: string | null;
-  /** Formas de logística do anúncio, separadas por vírgula */
+  /** Formas de logística do anúncio, separadas por vírgula (ex. fulfillment,self_service_in) */
   logisticType?: string | null;
   isFull?: boolean | null;
   isFlex?: boolean | null;

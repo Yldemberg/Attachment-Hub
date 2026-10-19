@@ -1287,6 +1287,133 @@ export async function estimateNetProceedsFromListingPrice(
   }
 }
 
+export type PriceDiscountProfitPreviewInput = {
+  accountId: string;
+  itemId: string;
+  price: number;
+};
+
+export type PriceDiscountProfitPreviewRow = {
+  itemId: string;
+  price: number;
+  netProceeds: number | null;
+  taxPercent: number | null;
+  purchasePrice: number | null;
+};
+
+/**
+ * Estima "você recebe", imposto e preço de compra para um preço final de desconto do vendedor.
+ * Subsídio de campanha fica zerado: PRICE_DISCOUNT não reduz tarifa.
+ */
+export async function previewPriceDiscountProfits(
+  userId: string,
+  accounts: Array<{ id: string; mlUserId: string | null }>,
+  items: PriceDiscountProfitPreviewInput[],
+): Promise<PriceDiscountProfitPreviewRow[]> {
+  const allowed = new Map(accounts.map((account) => [account.id, account.mlUserId]));
+  const normalized = items.map((item) => ({
+    accountId: item.accountId,
+    itemId: item.itemId,
+    price: Math.round(item.price * 100) / 100,
+  }));
+  const owned = normalized.filter(
+    (item) => allowed.has(item.accountId) && item.itemId.length > 0 && item.price > 0,
+  );
+
+  const productMeta = new Map<
+    string,
+    {
+      sku: string | null;
+      mlCategoryId: string | null;
+      listingType: string | null;
+      logisticType: string | null;
+    }
+  >();
+  const byAccount = new Map<string, string[]>();
+  for (const item of owned) {
+    const list = byAccount.get(item.accountId) ?? [];
+    list.push(item.itemId);
+    byAccount.set(item.accountId, list);
+  }
+
+  if (byAccount.size > 0) {
+    const db = getDb();
+    for (const [accountId, itemIds] of byAccount) {
+      const unique = [...new Set(itemIds)];
+      const prods = await db
+        .select({
+          mlItemId: productsTable.mlItemId,
+          sku: productsTable.sku,
+          mlCategoryId: productsTable.mlCategoryId,
+          listingType: productsTable.listingType,
+          logisticType: productsTable.logisticType,
+        })
+        .from(productsTable)
+        .where(and(eq(productsTable.accountId, accountId), inArray(productsTable.mlItemId, unique)));
+      for (const product of prods) {
+        if (!product.mlItemId) continue;
+        productMeta.set(`${accountId}:${product.mlItemId}`, {
+          sku: product.sku,
+          mlCategoryId: product.mlCategoryId,
+          listingType: product.listingType,
+          logisticType: product.logisticType,
+        });
+      }
+    }
+  }
+
+  const financials = await loadInventorySkuFinancialsMap(
+    userId,
+    [...productMeta.values()].map((product) => product.sku ?? "").filter(Boolean),
+  );
+
+  const resolved = new Map<string, PriceDiscountProfitPreviewRow>();
+  const chunkSize = 5;
+  for (let i = 0; i < owned.length; i += chunkSize) {
+    const chunk = owned.slice(i, i + chunkSize);
+    await Promise.all(
+      chunk.map(async (item) => {
+        const cacheKey = `${item.accountId}:${item.itemId}:${item.price.toFixed(2)}`;
+        if (resolved.has(cacheKey)) return;
+        const meta = productMeta.get(`${item.accountId}:${item.itemId}`);
+        const fin = meta?.sku ? financials.get(meta.sku) : undefined;
+        let netProceeds: number | null = null;
+        if (meta?.mlCategoryId) {
+          netProceeds = await estimateNetProceedsFromListingPrice(item.accountId, {
+            price: item.price,
+            categoryId: meta.mlCategoryId,
+            listingType: meta.listingType,
+            logisticType: meta.logisticType,
+            feeSubsidyAmount: 0,
+            itemId: item.itemId,
+            mlUserId: allowed.get(item.accountId) ?? null,
+          });
+        }
+        resolved.set(cacheKey, {
+          itemId: item.itemId,
+          price: item.price,
+          netProceeds,
+          taxPercent: fin?.taxPercent ?? null,
+          purchasePrice: fin?.purchasePrice ?? null,
+        });
+      }),
+    );
+  }
+
+  return normalized.map((item) => {
+    const cacheKey = `${item.accountId}:${item.itemId}:${item.price.toFixed(2)}`;
+    return (
+      resolved.get(cacheKey) ?? {
+        itemId: item.itemId,
+        price: Number.isFinite(item.price) ? item.price : 0,
+        netProceeds: null,
+        taxPercent: null,
+        purchasePrice: null,
+      }
+    );
+  });
+}
+
 /**
  * Enriquece entradas da página atual com GET /seller-promotions/items/{id}
  * (net_proceeds e campos de boost costumam vir só nesse endpoint para candidatos).

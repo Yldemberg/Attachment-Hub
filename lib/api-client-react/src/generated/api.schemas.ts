@@ -604,7 +604,7 @@ export interface InventorySearchItem {
   listingCount: number;
   /** Quantidade de anúncios não Full com este SKU (0 = só Full) */
   nonFullListingCount: number;
-  /** Anúncios Full que também vendem estoque do depósito do vendedor */
+  /** Anúncios Full que também vendem estoque do depósito do vendedor (Flex no mesmo anúncio) */
   fullLocalListingCount: number;
   /** Percentual de imposto (0–100) salvo pelo usuário */
   taxPercent?: number | null;
@@ -926,7 +926,7 @@ export interface PromotionItem {
   permalink?: string | null;
   availableQuantity?: number | null;
   offerId?: string | null;
-  /** Formas de logística do anúncio, separadas por vírgula */
+  /** Formas de logística do anúncio, separadas por vírgula (ex. fulfillment,self_service_in) */
   logisticType?: string | null;
   isFull?: boolean | null;
   isFlex?: boolean | null;
@@ -976,7 +976,7 @@ export interface PromotionInboxEntry {
   taxPercent?: number | null;
   /** Preço de compra (BRL) salvo no inventário geral / Custos (relatórios), por SKU */
   purchasePrice?: number | null;
-  /** Formas de logística do anúncio, separadas por vírgula */
+  /** Formas de logística do anúncio, separadas por vírgula (ex. fulfillment,self_service_in) */
   logisticType?: string | null;
   isFull?: boolean | null;
   isFlex?: boolean | null;
@@ -985,9 +985,11 @@ export interface PromotionInboxEntry {
 export interface PromotionInboxListResponse {
   data: PromotionInboxEntry[];
   pagination: Pagination;
-  /** MLB com oferta ou promoção já ativa, independente da página e da busca */
+  /** MLB que já têm oferta de promoção: candidatos com estoque e anúncios que já estão em promoção ativa ou agendada. Independente da página e da busca.
+   */
   offeredItemIds?: string[];
-  /** MLB que já participam de uma promoção ativa, agendada ou em processamento */
+  /** MLB que já participam de uma promoção (ativa, agendada ou em processamento). Ausente em servidores antigos.
+   */
   activeItemIds?: string[];
 }
 
@@ -1038,6 +1040,40 @@ export interface CreatePriceDiscountRequest {
   startDate: string;
   /** Data de fim (YYYY-MM-DD ou ISO datetime) */
   finishDate: string;
+}
+
+export interface PriceDiscountProfitPreviewItem {
+  accountId: string;
+  /** MLB item ID */
+  itemId: string;
+  /**
+   * Preço final com desconto para o qual estimar o lucro
+   * @exclusiveMinimum 0
+   */
+  price: number;
+}
+
+export interface PriceDiscountProfitPreviewRequest {
+  /**
+   * @minItems 1
+   * @maxItems 100
+   */
+  items: PriceDiscountProfitPreviewItem[];
+}
+
+export interface PriceDiscountProfitPreviewResult {
+  itemId: string;
+  price: number;
+  /** Valor estimado que o vendedor recebe nesse preço (tarifa e frete descontados) */
+  netProceeds?: number | null;
+  /** Percentual de imposto salvo no inventário geral, por SKU */
+  taxPercent?: number | null;
+  /** Preço de compra salvo no inventário geral, por SKU */
+  purchasePrice?: number | null;
+}
+
+export interface PriceDiscountProfitPreviewResponse {
+  items: PriceDiscountProfitPreviewResult[];
 }
 
 export interface BulkActivatePromotionItem {

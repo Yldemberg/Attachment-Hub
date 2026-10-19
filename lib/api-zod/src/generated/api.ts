@@ -2695,6 +2695,14 @@ export const ListPromotionInboxResponse = zod.object({
         .describe(
           "Preço de compra (BRL) salvo no inventário geral \/ Custos (relatórios), por SKU",
         ),
+      logisticType: zod
+        .string()
+        .nullish()
+        .describe(
+          "Formas de logística do anúncio, separadas por vírgula (ex. fulfillment,self_service_in)",
+        ),
+      isFull: zod.boolean().nullish(),
+      isFlex: zod.boolean().nullish(),
     }),
   ),
   pagination: zod.object({
@@ -2703,6 +2711,18 @@ export const ListPromotionInboxResponse = zod.object({
     total: zod.number(),
     totalPages: zod.number(),
   }),
+  offeredItemIds: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "MLB que já têm oferta de promoção: candidatos com estoque e anúncios que já estão em promoção ativa ou agendada. Independente da página e da busca.\n",
+    ),
+  activeItemIds: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "MLB que já participam de uma promoção (ativa, agendada ou em processamento). Ausente em servidores antigos.\n",
+    ),
 });
 
 /**
@@ -2798,6 +2818,54 @@ export const CreatePriceDiscountResponse = zod.record(
   zod.string(),
   zod.unknown(),
 );
+
+/**
+ * Estima "você recebe" (tarifa e frete do Mercado Livre), imposto e preço de compra para cada preço final informado. Usado pelo desconto em massa para recalcular o lucro líquido enquanto o vendedor edita o desconto.
+
+ * @summary Estimate net profit inputs for seller price discounts
+ */
+export const previewPriceDiscountProfitBodyItemsItemPriceExclusiveMin = 0;
+
+export const previewPriceDiscountProfitBodyItemsMax = 100;
+
+export const PreviewPriceDiscountProfitBody = zod.object({
+  items: zod
+    .array(
+      zod.object({
+        accountId: zod.string(),
+        itemId: zod.string().describe("MLB item ID"),
+        price: zod
+          .number()
+          .gt(previewPriceDiscountProfitBodyItemsItemPriceExclusiveMin)
+          .describe("Preço final com desconto para o qual estimar o lucro"),
+      }),
+    )
+    .min(1)
+    .max(previewPriceDiscountProfitBodyItemsMax),
+});
+
+export const PreviewPriceDiscountProfitResponse = zod.object({
+  items: zod.array(
+    zod.object({
+      itemId: zod.string(),
+      price: zod.number(),
+      netProceeds: zod
+        .number()
+        .nullish()
+        .describe(
+          "Valor estimado que o vendedor recebe nesse preço (tarifa e frete descontados)",
+        ),
+      taxPercent: zod
+        .number()
+        .nullish()
+        .describe("Percentual de imposto salvo no inventário geral, por SKU"),
+      purchasePrice: zod
+        .number()
+        .nullish()
+        .describe("Preço de compra salvo no inventário geral, por SKU"),
+    }),
+  ),
+});
 
 /**
  * @summary Get promotion campaign details
@@ -2910,6 +2978,14 @@ export const ListPromotionItemsResponse = zod.object({
       permalink: zod.string().nullish(),
       availableQuantity: zod.number().nullish(),
       offerId: zod.string().nullish(),
+      logisticType: zod
+        .string()
+        .nullish()
+        .describe(
+          "Formas de logística do anúncio, separadas por vírgula (ex. fulfillment,self_service_in)",
+        ),
+      isFull: zod.boolean().nullish(),
+      isFlex: zod.boolean().nullish(),
     }),
   ),
   pagination: zod.object({

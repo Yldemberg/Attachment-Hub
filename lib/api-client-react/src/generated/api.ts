@@ -107,6 +107,8 @@ import type {
   PredictProductCategoryParams,
   PrepareProductFromLinkRequest,
   PrepareProductFromLinkResponse,
+  PriceDiscountProfitPreviewRequest,
+  PriceDiscountProfitPreviewResponse,
   Product,
   ProductListResponse,
   ProductListingDetail,
@@ -6538,6 +6540,100 @@ export const useCreatePriceDiscount = <
   TContext
 > => {
   return useMutation(getCreatePriceDiscountMutationOptions(options));
+};
+
+/**
+ * Estima "você recebe" (tarifa e frete do Mercado Livre), imposto e preço de compra para cada preço final informado. Usado pelo desconto em massa para recalcular o lucro líquido enquanto o vendedor edita o desconto.
+
+ * @summary Estimate net profit inputs for seller price discounts
+ */
+export const getPreviewPriceDiscountProfitUrl = () => {
+  return `/api/promotions/price-discount/profit-preview`;
+};
+
+export const previewPriceDiscountProfit = async (
+  priceDiscountProfitPreviewRequest: PriceDiscountProfitPreviewRequest,
+  options?: RequestInit,
+): Promise<PriceDiscountProfitPreviewResponse> => {
+  return customFetch<PriceDiscountProfitPreviewResponse>(
+    getPreviewPriceDiscountProfitUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(priceDiscountProfitPreviewRequest),
+    },
+  );
+};
+
+export const getPreviewPriceDiscountProfitMutationOptions = <
+  TError = ErrorType<BadRequestResponse | UnauthorizedResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof previewPriceDiscountProfit>>,
+    TError,
+    { data: BodyType<PriceDiscountProfitPreviewRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof previewPriceDiscountProfit>>,
+  TError,
+  { data: BodyType<PriceDiscountProfitPreviewRequest> },
+  TContext
+> => {
+  const mutationKey = ["previewPriceDiscountProfit"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof previewPriceDiscountProfit>>,
+    { data: BodyType<PriceDiscountProfitPreviewRequest> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return previewPriceDiscountProfit(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type PreviewPriceDiscountProfitMutationResult = NonNullable<
+  Awaited<ReturnType<typeof previewPriceDiscountProfit>>
+>;
+export type PreviewPriceDiscountProfitMutationBody =
+  BodyType<PriceDiscountProfitPreviewRequest>;
+export type PreviewPriceDiscountProfitMutationError = ErrorType<
+  BadRequestResponse | UnauthorizedResponse
+>;
+
+/**
+ * @summary Estimate net profit inputs for seller price discounts
+ */
+export const usePreviewPriceDiscountProfit = <
+  TError = ErrorType<BadRequestResponse | UnauthorizedResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof previewPriceDiscountProfit>>,
+    TError,
+    { data: BodyType<PriceDiscountProfitPreviewRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof previewPriceDiscountProfit>>,
+  TError,
+  { data: BodyType<PriceDiscountProfitPreviewRequest> },
+  TContext
+> => {
+  return useMutation(getPreviewPriceDiscountProfitMutationOptions(options));
 };
 
 /**
