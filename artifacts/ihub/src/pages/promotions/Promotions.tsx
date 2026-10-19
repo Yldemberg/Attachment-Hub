@@ -67,8 +67,9 @@ import {
 
 const ALL_CANDIDATES = "all-candidates";
 const NET_PROFIT_THRESHOLD = 25;
+const NET_PROFIT_FROM = 15;
 
-type ProfitBand = "all" | "above" | "below" | "eligible";
+type ProfitBand = "all" | "above" | "below" | "eligible" | "from15";
 
 const UNOFFERED_PAGE_SIZE = 20;
 
@@ -115,12 +116,17 @@ function matchesProfitBand(entry: PromotionInboxEntry, band: ProfitBand): boolea
   if (band === "all") return true;
   const percent = entryNetProfitPercent(entry);
   if (percent == null) return false;
-  return band === "below" ? percent < NET_PROFIT_THRESHOLD : percent > NET_PROFIT_THRESHOLD;
+  if (band === "below") return percent < NET_PROFIT_THRESHOLD;
+  if (band === "from15") return percent >= NET_PROFIT_FROM;
+  return percent > NET_PROFIT_THRESHOLD;
 }
 
 function profitBandPhrase(band: Exclude<ProfitBand, "all">): string {
   if (band === "eligible") {
     return `oferta e lucro líquido acima de ${NET_PROFIT_THRESHOLD}%`;
+  }
+  if (band === "from15") {
+    return `lucro líquido a partir de ${NET_PROFIT_FROM}%`;
   }
   return band === "above"
     ? `lucro líquido acima de ${NET_PROFIT_THRESHOLD}%`
@@ -1185,6 +1191,7 @@ export default function Promotions() {
               <SelectContent>
                 <SelectItem value="eligible">Candidatos a desconto</SelectItem>
                 <SelectItem value="all">Lucro líquido: todos</SelectItem>
+                <SelectItem value="from15">A partir de {NET_PROFIT_FROM}%</SelectItem>
                 <SelectItem value="above">Acima de {NET_PROFIT_THRESHOLD}%</SelectItem>
                 <SelectItem value="below">Abaixo de {NET_PROFIT_THRESHOLD}%</SelectItem>
               </SelectContent>

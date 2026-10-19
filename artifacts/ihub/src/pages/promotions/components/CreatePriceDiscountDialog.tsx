@@ -204,10 +204,14 @@ export function CreatePriceDiscountDialog({
 
   const { mutate: createDiscount, isPending } = useCreatePriceDiscount({
     mutation: {
-      onSuccess: () => {
+      onSuccess: (data) => {
+        const updated =
+          data != null && typeof data === "object" && "updated" in data && Boolean((data as { updated?: boolean }).updated);
         toast({
-          title: "Desconto criado",
-          description: "O desconto por porcentagem foi publicado no Mercado Livre.",
+          title: updated ? "Desconto atualizado" : "Desconto criado",
+          description: updated
+            ? "O desconto individual que já estava ativo foi substituído por este."
+            : "O desconto por porcentagem foi publicado no Mercado Livre.",
         });
         queryClient.invalidateQueries({ queryKey: getListPromotionInboxQueryKey() });
         queryClient.invalidateQueries({ queryKey: getListPromotionsQueryKey() });
@@ -217,10 +221,11 @@ export function CreatePriceDiscountDialog({
         onOpenChange(false);
       },
       onError: (err: unknown) => {
-        const msg =
+        const raw =
           err && typeof err === "object" && "message" in err
             ? String((err as { message: string }).message)
             : "Não foi possível criar o desconto.";
+        const msg = raw.replace(/^HTTP \d+[^:]*:\s*/i, "");
         toast({ title: "Erro ao criar desconto", description: msg, variant: "destructive" });
       },
     },

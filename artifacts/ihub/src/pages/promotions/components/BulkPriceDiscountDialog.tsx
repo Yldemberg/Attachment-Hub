@@ -126,6 +126,14 @@ function errorMessage(err: unknown): string {
   return "Não foi possível criar o desconto.";
 }
 
+function isRateLimitMessage(message: string): boolean {
+  return /limite de requisições|rate limited|429/i.test(message);
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 type CachedPreview = {
   netProceeds: number | null;
   taxPercent: number | null;
@@ -473,24 +481,36 @@ export function BulkPriceDiscountDialog({
 
     for (const row of ready) {
       if (cancelRef.current) break;
-      try {
-        await createPriceDiscount({
-          accountId: row.listing.accountId,
-          itemId: row.listing.itemId,
-          dealPrice: row.deal,
-          topDealPrice: null,
-          startDate,
-          finishDate,
-        });
-        created.push(row.listing.itemId);
-      } catch (err) {
+      let createdThis = false;
+      let message = "Não foi possível criar o desconto.";
+      for (let attempt = 0; attempt < 5; attempt++) {
+        if (attempt > 0) await wait(1500 * attempt);
+        try {
+          await createPriceDiscount({
+            accountId: row.listing.accountId,
+            itemId: row.listing.itemId,
+            dealPrice: row.deal,
+            topDealPrice: null,
+            startDate,
+            finishDate,
+          });
+          created.push(row.listing.itemId);
+          createdThis = true;
+          break;
+        } catch (err) {
+          message = errorMessage(err);
+          if (!isRateLimitMessage(message)) break;
+        }
+      }
+      if (!createdThis && !cancelRef.current) {
         failed.push({
           itemId: row.listing.itemId,
           label: row.listing.sku?.trim() || row.listing.title || row.listing.itemId,
-          message: errorMessage(err),
+          message,
         });
       }
       setProgress({ done: created.length + failed.length, total: ready.length });
+      if (!cancelRef.current) await wait(400);
     }
 
     setPending(false);
@@ -514,9 +534,10 @@ export function BulkPriceDiscountDialog({
       return;
     }
 
+    const reason = [...new Set(failed.map((failure) => failure.message))].slice(0, 2).join(" ");
     toast({
       title: cancelRef.current ? "Criação interrompida" : "Alguns descontos não foram criados",
-      description: `${created.length} criado(s), ${failed.length} com erro.`,
+      description: `${created.length} criado(s), ${failed.length} com erro.${reason ? ` ${reason}` : ""}`,
       variant: failed.length > 0 ? "destructive" : "default",
     });
   }
@@ -612,6 +633,20 @@ export function BulkPriceDiscountDialog({
               Valor por SKU
             </button>
           </div>
+
+          {failures.length > 0 && (
+            <div className="space-y-1 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2">
+              <p className="text-xs font-medium text-destructive">Não publicados</p>
+              {failures.slice(0, 6).map((failure) => (
+                <p key={failure.itemId} className="text-[11px] text-muted-foreground">
+                  {failure.label}: {failure.message}
+                </p>
+              ))}
+              {failures.length > 6 && (
+                <p className="text-[11px] text-muted-foreground">e mais {failures.length - 6} anúncio(s).</p>
+              )}
+            </div>
+          )}
 
           {snapshot.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nenhum anúncio restante nesta seleção.</p>
@@ -750,17 +785,6 @@ export function BulkPriceDiscountDialog({
               >
                 Próxima
               </Button>
-            </div>
-          )}
-
-          {failures.length > 0 && (
-            <div className="space-y-1">
-              <p className="text-xs font-medium text-destructive">Não publicados</p>
-              {failures.slice(0, 6).map((failure) => (
-                <p key={failure.itemId} className="text-[11px] text-muted-foreground">
-                  {failure.label}: {failure.message}
-                </p>
-              ))}
             </div>
           )}
         </div>

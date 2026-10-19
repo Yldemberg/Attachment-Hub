@@ -921,7 +921,7 @@ export function mapMlPromotionError(err: unknown): string {
   if (msg.includes("403")) {
     return "Acesso negado. Verifique reputação verde e permissões da conta.";
   }
-  if (msg.includes("429")) {
+  if (msg.includes("429") || /rate limited/i.test(msg)) {
     return "Limite de requisições do Mercado Livre. Tente novamente em instantes.";
   }
   return msg.replace(/^ML API \d+: /, "");
@@ -1856,31 +1856,6 @@ export async function createPriceDiscount(
     // segue para o POST — o ML ainda é a fonte da verdade
   }
 
-  const blocking = priceDiscountContexts.find((c) =>
-    ["started", "pending", "sync_requested"].includes(String(c.status ?? "")),
-  );
-  if (blocking) {
-    const label =
-      blocking.status === "started"
-        ? "ativo"
-        : blocking.status === "pending"
-          ? "agendado"
-          : "em processamento";
-    throw new Error(
-      `Este anúncio já possui um desconto individual ${label}. Remova ou aguarde o fim da vigência antes de criar outro.`,
-    );
-  }
-
-  const candidate = priceDiscountContexts.find((c) => c.status === "candidate");
-  if (priceDiscountContexts.length > 0 && !candidate) {
-    const statuses = priceDiscountContexts.map((c) => c.status).filter(Boolean).join(", ");
-    throw new Error(
-      `Este anúncio não está como candidato a desconto individual no ML` +
-        (statuses ? ` (status: ${statuses})` : "") +
-        ". Tente pelo Central de Promoções do ML ou escolha outro anúncio.",
-    );
-  }
-
   const originalPrice =
     (typeof mlItem.original_price === "number" && mlItem.original_price > 0
       ? mlItem.original_price
@@ -1907,6 +1882,39 @@ export async function createPriceDiscount(
   }
 
   const path = `/seller-promotions/items/${encodeURIComponent(itemId)}?app_version=v2`;
+
+  const blocking = priceDiscountContexts.find((c) =>
+    ["started", "pending", "sync_requested"].includes(String(c.status ?? "")),
+  );
+  if (blocking && blocking.status !== "sync_requested") {
+    try {
+      const updated = await ml.put(accountId, path, payload);
+      invalidatePromotionsCache(accountId);
+      return { ...(updated && typeof updated === "object" ? updated : {}), updated: true };
+    } catch {
+      const promotionId = blocking.id?.trim() || blocking.ref_id?.trim() || "PRICE_DISCOUNT";
+      await deletePromotionItem(accountId, itemId, promotionId, "PRICE_DISCOUNT");
+      const created = await ml.post(accountId, path, payload);
+      invalidatePromotionsCache(accountId);
+      return { ...(created && typeof created === "object" ? created : {}), updated: true };
+    }
+  }
+  if (blocking) {
+    throw new Error(
+      "Este anúncio já possui um desconto individual em processamento. Aguarde alguns minutos e tente de novo.",
+    );
+  }
+
+  const candidate = priceDiscountContexts.find((c) => c.status === "candidate");
+  if (priceDiscountContexts.length > 0 && !candidate) {
+    const statuses = priceDiscountContexts.map((c) => c.status).filter(Boolean).join(", ");
+    throw new Error(
+      `Este anúncio não está como candidato a desconto individual no ML` +
+        (statuses ? ` (status: ${statuses})` : "") +
+        ". Tente pelo Central de Promoções do ML ou escolha outro anúncio.",
+    );
+  }
+
   const result = await ml.post(accountId, path, payload);
   invalidatePromotionsCache(accountId);
   return result;

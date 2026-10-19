@@ -197,7 +197,9 @@ async function mlFetchMeta<T>(
 
       if (!res.ok) {
         const text = await res.text();
-        throw new Error(`ML API ${res.status}: ${text}`);
+        const error = new Error(`ML API ${res.status}: ${text}`) as Error & { noRetry?: boolean };
+        if (res.status >= 400 && res.status < 500) error.noRetry = true;
+        throw error;
       }
 
       if (res.status === 204) {
@@ -212,8 +214,10 @@ async function mlFetchMeta<T>(
       return { data: JSON.parse(text) as T, headers: res.headers };
     } catch (err) {
       clearTimeout(timeoutId);
-      lastError = err as Error;
-      if ((err as Error).name === "AbortError") {
+      const typed = err as Error & { noRetry?: boolean };
+      if (typed.noRetry) throw typed;
+      lastError = typed;
+      if (typed.name === "AbortError") {
         lastError = new Error("ML API request timed out");
       }
       if (attempt === retries - 1) break;
