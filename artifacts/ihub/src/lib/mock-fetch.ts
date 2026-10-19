@@ -55,6 +55,39 @@ function getNum(params: URLSearchParams, key: string, def: number): number {
   return v !== null && !isNaN(Number(v)) ? Number(v) : def;
 }
 
+function demoInboxEntry(index: number, percent: number | null) {
+  const net = 50;
+  const amount = percent == null ? null : Math.round(net * (percent / 100) * 100) / 100;
+  return {
+    itemId: `MLB${String(100000 + index)}`,
+    promotionId: "PROMO-DEMO",
+    promotionType: "DEAL",
+    promotionTypeLabel: "Campanha",
+    promotionName: "Super Ofertas Demo",
+    promotionStatus: "started",
+    deadlineDate: null,
+    itemStatus: "candidate",
+    accountId: DEMO_ACCOUNT.id,
+    accountNickname: DEMO_ACCOUNT.mlNickname,
+    originalPrice: 100,
+    suggestedDiscountedPrice: 80,
+    discountPercent: 20,
+    title: `Anúncio demo ${index + 1}`,
+    sku: `SKU-${index + 1}`,
+    availableQuantity: 3,
+    netProceeds: percent == null ? null : { amount: net, currency: "BRL" },
+    taxPercent: 0,
+    purchasePrice: amount == null ? null : Math.round((net - amount) * 100) / 100,
+  };
+}
+
+const DEMO_PROMOTION_INBOX = [
+  ...Array.from({ length: 55 }, (_, index) => demoInboxEntry(index, 40)),
+  ...Array.from({ length: 20 }, (_, index) => demoInboxEntry(55 + index, 18)),
+  ...Array.from({ length: 35 }, (_, index) => demoInboxEntry(75 + index, 8)),
+  ...Array.from({ length: 20 }, (_, index) => demoInboxEntry(110 + index, null)),
+];
+
 function pathAfterApi(url: string): string {
   const match = url.match(/\/api(\/.*?)(\?|$)/);
   return match ? match[1] : "";
@@ -1070,6 +1103,36 @@ export function installMockFetch(): void {
 
     if (path === "/healthz") {
       return jsonResponse({ status: "ok" });
+    }
+
+    if (path === "/promotions/summary" && method === "GET") {
+      return jsonResponse({
+        totalCampaigns: 1,
+        activeCampaigns: 1,
+        candidateItems: DEMO_PROMOTION_INBOX.length,
+        expiringToday: 0,
+        accounts: [],
+      });
+    }
+
+    if (path === "/promotions/inbox" && method === "GET") {
+      const page = getNum(params, "page", 1);
+      const limit = Math.min(100, Math.max(1, getNum(params, "limit", 20)));
+      const q = (params.get("search") ?? "").trim().toLowerCase();
+      const filtered = q
+        ? DEMO_PROMOTION_INBOX.filter((entry) =>
+            `${entry.title ?? ""} ${entry.sku ?? ""} ${entry.itemId}`.toLowerCase().includes(q),
+          )
+        : DEMO_PROMOTION_INBOX;
+      return jsonResponse({
+        ...paginate(filtered, page, limit),
+        offeredItemIds: DEMO_PROMOTION_INBOX.map((entry) => entry.itemId),
+        activeItemIds: [],
+      });
+    }
+
+    if (path === "/promotions" && method === "GET") {
+      return jsonResponse(paginate([], getNum(params, "page", 1), getNum(params, "limit", 20)));
     }
 
     return _originalFetch(input, init);

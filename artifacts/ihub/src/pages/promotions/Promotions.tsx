@@ -2,9 +2,7 @@ import { useMemo, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   useGetPromotionsSummary,
-  useListPromotionInbox,
   useListPromotions,
-  useListPromotionItems,
   useListAccounts,
   useListProducts,
   listPromotionInbox,
@@ -12,7 +10,6 @@ import {
   listPriceDiscountCandidates,
   getListPromotionInboxQueryKey,
   getListPromotionsQueryKey,
-  getListPromotionItemsQueryKey,
   getGetPromotionsSummaryQueryKey,
   getListProductsQueryKey,
 } from "@workspace/api-client-react";
@@ -71,7 +68,8 @@ const NET_PROFIT_FROM = 15;
 
 type ProfitBand = "all" | "above" | "below" | "eligible" | "from15";
 
-const UNOFFERED_PAGE_SIZE = 20;
+const PAGE_SIZES = [50, 100] as const;
+type PageSize = (typeof PAGE_SIZES)[number];
 
 const SELLER_CREATED_TYPES = new Set([
   "PRICE_DISCOUNT",
@@ -110,6 +108,15 @@ function entryNetProfitPercent(entry: PromotionInboxEntry): number | null {
       purchasePrice: entry.purchasePrice,
     })?.percent ?? null
   );
+}
+
+function compareProfitDesc(a: PromotionInboxEntry, b: PromotionInboxEntry): number {
+  const left = entryNetProfitPercent(a);
+  const right = entryNetProfitPercent(b);
+  if (left == null && right == null) return 0;
+  if (left == null) return 1;
+  if (right == null) return -1;
+  return right - left;
 }
 
 function matchesProfitBand(entry: PromotionInboxEntry, band: ProfitBand): boolean {
@@ -489,6 +496,7 @@ export default function Promotions() {
   const [selectedCampaign, setSelectedCampaign] = useState(ALL_CANDIDATES);
   const [search, setSearch] = useState("");
   const [profitBand, setProfitBand] = useState<ProfitBand>("eligible");
+  const [pageSize, setPageSize] = useState<PageSize>(50);
   const [page, setPage] = useState(1);
   const [unofferedPage, setUnofferedPage] = useState(1);
   const [mlActivePage, setMlActivePage] = useState(1);
@@ -583,14 +591,6 @@ export default function Promotions() {
     };
   }, [campaignFilter, campaignsDropdownData?.data]);
 
-  const inboxParams = {
-    account_id: accountFilter,
-    search: skuQuery || undefined,
-    page,
-    limit: 20,
-    refresh: refreshing,
-  };
-
   const showUnoffered = mainTab === "candidates" && !campaignFilter && profitBand === "eligible";
 
   const catalogParams = {
@@ -608,63 +608,83 @@ export default function Promotions() {
     },
   });
 
-  const inboxEnabled = !campaignFilter;
+  const inboxEnabled = !campaignFilter && mainTab === "candidates";
 
-  const { data: inboxData, isLoading: inboxLoading } = useListPromotionInbox(inboxParams, {
-    query: {
-      queryKey: getListPromotionInboxQueryKey(inboxParams),
-      enabled: inboxEnabled,
+  const { data: inboxAll, isLoading: inboxLoading, isError: inboxError } = useQuery({
+    queryKey: ["promotions", "inbox-all", accountFilter ?? "all", skuQuery, refreshing],
+    enabled: inboxEnabled,
+    queryFn: async () => {
+      const data: PromotionInboxEntry[] = [];
+      let offeredItemIds: string[] | null = null;
+      let pageNum = 1;
+      let totalPages = 1;
+      do {
+        const res = await listPromotionInbox({
+          account_id: accountFilter,
+          search: skuQuery || undefined,
+          page: pageNum,
+          limit: 100,
+          refresh: refreshing && pageNum === 1,
+        });
+        data.push(...(res.data ?? []));
+        if (res.offeredItemIds) offeredItemIds = res.offeredItemIds;
+        totalPages = res.pagination?.totalPages ?? 1;
+        pageNum += 1;
+      } while (pageNum <= totalPages && pageNum <= 40);
+      return { data, offeredItemIds };
     },
   });
 
-  const itemsParams = campaignFilter
-    ? {
-        account_id: campaignFilter.accountId,
-        promotion_type: campaignFilter.promotionType,
-        status: "candidate" as const,
-        search: skuQuery || undefined,
-        page,
-        limit: 20,
-        refresh: refreshing,
-      }
-    : null;
-
-  const { data: itemsData, isLoading: itemsLoading } = useListPromotionItems(
-    campaignFilter?.promotionId ?? "",
-    itemsParams ?? {
-      account_id: "",
-      promotion_type: "",
-      status: "candidate",
-      page: 1,
-      limit: 20,
+  const { data: campaignItems, isLoading: itemsLoading, isError: itemsError } = useQuery({
+    queryKey: [
+      "promotions",
+      "campaign-items-all",
+      campaignFilter?.accountId ?? "",
+      campaignFilter?.promotionId ?? "",
+      campaignFilter?.promotionType ?? "",
+      skuQuery,
+      refreshing,
+    ],
+    enabled: !!campaignFilter && mainTab === "candidates",
+    queryFn: async () => {
+      if (!campaignFilter) return [] as PromotionItem[];
+      const data: PromotionItem[] = [];
+      let pageNum = 1;
+      let totalPages = 1;
+      do {
+        const res = await listPromotionItems(campaignFilter.promotionId, {
+          account_id: campaignFilter.accountId,
+          promotion_type: campaignFilter.promotionType,
+          status: "candidate",
+          search: skuQuery || undefined,
+          page: pageNum,
+          limit: 200,
+          refresh: refreshing && pageNum === 1,
+        });
+        data.push(...(res.data ?? []));
+        totalPages = res.pagination?.totalPages ?? 1;
+        pageNum += 1;
+      } while (pageNum <= totalPages && pageNum <= 20);
+      return data;
     },
-    {
-      query: {
-        queryKey: getListPromotionItemsQueryKey(
-          campaignFilter?.promotionId ?? "",
-          itemsParams ?? { account_id: "", promotion_type: "", page: 1, limit: 20 },
-        ),
-        enabled: !!campaignFilter && !!itemsParams,
-      },
-    },
-  );
+  });
 
   const candidateEntries: PromotionInboxEntry[] = useMemo(() => {
     const entries =
       campaignFilter && selectedCampaignMeta
-        ? (itemsData?.data ?? []).map((item) =>
+        ? (campaignItems ?? []).map((item) =>
             promotionItemToInboxEntry(item, selectedCampaignMeta),
           )
-        : (inboxData?.data ?? []);
+        : (inboxAll?.data ?? []);
     return entries.filter((e) => isNonActivatedItem(e) && hasPositiveStock(e));
-  }, [campaignFilter, selectedCampaignMeta, itemsData?.data, inboxData?.data]);
+  }, [campaignFilter, selectedCampaignMeta, campaignItems, inboxAll?.data]);
 
   const visibleEntries = useMemo(
     () => candidateEntries.filter((entry) => matchesProfitBand(entry, profitBand)),
     [candidateEntries, profitBand],
   );
 
-  const needsParticipatingLookup = showUnoffered && !inboxLoading && inboxData != null;
+  const needsParticipatingLookup = showUnoffered && !inboxLoading && inboxAll != null;
   const runningPromoParams = {
     account_id: accountFilter,
     status: "started" as const,
@@ -757,7 +777,7 @@ export default function Promotions() {
 
   const offeredIdsFallback = useQuery({
     queryKey: ["promotions", "offered-item-ids", accountFilter ?? "all", refreshing],
-    enabled: showUnoffered && !inboxLoading && inboxData != null && inboxData.offeredItemIds == null,
+    enabled: showUnoffered && !inboxLoading && inboxAll != null && inboxAll.offeredItemIds == null,
     queryFn: async () => {
       const ids = new Set<string>();
       let pageNum = 1;
@@ -779,12 +799,12 @@ export default function Promotions() {
   });
 
   const offeredItemIds = useMemo(() => {
-    if (inboxData?.offeredItemIds) return new Set(inboxData.offeredItemIds);
+    if (inboxAll?.offeredItemIds) return new Set(inboxAll.offeredItemIds);
     return new Set(offeredIdsFallback.data ?? []);
-  }, [inboxData?.offeredItemIds, offeredIdsFallback.data]);
-  const offeredIdsReady = inboxData?.offeredItemIds != null || offeredIdsFallback.isSuccess;
+  }, [inboxAll?.offeredItemIds, offeredIdsFallback.data]);
+  const offeredIdsReady = inboxAll?.offeredItemIds != null || offeredIdsFallback.isSuccess;
   const offeredIdsLoading =
-    inboxLoading || (inboxData?.offeredItemIds == null && offeredIdsFallback.isFetching);
+    inboxLoading || (inboxAll?.offeredItemIds == null && offeredIdsFallback.isFetching);
   const { manualDiscountIds, mlStartedIds } = useMemo(() => {
     const manual = new Set<string>(manualDiscountCreatedIds);
     const sellerOwned = new Set<string>();
@@ -892,11 +912,14 @@ export default function Promotions() {
     );
   }, [unofferedProducts, priceDiscountCandidateIds]);
 
-  const unofferedTotalPages = Math.max(1, Math.ceil(candidateUnofferedProducts.length / UNOFFERED_PAGE_SIZE));
-  const unofferedPageSafe = Math.min(unofferedPage, unofferedTotalPages);
+  const unofferedTotalPages =
+    candidateUnofferedProducts.length === 0
+      ? 0
+      : Math.ceil(candidateUnofferedProducts.length / pageSize);
+  const unofferedPageSafe = unofferedTotalPages === 0 ? 1 : Math.min(unofferedPage, unofferedTotalPages);
   const unofferedSlice = candidateUnofferedProducts.slice(
-    (unofferedPageSafe - 1) * UNOFFERED_PAGE_SIZE,
-    unofferedPageSafe * UNOFFERED_PAGE_SIZE,
+    (unofferedPageSafe - 1) * pageSize,
+    unofferedPageSafe * pageSize,
   );
   const catalogTruncated = (catalogData?.pagination?.total ?? 0) > (catalogData?.data?.length ?? 0);
 
@@ -930,13 +953,14 @@ export default function Promotions() {
   const allDiscountsSelected =
     discountTargets.length > 0 && selectedDiscountListings.length === discountTargets.length;
 
-  const pagination = campaignFilter ? itemsData?.pagination : inboxData?.pagination;
-
   const isLoading = campaignFilter ? itemsLoading : inboxLoading;
+  const listError = campaignFilter ? itemsError : inboxError;
 
   async function invalidateAfterBulkActivate() {
     setRefreshing(true);
     await queryClient.invalidateQueries({ queryKey: getListPromotionInboxQueryKey() });
+    await queryClient.invalidateQueries({ queryKey: ["promotions", "inbox-all"] });
+    await queryClient.invalidateQueries({ queryKey: ["promotions", "campaign-items-all"] });
     await queryClient.invalidateQueries({ queryKey: getListPromotionsQueryKey() });
     await queryClient.invalidateQueries({
       predicate: (q) =>
@@ -952,6 +976,8 @@ export default function Promotions() {
     setRefreshing(true);
     queryClient.invalidateQueries({ queryKey: getGetPromotionsSummaryQueryKey() });
     queryClient.invalidateQueries({ queryKey: getListPromotionInboxQueryKey() });
+    queryClient.invalidateQueries({ queryKey: ["promotions", "inbox-all"] });
+    queryClient.invalidateQueries({ queryKey: ["promotions", "campaign-items-all"] });
     queryClient.invalidateQueries({ queryKey: getListPromotionsQueryKey() });
     queryClient.invalidateQueries({
       predicate: (q) =>
@@ -972,10 +998,14 @@ export default function Promotions() {
     });
   }
 
-  const listedEntries = useMemo(
-    () => visibleEntries.filter((entry) => !manualDiscountIds.has(entry.itemId)),
+  const matchingEntries = useMemo(
+    () =>
+      [...visibleEntries.filter((entry) => !manualDiscountIds.has(entry.itemId))].sort(compareProfitDesc),
     [visibleEntries, manualDiscountIds],
   );
+  const pageCount = matchingEntries.length === 0 ? 0 : Math.ceil(matchingEntries.length / pageSize);
+  const pageSafe = pageCount === 0 ? 1 : Math.min(page, pageCount);
+  const listedEntries = matchingEntries.slice((pageSafe - 1) * pageSize, pageSafe * pageSize);
 
   const currentPageKeys = useMemo(
     () => listedEntries.map(entrySelectionKey),
@@ -1198,6 +1228,30 @@ export default function Promotions() {
             </Select>
           )}
 
+          {!isCreatedTab && (
+            <Select
+              value={String(pageSize)}
+              onValueChange={(v) => {
+                setPageSize(Number(v) as PageSize);
+                setPage(1);
+                setUnofferedPage(1);
+                setDiscountSelected(new Set());
+                setSelected(new Set());
+              }}
+            >
+              <SelectTrigger className="w-[140px] h-8 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PAGE_SIZES.map((size) => (
+                  <SelectItem key={size} value={String(size)}>
+                    {size} por página
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+
           <div className="relative flex-1 min-w-[180px]">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
             <Input
@@ -1266,13 +1320,7 @@ export default function Promotions() {
                 <Square className="w-4 h-4 text-muted-foreground" />
               )}
               {allPageSelected ? "Desmarcar todos" : "Selecionar todos"}
-              {profitBand !== "all"
-                ? ` (${listedEntries.length})`
-                : pagination && pagination.total > candidateEntries.length
-                  ? ` (${candidateEntries.length} nesta página)`
-                  : pagination
-                    ? ` (${pagination.total})`
-                    : ""}
+              {` (${listedEntries.length})`}
             </button>
 
             {selected.size > 0 && (
@@ -1313,8 +1361,12 @@ export default function Promotions() {
           <div className="flex justify-center py-12">
             <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
           </div>
+        ) : listError ? (
+          <div className="text-center py-12 text-sm text-muted-foreground">
+            Não foi possível carregar as ofertas de promoção.
+          </div>
         ) : candidateEntries.length === 0 ? (
-          <div className={cn("text-muted-foreground text-sm", showUnoffered ? "text-xs" : "text-center py-12")}>
+          <div className="text-center py-12 text-sm text-muted-foreground">
             {!campaignFilter
               ? skuQuery
                 ? `Nenhum anúncio com oferta de promoção para "${skuQuery}".`
@@ -1323,23 +1375,19 @@ export default function Promotions() {
                 ? `Nenhum anúncio candidato para "${skuQuery}" nesta campanha.`
                 : "Nenhum anúncio candidato nesta campanha."}
           </div>
-        ) : listedEntries.length === 0 ? (
-          <div className={cn("text-muted-foreground text-sm space-y-1", showUnoffered ? "text-xs" : "text-center py-12")}>
+        ) : matchingEntries.length === 0 ? (
+          <div className="text-center py-12 text-sm text-muted-foreground">
             <p>
               {candidateEntries.every((entry) => entryNetProfitPercent(entry) == null)
-                ? `Nenhum anúncio${pagination && pagination.totalPages > 1 ? " nesta página" : ""} tem % Lucro Líquido calculado.`
-                : `Nenhum anúncio com ${profitBandPhrase(profitBand as Exclude<ProfitBand, "all">)}${pagination && pagination.totalPages > 1 ? " nesta página" : ""}.`}
+                ? "Nenhum anúncio tem % Lucro Líquido calculado."
+                : `Nenhum anúncio com ${profitBandPhrase(profitBand as Exclude<ProfitBand, "all">)}.`}
             </p>
-            {pagination && page < pagination.totalPages && (
-              <p>Avance para a próxima página para continuar o filtro.</p>
-            )}
           </div>
         ) : (
           <div className="space-y-2">
             {profitBand !== "all" ? (
               <p className="text-xs text-muted-foreground">
-                {listedEntries.length} anúncio(s) com {profitBandPhrase(profitBand)}
-                {pagination && pagination.totalPages > 1 ? " nesta página" : ""}
+                {matchingEntries.length} anúncio(s) com {profitBandPhrase(profitBand)}
                 {skuQuery ? ` para "${skuQuery}"` : ""}
                 {campaignFilter && selectedCampaignMeta
                   ? ` em ${selectedCampaignMeta.promotionName ?? selectedCampaignMeta.promotionTypeLabel}`
@@ -1349,18 +1397,18 @@ export default function Promotions() {
               <>
                 {skuQuery && (
                   <p className="text-xs text-muted-foreground">
-                    {listedEntries.length} resultado(s)
+                    {matchingEntries.length} resultado(s)
                     {campaignFilter ? " nesta campanha" : ""} para &quot;{skuQuery}&quot;
                   </p>
                 )}
-                {!campaignFilter && pagination && (
+                {!campaignFilter && (
                   <p className="text-xs text-muted-foreground">
-                    {pagination.total} anúncio(s) não ativado(s) em todas as campanhas
+                    {matchingEntries.length} anúncio(s) não ativado(s) em todas as campanhas
                   </p>
                 )}
                 {!skuQuery && campaignFilter && selectedCampaignMeta && (
                   <p className="text-xs text-muted-foreground">
-                    {listedEntries.length} anúncio(s) candidato(s) em{" "}
+                    {matchingEntries.length} anúncio(s) candidato(s) em{" "}
                     {selectedCampaignMeta.promotionName ?? selectedCampaignMeta.promotionTypeLabel}
                   </p>
                 )}
@@ -1391,26 +1439,27 @@ export default function Promotions() {
           </div>
         ))}
 
-        {!showUnoffered && pagination && pagination.totalPages > 1 && (
+        {!showUnoffered && pageCount > 1 && (
           <div className="flex items-center justify-center gap-2 pt-2">
             <Button
               variant="outline"
               size="sm"
               className="h-7"
-              disabled={page <= 1}
-              onClick={() => setPage((p) => p - 1)}
+              disabled={pageSafe <= 1}
+              onClick={() => setPage(pageSafe - 1)}
             >
               <ChevronLeft className="w-4 h-4" />
             </Button>
             <span className="text-xs text-muted-foreground">
-              {page} / {pagination.totalPages}
+              {(pageSafe - 1) * pageSize + 1}–{Math.min(pageSafe * pageSize, matchingEntries.length)} de{" "}
+              {matchingEntries.length}
             </span>
             <Button
               variant="outline"
               size="sm"
               className="h-7"
-              disabled={page >= pagination.totalPages}
-              onClick={() => setPage((p) => p + 1)}
+              disabled={pageSafe >= pageCount}
+              onClick={() => setPage(pageSafe + 1)}
             >
               <ChevronRight className="w-4 h-4" />
             </Button>
@@ -1528,7 +1577,9 @@ export default function Promotions() {
                       <ChevronLeft className="w-4 h-4" />
                     </Button>
                     <span className="text-xs text-muted-foreground">
-                      Candidatos {unofferedPageSafe} / {unofferedTotalPages}
+                      {(unofferedPageSafe - 1) * pageSize + 1}–
+                      {Math.min(unofferedPageSafe * pageSize, candidateUnofferedProducts.length)} de{" "}
+                      {candidateUnofferedProducts.length}
                     </span>
                     <Button
                       variant="outline"
