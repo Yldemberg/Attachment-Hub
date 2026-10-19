@@ -9,6 +9,7 @@ import {
   useListProducts,
   listPromotionInbox,
   listPromotionItems,
+  listPriceDiscountCandidates,
   getListPromotionInboxQueryKey,
   getListPromotionsQueryKey,
   getListPromotionItemsQueryKey,
@@ -134,6 +135,11 @@ function listingPrice(product: Product): number | null {
   return null;
 }
 
+function canRequestPriceDiscount(product: Product): boolean {
+  const type = (product.listingType ?? "").toLowerCase();
+  return type !== "free" && type !== "bronze";
+}
+
 function priceAbove(listPrice: number | null | undefined, salePrice: number | null | undefined): boolean {
   return listPrice != null && salePrice != null && listPrice > salePrice;
 }
@@ -225,87 +231,6 @@ function KpiCard({ label, value, accent }: { label: string; value: number; accen
   );
 }
 
-function MlActiveListingCard({
-  item,
-  promoName,
-  selected = false,
-  onToggle,
-  onCreateDiscount,
-}: {
-  item: PromotionItem;
-  promoName: string;
-  selected?: boolean;
-  onToggle?: () => void;
-  onCreateDiscount: () => void;
-}) {
-  const promoPrice = item.price ?? item.suggestedDiscountedPrice;
-  return (
-    <div className="flex items-center gap-2 bg-card border border-card-border rounded-xl px-3 py-2 hover:border-primary/40 transition-all">
-      {onToggle && (
-        <button
-          type="button"
-          onClick={onToggle}
-          className="flex-shrink-0 text-muted-foreground hover:text-foreground p-1"
-          aria-label={selected ? "Desmarcar" : "Selecionar"}
-        >
-          {selected ? <CheckSquare className="w-4 h-4 text-primary" /> : <Square className="w-4 h-4" />}
-        </button>
-      )}
-      {item.thumbnail ? (
-        <img src={item.thumbnail} alt="" className="size-14 rounded-lg object-cover bg-muted flex-shrink-0" />
-      ) : (
-        <div className="size-14 rounded-lg bg-muted flex items-center justify-center flex-shrink-0">
-          <Package className="w-6 h-6 text-muted-foreground/40" />
-        </div>
-      )}
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium text-foreground truncate">{item.title ?? item.itemId}</p>
-        <p className="text-[11px] font-mono text-muted-foreground truncate">
-          {item.sku ? `SKU ${item.sku} · ` : ""}
-          {item.itemId}
-        </p>
-        <div className="flex flex-wrap items-center gap-1.5 mt-1">
-          <span className="inline-flex items-center text-[10px] font-medium px-1.5 py-0.5 rounded-md border bg-sky-50 text-sky-700 border-sky-200">
-            Promoção Mercado Livre
-          </span>
-          <span className="text-[10px] text-muted-foreground truncate">{promoName}</span>
-          <LogisticForms logisticType={item.logisticType} isFull={item.isFull} isFlex={item.isFlex} />
-        </div>
-        <div className="flex items-center gap-2 mt-1 text-xs">
-          {item.originalPrice != null && promoPrice != null && item.originalPrice > promoPrice && (
-            <span className="text-muted-foreground line-through">{formatCurrency(item.originalPrice)}</span>
-          )}
-          {promoPrice != null && <span className="font-semibold text-foreground">{formatCurrency(promoPrice)}</span>}
-        </div>
-        <PromotionEarningsBlock
-          className="mt-1.5"
-          netProceedsAmount={item.netProceeds?.amount}
-          feeSubsidyAmount={item.feeSubsidyAmount}
-          taxPercent={item.taxPercent}
-          purchasePrice={item.purchasePrice}
-          promoPrice={promoPrice}
-        />
-      </div>
-      <div className="flex flex-col gap-1 flex-shrink-0">
-        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={onCreateDiscount}>
-          Criar desconto
-        </Button>
-        {item.permalink && (
-          <a
-            href={item.permalink}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-muted-foreground hover:text-primary p-0.5 self-center"
-            title="Abrir no ML"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function UnofferedListingCard({
   product,
   selected = false,
@@ -347,7 +272,7 @@ function UnofferedListingCard({
         </p>
         <div className="flex flex-wrap items-center gap-1.5 mt-1">
           <span className="inline-flex items-center text-[10px] font-medium px-1.5 py-0.5 rounded-md border bg-muted text-muted-foreground border-border">
-            Sem oferta
+            Candidato a desconto
           </span>
           <LogisticForms
             logisticType={product.logisticType}
@@ -854,7 +779,7 @@ export default function Promotions() {
   const offeredIdsReady = inboxData?.offeredItemIds != null || offeredIdsFallback.isSuccess;
   const offeredIdsLoading =
     inboxLoading || (inboxData?.offeredItemIds == null && offeredIdsFallback.isFetching);
-  const { manualDiscountIds, mlStartedIds, mlActiveEligible } = useMemo(() => {
+  const { manualDiscountIds, mlStartedIds } = useMemo(() => {
     const manual = new Set<string>(manualDiscountCreatedIds);
     const sellerOwned = new Set<string>();
     const started = new Set<string>();
@@ -924,63 +849,55 @@ export default function Promotions() {
     });
   }, [showUnoffered, offeredIdsReady, participatingLoading, catalogData?.data, offeredItemIds, manualDiscountIds, mlStartedIds, skuQuery]);
 
-  const unofferedTotalPages = Math.max(1, Math.ceil(unofferedProducts.length / UNOFFERED_PAGE_SIZE));
+  const priceDiscountProbes = useMemo(
+    () =>
+      showUnoffered
+        ? unofferedProducts.flatMap((product) =>
+            product.mlItemId && product.accountId && canRequestPriceDiscount(product)
+              ? [{ accountId: product.accountId, itemId: product.mlItemId }]
+              : [],
+          )
+        : [],
+    [showUnoffered, unofferedProducts],
+  );
+
+  const {
+    data: priceDiscountCandidateIds,
+    isLoading: priceDiscountCandidatesLoading,
+    isError: priceDiscountCandidatesError,
+  } = useQuery({
+    queryKey: ["price-discount-candidates", priceDiscountProbes],
+    enabled: showUnoffered && offeredIdsReady && !participatingLoading && priceDiscountProbes.length > 0,
+    queryFn: async () => {
+      const ids = new Set<string>();
+      for (let i = 0; i < priceDiscountProbes.length; i += 100) {
+        const batch = priceDiscountProbes.slice(i, i + 100);
+        const res = await listPriceDiscountCandidates({ items: batch });
+        for (const itemId of res.itemIds ?? []) ids.add(itemId);
+      }
+      return ids;
+    },
+  });
+
+  const candidateUnofferedProducts = useMemo(() => {
+    if (!priceDiscountCandidateIds) return [];
+    return unofferedProducts.filter(
+      (product) => product.mlItemId != null && priceDiscountCandidateIds.has(product.mlItemId),
+    );
+  }, [unofferedProducts, priceDiscountCandidateIds]);
+
+  const unofferedTotalPages = Math.max(1, Math.ceil(candidateUnofferedProducts.length / UNOFFERED_PAGE_SIZE));
   const unofferedPageSafe = Math.min(unofferedPage, unofferedTotalPages);
-  const unofferedSlice = unofferedProducts.slice(
+  const unofferedSlice = candidateUnofferedProducts.slice(
     (unofferedPageSafe - 1) * UNOFFERED_PAGE_SIZE,
     unofferedPageSafe * UNOFFERED_PAGE_SIZE,
   );
   const catalogTruncated = (catalogData?.pagination?.total ?? 0) > (catalogData?.data?.length ?? 0);
-  const mlActiveTotalPages = Math.max(1, Math.ceil(mlActiveEligible.length / UNOFFERED_PAGE_SIZE));
-  const mlActivePageSafe = Math.min(mlActivePage, mlActiveTotalPages);
-  const mlActiveSlice = mlActiveEligible.slice(
-    (mlActivePageSafe - 1) * UNOFFERED_PAGE_SIZE,
-    mlActivePageSafe * UNOFFERED_PAGE_SIZE,
-  );
-
-  function productForManualDiscount(item: PromotionItem, promo: Promotion): Product | null {
-    const fromCatalog = productByMlId.get(item.itemId);
-    if (fromCatalog?.mlItemId) return fromCatalog;
-    const price = item.originalPrice ?? item.price ?? item.suggestedDiscountedPrice;
-    if (!item.itemId || price == null || !promo.accountId) return null;
-    return {
-      id: item.productId ?? item.itemId,
-      accountId: promo.accountId,
-      mlItemId: item.itemId,
-      title: item.title ?? null,
-      sku: item.sku ?? null,
-      thumbnail: item.thumbnail ?? null,
-      permalink: item.permalink ?? null,
-      price,
-      originalPrice: item.originalPrice ?? null,
-      amount: item.price ?? null,
-      availableQuantity: item.availableQuantity ?? 0,
-      soldQuantity: 0,
-      isFull: item.isFull ?? false,
-      isFlex: item.isFlex ?? false,
-      catalogListing: false,
-      createdAt: "",
-      updatedAt: "",
-    };
-  }
 
   const discountTargets = useMemo(() => {
     if (!showUnoffered) return [] as BulkDiscountListing[];
     const byId = new Map<string, BulkDiscountListing>();
-    for (const { promo, item } of mlActiveEligible) {
-      const product = productForManualDiscount(item, promo);
-      const price = product ? listingPrice(product) : null;
-      if (!product?.mlItemId || !product.accountId || price == null) continue;
-      byId.set(product.mlItemId, {
-        itemId: product.mlItemId,
-        accountId: product.accountId,
-        title: product.title ?? item.title ?? null,
-        sku: product.sku ?? item.sku ?? null,
-        thumbnail: product.thumbnail ?? item.thumbnail ?? null,
-        originalPrice: price,
-      });
-    }
-    for (const product of unofferedProducts) {
+    for (const product of candidateUnofferedProducts) {
       if (!product.mlItemId || !product.accountId || byId.has(product.mlItemId)) continue;
       const price = listingPrice(product);
       if (price == null) continue;
@@ -994,7 +911,7 @@ export default function Promotions() {
       });
     }
     return [...byId.values()];
-  }, [showUnoffered, mlActiveEligible, unofferedProducts, productByMlId]);
+  }, [showUnoffered, candidateUnofferedProducts]);
 
   const discountTargetIds = useMemo(
     () => new Set(discountTargets.map((listing) => listing.itemId)),
@@ -1266,7 +1183,7 @@ export default function Promotions() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="eligible">Sem oferta ou acima de {NET_PROFIT_THRESHOLD}%</SelectItem>
+                <SelectItem value="eligible">Candidatos a desconto</SelectItem>
                 <SelectItem value="all">Lucro líquido: todos</SelectItem>
                 <SelectItem value="above">Acima de {NET_PROFIT_THRESHOLD}%</SelectItem>
                 <SelectItem value="below">Abaixo de {NET_PROFIT_THRESHOLD}%</SelectItem>
@@ -1327,7 +1244,7 @@ export default function Promotions() {
           </>
         ) : (
           <>
-        {listedEntries.length > 0 && (
+        {!showUnoffered && listedEntries.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 bg-muted/40 border border-border rounded-lg px-3 py-2">
             <button
               type="button"
@@ -1385,7 +1302,7 @@ export default function Promotions() {
           </div>
         )}
 
-        {isLoading ? (
+        {!showUnoffered && (isLoading ? (
           <div className="flex justify-center py-12">
             <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
           </div>
@@ -1465,9 +1382,9 @@ export default function Promotions() {
               );
             })}
           </div>
-        )}
+        ))}
 
-        {pagination && pagination.totalPages > 1 && (
+        {!showUnoffered && pagination && pagination.totalPages > 1 && (
           <div className="flex items-center justify-center gap-2 pt-2">
             <Button
               variant="outline"
@@ -1538,94 +1455,29 @@ export default function Promotions() {
                 )}
               </div>
             )}
-            {catalogLoading || offeredIdsLoading || participatingLoading ? (
-              <div className="flex justify-center py-6">
+            {catalogLoading || offeredIdsLoading || participatingLoading || (priceDiscountProbes.length > 0 && priceDiscountCandidatesLoading) ? (
+              <div className="flex flex-col items-center gap-2 py-6">
                 <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+                <p className="text-xs text-muted-foreground">Verificando candidatos a desconto…</p>
               </div>
             ) : !offeredIdsReady ? (
               <p className="text-xs text-muted-foreground">
                 Não foi possível separar os anúncios sem oferta de promoção.
               </p>
-            ) : (
-              <>
-            {mlActiveEligible.length > 0 && (
-              <div className="space-y-2">
-                <p className="text-xs text-muted-foreground">
-                  {mlActiveEligible.length} anúncio(s) em promoção do Mercado Livre com lucro líquido acima de {NET_PROFIT_THRESHOLD}%
-                  {skuQuery ? ` para "${skuQuery}"` : ""}
-                </p>
-                {mlActiveSlice.map(({ promo, item }) => {
-                  const catalog = productByMlId.get(item.itemId);
-                  const withLogistics: PromotionItem = {
-                    ...item,
-                    logisticType: item.logisticType || catalog?.logisticType,
-                    isFull: item.isFull ?? catalog?.isFull,
-                    isFlex: item.isFlex ?? catalog?.isFlex,
-                  };
-                  return (
-                    <MlActiveListingCard
-                      key={`${promo.id}-${item.itemId}`}
-                      item={withLogistics}
-                      promoName={promo.name ?? promo.typeLabel ?? promo.type}
-                      selected={discountSelected.has(item.itemId)}
-                      onToggle={
-                        discountTargetIds.has(item.itemId)
-                          ? () => {
-                              setDiscountSelected((current) => {
-                                const next = new Set(current);
-                                if (next.has(item.itemId)) next.delete(item.itemId);
-                                else next.add(item.itemId);
-                                return next;
-                              });
-                            }
-                          : undefined
-                      }
-                      onCreateDiscount={() => {
-                        const product = productForManualDiscount(item, promo);
-                        if (!product) return;
-                        setPresetProduct(product);
-                        setCreateDiscountOpen(true);
-                      }}
-                    />
-                  );
-                })}
-                {mlActiveTotalPages > 1 && (
-                  <div className="flex items-center justify-center gap-2 pt-1">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7"
-                      disabled={mlActivePageSafe <= 1}
-                      onClick={() => setMlActivePage(mlActivePageSafe - 1)}
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </Button>
-                    <span className="text-xs text-muted-foreground">
-                      Promoção ML {mlActivePageSafe} / {mlActiveTotalPages}
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7"
-                      disabled={mlActivePageSafe >= mlActiveTotalPages}
-                      onClick={() => setMlActivePage(mlActivePageSafe + 1)}
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </Button>
-                  </div>
-                )}
-              </div>
-            )}
-            {unofferedProducts.length === 0 ? (
+            ) : priceDiscountCandidatesError ? (
+              <p className="text-xs text-muted-foreground">
+                Não foi possível verificar quais anúncios são candidatos a desconto.
+              </p>
+            ) : candidateUnofferedProducts.length === 0 ? (
               <p className="text-xs text-muted-foreground">
                 {skuQuery
-                  ? `Nenhum anúncio ativo sem oferta de promoção para "${skuQuery}".`
-                  : "Nenhum anúncio ativo sem oferta de promoção."}
+                  ? `Nenhum anúncio candidato a desconto para "${skuQuery}".`
+                  : "Nenhum anúncio candidato a desconto por porcentagem."}
               </p>
             ) : (
               <>
                 <p className="text-xs text-muted-foreground">
-                  {unofferedProducts.length} anúncio(s) sem oferta de promoção
+                  {candidateUnofferedProducts.length} anúncio(s) candidato(s) a desconto
                   {skuQuery ? ` para "${skuQuery}"` : ""}
                 </p>
                 {unofferedSlice.map((product) => (
@@ -1669,7 +1521,7 @@ export default function Promotions() {
                       <ChevronLeft className="w-4 h-4" />
                     </Button>
                     <span className="text-xs text-muted-foreground">
-                      Sem oferta {unofferedPageSafe} / {unofferedTotalPages}
+                      Candidatos {unofferedPageSafe} / {unofferedTotalPages}
                     </span>
                     <Button
                       variant="outline"
@@ -1682,8 +1534,6 @@ export default function Promotions() {
                     </Button>
                   </div>
                 )}
-              </>
-            )}
               </>
             )}
           </div>

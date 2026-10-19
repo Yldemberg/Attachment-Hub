@@ -2296,6 +2296,34 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /promotions/price-discount/candidates:
+    post:
+      operationId: listPriceDiscountCandidates
+      tags: [promotions]
+      summary: List items eligible for a seller percentage discount
+      description: >
+        Devolve os MLB que o Mercado Livre marca como candidatos a PRICE_DISCOUNT.
+        Anúncio sem esse status, ou com desconto individual já ativo, fica de fora.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PriceDiscountCandidatesRequest"
+      responses:
+        "200":
+          description: Item ids that can receive a percentage discount
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PriceDiscountCandidatesResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
   /promotions/{promotionId}:
     get:
       operationId: getPromotion
@@ -4800,6 +4828,37 @@ components:
           items:
             $ref: "#/components/schemas/PriceDiscountProfitPreviewResult"
       required: [items]
+
+    PriceDiscountCandidateItem:
+      type: object
+      properties:
+        accountId:
+          type: string
+        itemId:
+          type: string
+          description: MLB item ID
+      required: [accountId, itemId]
+
+    PriceDiscountCandidatesRequest:
+      type: object
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/PriceDiscountCandidateItem"
+      required: [items]
+
+    PriceDiscountCandidatesResponse:
+      type: object
+      properties:
+        itemIds:
+          type: array
+          items:
+            type: string
+          description: MLB que estão candidatos a desconto por porcentagem
+      required: [itemIds]
 
     BulkActivatePromotionItem:
       type: object

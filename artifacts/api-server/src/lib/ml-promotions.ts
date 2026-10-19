@@ -306,6 +306,48 @@ export function resolveMlSuggestedPrice(
   return null;
 }
 
+const PRICE_DISCOUNT_BLOCKING_STATUSES = new Set(["started", "pending", "sync_requested"]);
+
+/** Anúncio que o ML aceita em desconto por porcentagem (PRICE_DISCOUNT status candidate). */
+export function isPriceDiscountCandidate(contexts: MlItemPromotionContext[]): boolean {
+  const priceDiscounts = contexts.filter((context) => context.type === "PRICE_DISCOUNT");
+  if (priceDiscounts.some((context) => PRICE_DISCOUNT_BLOCKING_STATUSES.has(String(context.status ?? "")))) {
+    return false;
+  }
+  return priceDiscounts.some((context) => context.status === "candidate");
+}
+
+export async function listPriceDiscountCandidateIds(
+  accounts: Array<{ id: string }>,
+  items: Array<{ accountId: string; itemId: string }>,
+): Promise<string[]> {
+  const allowed = new Set(accounts.map((account) => account.id));
+  const owned = items.filter((item) => allowed.has(item.accountId) && item.itemId.length > 0);
+  const found: string[] = [];
+  const seen = new Set<string>();
+  const chunkSize = 5;
+
+  for (let i = 0; i < owned.length; i += chunkSize) {
+    const chunk = owned.slice(i, i + chunkSize);
+    await Promise.all(
+      chunk.map(async (item) => {
+        if (seen.has(item.itemId)) return;
+        try {
+          const contexts = await fetchMlItemPromotions(item.accountId, item.itemId);
+          if (!isPriceDiscountCandidate(contexts)) return;
+          if (seen.has(item.itemId)) return;
+          seen.add(item.itemId);
+          found.push(item.itemId);
+        } catch {
+          // sem contexto do ML, o anúncio não entra como candidato
+        }
+      }),
+    );
+  }
+
+  return found;
+}
+
 export async function fetchMlItemPromotions(
   accountId: string,
   itemId: string,

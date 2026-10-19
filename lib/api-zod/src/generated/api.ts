@@ -2868,6 +2868,31 @@ export const PreviewPriceDiscountProfitResponse = zod.object({
 });
 
 /**
+ * Devolve os MLB que o Mercado Livre marca como candidatos a PRICE_DISCOUNT. Anúncio sem esse status, ou com desconto individual já ativo, fica de fora.
+
+ * @summary List items eligible for a seller percentage discount
+ */
+export const listPriceDiscountCandidatesBodyItemsMax = 100;
+
+export const ListPriceDiscountCandidatesBody = zod.object({
+  items: zod
+    .array(
+      zod.object({
+        accountId: zod.string(),
+        itemId: zod.string().describe("MLB item ID"),
+      }),
+    )
+    .min(1)
+    .max(listPriceDiscountCandidatesBodyItemsMax),
+});
+
+export const ListPriceDiscountCandidatesResponse = zod.object({
+  itemIds: zod
+    .array(zod.string())
+    .describe("MLB que estão candidatos a desconto por porcentagem"),
+});
+
+/**
  * @summary Get promotion campaign details
  */
 export const GetPromotionParams = zod.object({

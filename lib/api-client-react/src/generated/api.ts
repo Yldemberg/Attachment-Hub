@@ -107,6 +107,8 @@ import type {
   PredictProductCategoryParams,
   PrepareProductFromLinkRequest,
   PrepareProductFromLinkResponse,
+  PriceDiscountCandidatesRequest,
+  PriceDiscountCandidatesResponse,
   PriceDiscountProfitPreviewRequest,
   PriceDiscountProfitPreviewResponse,
   Product,
@@ -6634,6 +6636,100 @@ export const usePreviewPriceDiscountProfit = <
   TContext
 > => {
   return useMutation(getPreviewPriceDiscountProfitMutationOptions(options));
+};
+
+/**
+ * Devolve os MLB que o Mercado Livre marca como candidatos a PRICE_DISCOUNT. Anúncio sem esse status, ou com desconto individual já ativo, fica de fora.
+
+ * @summary List items eligible for a seller percentage discount
+ */
+export const getListPriceDiscountCandidatesUrl = () => {
+  return `/api/promotions/price-discount/candidates`;
+};
+
+export const listPriceDiscountCandidates = async (
+  priceDiscountCandidatesRequest: PriceDiscountCandidatesRequest,
+  options?: RequestInit,
+): Promise<PriceDiscountCandidatesResponse> => {
+  return customFetch<PriceDiscountCandidatesResponse>(
+    getListPriceDiscountCandidatesUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(priceDiscountCandidatesRequest),
+    },
+  );
+};
+
+export const getListPriceDiscountCandidatesMutationOptions = <
+  TError = ErrorType<BadRequestResponse | UnauthorizedResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof listPriceDiscountCandidates>>,
+    TError,
+    { data: BodyType<PriceDiscountCandidatesRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof listPriceDiscountCandidates>>,
+  TError,
+  { data: BodyType<PriceDiscountCandidatesRequest> },
+  TContext
+> => {
+  const mutationKey = ["listPriceDiscountCandidates"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof listPriceDiscountCandidates>>,
+    { data: BodyType<PriceDiscountCandidatesRequest> }
+  > = (props) => {
+    const { data } = props ?? {};
+
+    return listPriceDiscountCandidates(data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ListPriceDiscountCandidatesMutationResult = NonNullable<
+  Awaited<ReturnType<typeof listPriceDiscountCandidates>>
+>;
+export type ListPriceDiscountCandidatesMutationBody =
+  BodyType<PriceDiscountCandidatesRequest>;
+export type ListPriceDiscountCandidatesMutationError = ErrorType<
+  BadRequestResponse | UnauthorizedResponse
+>;
+
+/**
+ * @summary List items eligible for a seller percentage discount
+ */
+export const useListPriceDiscountCandidates = <
+  TError = ErrorType<BadRequestResponse | UnauthorizedResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof listPriceDiscountCandidates>>,
+    TError,
+    { data: BodyType<PriceDiscountCandidatesRequest> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof listPriceDiscountCandidates>>,
+  TError,
+  { data: BodyType<PriceDiscountCandidatesRequest> },
+  TContext
+> => {
+  return useMutation(getListPriceDiscountCandidatesMutationOptions(options));
 };
 
 /**

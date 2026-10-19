@@ -1076,6 +1076,25 @@ export interface PriceDiscountProfitPreviewResponse {
   items: PriceDiscountProfitPreviewResult[];
 }
 
+export interface PriceDiscountCandidateItem {
+  accountId: string;
+  /** MLB item ID */
+  itemId: string;
+}
+
+export interface PriceDiscountCandidatesRequest {
+  /**
+   * @minItems 1
+   * @maxItems 100
+   */
+  items: PriceDiscountCandidateItem[];
+}
+
+export interface PriceDiscountCandidatesResponse {
+  /** MLB que estão candidatos a desconto por porcentagem */
+  itemIds: string[];
+}
+
 export interface BulkActivatePromotionItem {
   itemId: string;
   dealPrice?: number | null;
