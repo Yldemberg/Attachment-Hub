@@ -244,87 +244,6 @@ function KpiCard({ label, value, accent }: { label: string; value: number; accen
   );
 }
 
-function MlActiveListingCard({
-  item,
-  promoName,
-  selected = false,
-  onToggle,
-  onCreateDiscount,
-}: {
-  item: PromotionItem;
-  promoName: string;
-  selected?: boolean;
-  onToggle?: () => void;
-  onCreateDiscount: () => void;
-}) {
-  const promoPrice = item.price ?? item.suggestedDiscountedPrice;
-  return (
-    <div className="flex items-center gap-2 bg-card border border-card-border rounded-xl px-3 py-2 hover:border-primary/40 transition-all">
-      {onToggle && (
-        <button
-          type="button"
-          onClick={onToggle}
-          className="flex-shrink-0 text-muted-foreground hover:text-foreground p-1"
-          aria-label={selected ? "Desmarcar" : "Selecionar"}
-        >
-          {selected ? <CheckSquare className="w-4 h-4 text-primary" /> : <Square className="w-4 h-4" />}
-        </button>
-      )}
-      {item.thumbnail ? (
-        <img src={item.thumbnail} alt="" className="size-14 rounded-lg object-cover bg-muted flex-shrink-0" />
-      ) : (
-        <div className="size-14 rounded-lg bg-muted flex items-center justify-center flex-shrink-0">
-          <Package className="w-6 h-6 text-muted-foreground/40" />
-        </div>
-      )}
-      <div className="flex-1 min-w-0">
-        <p className="text-sm font-medium text-foreground truncate">{item.title ?? item.itemId}</p>
-        <p className="text-[11px] font-mono text-muted-foreground truncate">
-          {item.sku ? `SKU ${item.sku} · ` : ""}
-          {item.itemId}
-        </p>
-        <div className="flex flex-wrap items-center gap-1.5 mt-1">
-          <span className="inline-flex items-center text-[10px] font-medium px-1.5 py-0.5 rounded-md border bg-sky-50 text-sky-700 border-sky-200">
-            Promoção Mercado Livre
-          </span>
-          <span className="text-[10px] text-muted-foreground truncate">{promoName}</span>
-          <LogisticForms logisticType={item.logisticType} isFull={item.isFull} isFlex={item.isFlex} />
-        </div>
-        <div className="flex items-center gap-2 mt-1 text-xs">
-          {item.originalPrice != null && promoPrice != null && item.originalPrice > promoPrice && (
-            <span className="text-muted-foreground line-through">{formatCurrency(item.originalPrice)}</span>
-          )}
-          {promoPrice != null && <span className="font-semibold text-foreground">{formatCurrency(promoPrice)}</span>}
-        </div>
-        <PromotionEarningsBlock
-          className="mt-1.5"
-          netProceedsAmount={item.netProceeds?.amount}
-          feeSubsidyAmount={item.feeSubsidyAmount}
-          taxPercent={item.taxPercent}
-          purchasePrice={item.purchasePrice}
-          promoPrice={promoPrice}
-        />
-      </div>
-      <div className="flex flex-col gap-1 flex-shrink-0">
-        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={onCreateDiscount}>
-          Criar desconto
-        </Button>
-        {item.permalink && (
-          <a
-            href={item.permalink}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-muted-foreground hover:text-primary p-0.5 self-center"
-            title="Abrir no ML"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function UnofferedListingCard({
   product,
   selected = false,
@@ -849,6 +768,33 @@ export default function Promotions() {
       };
     }),
   });
+  const sellerCandidateCampaigns = useMemo(
+    () => [...manualCampaigns, ...otherSellerCampaigns],
+    [manualCampaigns, otherSellerCampaigns],
+  );
+  const sellerCandidateQueries = useQueries({
+    queries: sellerCandidateCampaigns.map((promo) => ({
+      queryKey: ["promotion-seller-candidates", promo.accountId, promo.id, promo.type, refreshing],
+      queryFn: () =>
+        listPromotionItems(promo.id, {
+          account_id: promo.accountId,
+          promotion_type: promo.type,
+          status: "candidate",
+          page: 1,
+          limit: 200,
+        }),
+      enabled: !!promo.id && !!promo.accountId && !!promo.type,
+    })),
+  });
+  const sellerCandidatesLoading =
+    needsParticipatingLookup && sellerCandidateQueries.some((query) => query.isLoading);
+  const sellerCandidateIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const query of sellerCandidateQueries) {
+      for (const item of query.data?.data ?? []) ids.add(item.itemId);
+    }
+    return ids;
+  }, [sellerCandidateQueries]);
   const participatingLoading =
     needsParticipatingLookup &&
     (runningPromosLoading ||
@@ -886,7 +832,7 @@ export default function Promotions() {
   const offeredIdsReady = inboxAll?.offeredItemIds != null || offeredIdsFallback.isSuccess;
   const offeredIdsLoading =
     inboxLoading || (inboxAll?.offeredItemIds == null && offeredIdsFallback.isFetching);
-  const { manualDiscountIds, mlStartedIds, mlActiveEligible } = useMemo(() => {
+  const { manualDiscountIds, mlStartedIds } = useMemo(() => {
     const manual = new Set<string>(manualDiscountCreatedIds);
     const sellerOwned = new Set<string>();
     const started = new Set<string>();
@@ -959,13 +905,17 @@ export default function Promotions() {
   const priceDiscountProbes = useMemo(
     () =>
       showUnoffered
-        ? unofferedProducts.flatMap((product) =>
-            product.mlItemId && product.accountId && canRequestPriceDiscount(product)
+        ? (catalogData?.data ?? []).flatMap((product) =>
+            product.mlItemId &&
+            product.accountId &&
+            (product.availableQuantity ?? 0) > 0 &&
+            canRequestPriceDiscount(product) &&
+            !manualDiscountIds.has(product.mlItemId)
               ? [{ accountId: product.accountId, itemId: product.mlItemId }]
               : [],
           )
         : [],
-    [showUnoffered, unofferedProducts],
+    [showUnoffered, catalogData?.data, manualDiscountIds],
   );
 
   const {
@@ -974,7 +924,7 @@ export default function Promotions() {
     isError: priceDiscountCandidatesError,
   } = useQuery({
     queryKey: ["price-discount-candidates", priceDiscountProbes],
-    enabled: showUnoffered && offeredIdsReady && !participatingLoading && priceDiscountProbes.length > 0,
+    enabled: showUnoffered && !catalogLoading && priceDiscountProbes.length > 0,
     queryFn: async () => {
       const ids = new Set<string>();
       for (let i = 0; i < priceDiscountProbes.length; i += 100) {
@@ -987,14 +937,25 @@ export default function Promotions() {
   });
 
   const candidateUnofferedProducts = useMemo(() => {
+    const ids = new Set<string>(sellerCandidateIds);
     if (priceDiscountCandidateIds) {
-      return unofferedProducts.filter(
-        (product) => product.mlItemId != null && priceDiscountCandidateIds.has(product.mlItemId),
-      );
+      for (const itemId of priceDiscountCandidateIds) ids.add(itemId);
     }
-    if (priceDiscountCandidatesError) return unofferedProducts;
-    return [];
-  }, [unofferedProducts, priceDiscountCandidateIds, priceDiscountCandidatesError]);
+    if (ids.size === 0) return [];
+    const q = skuQuery.toLowerCase();
+    return (catalogData?.data ?? []).filter((product) => {
+      if (!product.mlItemId || !ids.has(product.mlItemId)) return false;
+      if ((product.availableQuantity ?? 0) <= 0) return false;
+      if (manualDiscountIds.has(product.mlItemId)) return false;
+      if (!canRequestPriceDiscount(product)) return false;
+      if (!q) return true;
+      return (
+        (product.title ?? "").toLowerCase().includes(q) ||
+        (product.sku ?? "").toLowerCase().includes(q) ||
+        product.mlItemId.toLowerCase().includes(q)
+      );
+    });
+  }, [sellerCandidateIds, priceDiscountCandidateIds, catalogData?.data, manualDiscountIds, skuQuery]);
 
   const unofferedTotalPages =
     candidateUnofferedProducts.length === 0
@@ -1007,36 +968,9 @@ export default function Promotions() {
   );
   const catalogTruncated = (catalogData?.pagination?.total ?? 0) > (catalogData?.data?.length ?? 0);
 
-  const mlActiveTotalPages =
-    mlActiveEligible.length === 0 ? 0 : Math.ceil(mlActiveEligible.length / pageSize);
-  const mlActivePageSafe = mlActiveTotalPages === 0 ? 1 : Math.min(mlActivePage, mlActiveTotalPages);
-  const mlActiveSlice = mlActiveEligible.slice(
-    (mlActivePageSafe - 1) * pageSize,
-    mlActivePageSafe * pageSize,
-  );
-
   const discountTargets = useMemo(() => {
     if (!showUnoffered) return [] as BulkDiscountListing[];
     const byId = new Map<string, BulkDiscountListing>();
-    for (const { promo, item } of mlActiveEligible) {
-      if (manualDiscountIds.has(item.itemId)) continue;
-      const catalog = productByMlId.get(item.itemId);
-      const price =
-        (catalog ? listingPrice(catalog) : null) ??
-        item.originalPrice ??
-        item.price ??
-        item.suggestedDiscountedPrice;
-      const accountId = catalog?.accountId || promo.accountId;
-      if (!item.itemId || !accountId || price == null) continue;
-      byId.set(item.itemId, {
-        itemId: item.itemId,
-        accountId,
-        title: catalog?.title ?? item.title ?? null,
-        sku: catalog?.sku ?? item.sku ?? null,
-        thumbnail: catalog?.thumbnail ?? item.thumbnail ?? null,
-        originalPrice: price,
-      });
-    }
     for (const product of candidateUnofferedProducts) {
       if (!product.mlItemId || !product.accountId || byId.has(product.mlItemId)) continue;
       const price = listingPrice(product);
@@ -1051,7 +985,7 @@ export default function Promotions() {
       });
     }
     return [...byId.values()];
-  }, [showUnoffered, mlActiveEligible, manualDiscountIds, productByMlId, candidateUnofferedProducts]);
+  }, [showUnoffered, candidateUnofferedProducts]);
 
   const discountTargetIds = useMemo(
     () => new Set(discountTargets.map((listing) => listing.itemId)),
@@ -1063,32 +997,6 @@ export default function Promotions() {
   );
   const allDiscountsSelected =
     discountTargets.length > 0 && selectedDiscountListings.length === discountTargets.length;
-
-  function productForManualDiscount(item: PromotionItem, promo: Promotion): Product | null {
-    const fromCatalog = productByMlId.get(item.itemId);
-    if (fromCatalog?.mlItemId) return fromCatalog;
-    const price = item.originalPrice ?? item.price ?? item.suggestedDiscountedPrice;
-    if (!item.itemId || price == null || !promo.accountId) return null;
-    return {
-      id: item.productId ?? item.itemId,
-      accountId: promo.accountId,
-      mlItemId: item.itemId,
-      title: item.title ?? null,
-      sku: item.sku ?? null,
-      thumbnail: item.thumbnail ?? null,
-      permalink: item.permalink ?? null,
-      price,
-      originalPrice: item.originalPrice ?? null,
-      amount: item.price ?? null,
-      availableQuantity: item.availableQuantity ?? 0,
-      soldQuantity: 0,
-      isFull: item.isFull ?? false,
-      isFlex: item.isFlex ?? false,
-      catalogListing: false,
-      createdAt: "",
-      updatedAt: "",
-    };
-  }
 
   function toggleDiscount(itemId: string) {
     setDiscountSelected((current) => {
@@ -1365,7 +1273,7 @@ export default function Promotions() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="eligible">Sem oferta ou acima de {NET_PROFIT_THRESHOLD}%</SelectItem>
+                <SelectItem value="eligible">Candidatos ao desconto seu</SelectItem>
                 <SelectItem value="all">Lucro líquido: todos</SelectItem>
                 <SelectItem value="from15">A partir de {NET_PROFIT_FROM}%</SelectItem>
                 <SelectItem value="above">Acima de {NET_PROFIT_THRESHOLD}%</SelectItem>
@@ -1660,92 +1568,29 @@ export default function Promotions() {
                 )}
               </div>
             )}
-            {catalogLoading || offeredIdsLoading || participatingLoading || (priceDiscountProbes.length > 0 && priceDiscountCandidatesLoading) ? (
+            {catalogLoading || sellerCandidatesLoading || (priceDiscountProbes.length > 0 && priceDiscountCandidatesLoading) ? (
               <div className="flex flex-col items-center gap-2 py-6">
                 <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
-                <p className="text-xs text-muted-foreground">Verificando candidatos a desconto…</p>
+                <p className="text-xs text-muted-foreground">Verificando candidatos ao desconto seu…</p>
               </div>
             ) : !offeredIdsReady ? (
               <p className="text-xs text-muted-foreground">
-                Não foi possível separar os anúncios sem oferta de promoção.
+                Não foi possível separar os anúncios candidatos.
               </p>
-            ) : mlActiveEligible.length === 0 && candidateUnofferedProducts.length === 0 ? (
+            ) : candidateUnofferedProducts.length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                {skuQuery
-                  ? `Nenhum anúncio sem oferta ou acima de ${NET_PROFIT_THRESHOLD}% para "${skuQuery}".`
-                  : `Nenhum anúncio sem oferta ou com promoção do Mercado Livre e lucro acima de ${NET_PROFIT_THRESHOLD}%.`}
+                {priceDiscountCandidatesError
+                  ? "Não foi possível confirmar os candidatos ao desconto criado por você."
+                  : skuQuery
+                    ? `Nenhum anúncio candidato ao desconto seu para "${skuQuery}".`
+                    : "Nenhum anúncio candidato a desconto criado por você."}
               </p>
             ) : (
               <>
-            {priceDiscountCandidatesError && (
-              <p className="text-xs text-muted-foreground">
-                A confirmação de candidato no Mercado Livre não respondeu. A lista segue com os anúncios sem oferta e com promoção do Mercado Livre acima de {NET_PROFIT_THRESHOLD}%.
-              </p>
-            )}
-            {mlActiveEligible.length > 0 && (
-              <div className="space-y-2">
-                <p className="text-xs text-muted-foreground">
-                  {mlActiveEligible.length} anúncio(s) em promoção do Mercado Livre com lucro líquido acima de {NET_PROFIT_THRESHOLD}%
-                  {skuQuery ? ` para "${skuQuery}"` : ""}
-                </p>
-                {mlActiveSlice.map(({ promo, item }) => {
-                  const catalog = productByMlId.get(item.itemId);
-                  const withLogistics: PromotionItem = {
-                    ...item,
-                    logisticType: item.logisticType || catalog?.logisticType,
-                    isFull: item.isFull ?? catalog?.isFull,
-                    isFlex: item.isFlex ?? catalog?.isFlex,
-                  };
-                  return (
-                    <MlActiveListingCard
-                      key={`${promo.id}-${item.itemId}`}
-                      item={withLogistics}
-                      promoName={promo.name ?? promo.typeLabel ?? promo.type}
-                      selected={discountSelected.has(item.itemId)}
-                      onToggle={
-                        discountTargetIds.has(item.itemId) ? () => toggleDiscount(item.itemId) : undefined
-                      }
-                      onCreateDiscount={() => {
-                        const product = productForManualDiscount(item, promo);
-                        if (!product) return;
-                        setPresetProduct(product);
-                        setCreateDiscountOpen(true);
-                      }}
-                    />
-                  );
-                })}
-                {mlActiveTotalPages > 1 && (
-                  <div className="flex items-center justify-center gap-2 pt-1">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7"
-                      disabled={mlActivePageSafe <= 1}
-                      onClick={() => setMlActivePage(mlActivePageSafe - 1)}
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </Button>
-                    <span className="text-xs text-muted-foreground">
-                      Promoção ML {(mlActivePageSafe - 1) * pageSize + 1}–
-                      {Math.min(mlActivePageSafe * pageSize, mlActiveEligible.length)} de {mlActiveEligible.length}
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7"
-                      disabled={mlActivePageSafe >= mlActiveTotalPages}
-                      onClick={() => setMlActivePage(mlActivePageSafe + 1)}
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </Button>
-                  </div>
-                )}
-              </div>
-            )}
             {candidateUnofferedProducts.length > 0 && (
               <>
                 <p className="text-xs text-muted-foreground">
-                  {candidateUnofferedProducts.length} anúncio(s) sem oferta
+                  {candidateUnofferedProducts.length} anúncio(s) candidato(s) ao desconto seu
                   {skuQuery ? ` para "${skuQuery}"` : ""}
                 </p>
                 {unofferedSlice.map((product) => (
@@ -1755,15 +1600,7 @@ export default function Promotions() {
                     selected={!!product.mlItemId && discountSelected.has(product.mlItemId)}
                     onToggle={
                       product.mlItemId && discountTargetIds.has(product.mlItemId)
-                        ? () => {
-                            const itemId = product.mlItemId!;
-                            setDiscountSelected((current) => {
-                              const next = new Set(current);
-                              if (next.has(itemId)) next.delete(itemId);
-                              else next.add(itemId);
-                              return next;
-                            });
-                          }
+                        ? () => toggleDiscount(product.mlItemId!)
                         : undefined
                     }
                     onCreateDiscount={() => {

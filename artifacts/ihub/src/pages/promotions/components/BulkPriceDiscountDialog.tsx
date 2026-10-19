@@ -18,7 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn, formatCurrency } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
-import { Loader2, Package } from "lucide-react";
+import { CheckSquare, Loader2, MinusSquare, Package, Square } from "lucide-react";
 import {
   calcDiscountPercent,
   calcFinalFromDiscount,
@@ -269,6 +269,7 @@ export function BulkPriceDiscountDialog({
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [snapshot, setSnapshot] = useState<BulkDiscountListing[]>([]);
+  const [includedIds, setIncludedIds] = useState<Set<string>>(() => new Set());
   const [mode, setMode] = useState<Mode>("sku");
   const [startDate, setStartDate] = useState(todayIsoDate());
   const [finishDate, setFinishDate] = useState(addDaysIso(todayIsoDate(), 6));
@@ -290,6 +291,7 @@ export function BulkPriceDiscountDialog({
     const current = listingsRef.current;
     const start = todayIsoDate();
     setSnapshot(current);
+    setIncludedIds(new Set(current.map((listing) => listing.itemId)));
     setMode("sku");
     setStartDate(start);
     setFinishDate(addDaysIso(start, 6));
@@ -328,6 +330,30 @@ export function BulkPriceDiscountDialog({
     }));
   }, [snapshot]);
 
+  const chosenCount = snapshot.filter((listing) => includedIds.has(listing.itemId)).length;
+  const allChosen = snapshot.length > 0 && chosenCount === snapshot.length;
+
+  function toggleIncluded(itemId: string) {
+    setIncludedIds((current) => {
+      const next = new Set(current);
+      if (next.has(itemId)) next.delete(itemId);
+      else next.add(itemId);
+      return next;
+    });
+  }
+
+  function toggleMany(itemIds: string[]) {
+    setIncludedIds((current) => {
+      const next = new Set(current);
+      const allOn = itemIds.length > 0 && itemIds.every((itemId) => next.has(itemId));
+      for (const itemId of itemIds) {
+        if (allOn) next.delete(itemId);
+        else next.add(itemId);
+      }
+      return next;
+    });
+  }
+
   const rows = mode === "sku" ? groups : snapshot;
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const pageSafe = Math.min(page, totalPages);
@@ -345,6 +371,7 @@ export function BulkPriceDiscountDialog({
     const seen = new Set<string>();
 
     const pushListing = (listing: BulkDiscountListing, draft: Draft) => {
+      if (!includedIds.has(listing.itemId)) return;
       const result = dealFor(listing.originalPrice, draft);
       if ("error" in result) return;
       const key = previewKey(listing.itemId, result.deal);
@@ -365,7 +392,7 @@ export function BulkPriceDiscountDialog({
       }
     }
     return targets;
-  }, [mode, page, groups, snapshot, skuDrafts, eachDrafts]);
+  }, [mode, page, groups, snapshot, skuDrafts, eachDrafts, includedIds]);
 
   const previewSignature = previewTargets
     .map((target) => `${target.accountId}:${previewKey(target.itemId, target.price)}`)
@@ -438,7 +465,7 @@ export function BulkPriceDiscountDialog({
   }
 
   function plannedDeals(): Array<{ listing: BulkDiscountListing; deal: number } | { listing: BulkDiscountListing; error: string }> {
-    return snapshot.map((listing) => {
+    return snapshot.filter((listing) => includedIds.has(listing.itemId)).map((listing) => {
       const draft =
         mode === "each"
           ? eachDrafts[listing.itemId] ?? defaultDraft(listing.originalPrice)
@@ -450,7 +477,7 @@ export function BulkPriceDiscountDialog({
   }
 
   async function handleConfirm() {
-    if (!durationOk || pending || snapshot.length === 0) return;
+    if (!durationOk || pending || chosenCount === 0) return;
     const planned = plannedDeals();
     const invalid = planned.filter((row): row is { listing: BulkDiscountListing; error: string } => "error" in row);
     if (invalid.length > 0) {
@@ -522,6 +549,11 @@ export function BulkPriceDiscountDialog({
       queryClient.invalidateQueries({ queryKey: getGetPromotionsSummaryQueryKey() });
       queryClient.invalidateQueries({ queryKey: ["promotion-active-items"] });
       setSnapshot((current) => current.filter((listing) => !created.includes(listing.itemId)));
+      setIncludedIds((current) => {
+        const next = new Set(current);
+        for (const itemId of created) next.delete(itemId);
+        return next;
+      });
     }
     setFailures(failed);
 
@@ -648,6 +680,24 @@ export function BulkPriceDiscountDialog({
             </div>
           )}
 
+          {snapshot.length > 0 && (
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() => toggleMany(snapshot.map((listing) => listing.itemId))}
+              className="flex items-center gap-1.5 text-xs font-medium text-foreground hover:text-primary"
+            >
+              {allChosen ? (
+                <CheckSquare className="w-4 h-4 text-primary" />
+              ) : chosenCount > 0 ? (
+                <MinusSquare className="w-4 h-4 text-primary" />
+              ) : (
+                <Square className="w-4 h-4 text-muted-foreground" />
+              )}
+              {allChosen ? "Desmarcar todos" : "Marcar todos"} ({chosenCount} de {snapshot.length})
+            </button>
+          )}
+
           {snapshot.length === 0 ? (
             <p className="text-sm text-muted-foreground">Nenhum anúncio restante nesta seleção.</p>
           ) : mode === "sku" ? (
@@ -657,23 +707,62 @@ export function BulkPriceDiscountDialog({
                 const minOriginal = Math.min(...originals);
                 const maxOriginal = Math.max(...originals);
                 const draft = skuDrafts[group.key] ?? defaultDraft(minOriginal);
-                const preview = group.items.map((item) => dealFor(item.originalPrice, draft));
+                const preview = group.items
+                  .filter((item) => includedIds.has(item.itemId))
+                  .map((item) => dealFor(item.originalPrice, draft));
                 const invalid = preview.filter((row) => "error" in row).length;
                 const deals = preview.flatMap((row) => ("deal" in row ? [row.deal] : []));
                 const minDeal = deals.length ? Math.min(...deals) : null;
                 const maxDeal = deals.length ? Math.max(...deals) : null;
+                const groupIds = group.items.map((item) => item.itemId);
+                const groupChosen = groupIds.filter((itemId) => includedIds.has(itemId)).length;
                 return (
                   <div key={group.key} className="border border-border rounded-xl p-3 space-y-2">
-                    <div className="min-w-0">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <button
+                        type="button"
+                        disabled={pending}
+                        onClick={() => toggleMany(groupIds)}
+                        className="mt-0.5 text-muted-foreground hover:text-foreground"
+                        aria-label={groupChosen === groupIds.length ? "Desmarcar SKU" : "Marcar SKU"}
+                      >
+                        {groupChosen === groupIds.length ? (
+                          <CheckSquare className="w-4 h-4 text-primary" />
+                        ) : groupChosen > 0 ? (
+                          <MinusSquare className="w-4 h-4 text-primary" />
+                        ) : (
+                          <Square className="w-4 h-4" />
+                        )}
+                      </button>
+                      <div className="min-w-0">
                       <p className="text-sm font-medium text-foreground truncate">
                         {group.hasSku ? `SKU ${group.label}` : group.label}
                       </p>
                       <p className="text-[11px] text-muted-foreground">
-                        {group.items.length} anúncio(s)
+                        {groupChosen} de {group.items.length} anúncio(s)
                         {minOriginal === maxOriginal
                           ? ` · original ${formatCurrency(minOriginal)}`
                           : ` · original de ${formatCurrency(minOriginal)} a ${formatCurrency(maxOriginal)}`}
                       </p>
+                      </div>
+                    </div>
+                    <div className="space-y-1 pl-6">
+                      {group.items.map((item) => (
+                        <button
+                          key={item.itemId}
+                          type="button"
+                          disabled={pending}
+                          onClick={() => toggleIncluded(item.itemId)}
+                          className="flex items-center gap-1.5 text-left text-[11px] text-muted-foreground hover:text-foreground"
+                        >
+                          {includedIds.has(item.itemId) ? (
+                            <CheckSquare className="w-3.5 h-3.5 text-primary flex-shrink-0" />
+                          ) : (
+                            <Square className="w-3.5 h-3.5 flex-shrink-0" />
+                          )}
+                          <span className="truncate">{item.title ?? item.itemId} · {item.itemId}</span>
+                        </button>
+                      ))}
                     </div>
                     <DiscountInputs
                       percentId={`sku-pct-${group.key}`}
@@ -725,6 +814,19 @@ export function BulkPriceDiscountDialog({
                 return (
                   <div key={listing.itemId} className="border border-border rounded-xl p-3 space-y-2">
                     <div className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        disabled={pending}
+                        onClick={() => toggleIncluded(listing.itemId)}
+                        className="text-muted-foreground hover:text-foreground"
+                        aria-label={includedIds.has(listing.itemId) ? "Desmarcar anúncio" : "Marcar anúncio"}
+                      >
+                        {includedIds.has(listing.itemId) ? (
+                          <CheckSquare className="w-4 h-4 text-primary" />
+                        ) : (
+                          <Square className="w-4 h-4" />
+                        )}
+                      </button>
                       {listing.thumbnail ? (
                         <img src={listing.thumbnail} alt="" className="size-10 rounded-md object-cover bg-muted flex-shrink-0" />
                       ) : (
@@ -790,14 +892,14 @@ export function BulkPriceDiscountDialog({
         </div>
 
         <DialogFooter className="px-5 py-4 border-t border-border flex-col sm:flex-col gap-2">
-          <Button onClick={handleConfirm} disabled={!durationOk || pending || snapshot.length === 0} className="w-full h-11">
+          <Button onClick={handleConfirm} disabled={!durationOk || pending || chosenCount === 0} className="w-full h-11">
             {pending ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin mr-2" />
                 {progress ? `Criando ${progress.done}/${progress.total}…` : "Criando…"}
               </>
             ) : (
-              `Criar ${snapshot.length} desconto(s)`
+              `Criar ${chosenCount} desconto(s)`
             )}
           </Button>
           {pending ? (

@@ -1105,6 +1105,32 @@ export function installMockFetch(): void {
       return jsonResponse({ status: "ok" });
     }
 
+    if (path === "/promotions/price-discount/candidates" && method === "POST") {
+      let body: { items?: Array<{ itemId?: string }> } = {};
+      try {
+        body = JSON.parse((init?.body as string) ?? "{}");
+      } catch {
+        body = {};
+      }
+      const sellerCandidates = new Set(
+        _mockProducts
+          .filter(
+            (product) =>
+              !!product.mlItemId &&
+              (product.availableQuantity ?? 0) > 0 &&
+              product.listingType !== "free" &&
+              product.listingType !== "bronze" &&
+              !product.mlItemId.endsWith("4") &&
+              !product.mlItemId.endsWith("5"),
+          )
+          .map((product) => product.mlItemId as string),
+      );
+      const itemIds = (body.items ?? [])
+        .map((item) => item.itemId)
+        .filter((itemId): itemId is string => !!itemId && sellerCandidates.has(itemId));
+      return jsonResponse({ itemIds });
+    }
+
     if (path === "/promotions/summary" && method === "GET") {
       return jsonResponse({
         totalCampaigns: 1,
