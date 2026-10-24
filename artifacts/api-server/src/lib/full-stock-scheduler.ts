@@ -49,7 +49,7 @@ export async function runFullStockSyncJob(): Promise<FullStockSyncJobResult> {
 
 let stockSyncInterval: ReturnType<typeof setInterval> | null = null;
 
-const DEFAULT_INTERVAL_MS = 30 * 60 * 1000;
+const DEFAULT_INTERVAL_MS = 3 * 60 * 60 * 1000;
 const MIN_INTERVAL_MS = 5 * 60 * 1000;
 
 export function startFullStockSyncScheduler(): void {
@@ -71,11 +71,6 @@ export function startFullStockSyncScheduler(): void {
       logger.error({ err }, "Full stock sync job failed");
     }
   };
-
-  // Primeira execução após 3 min (deixar o server aquecer; após alertas)
-  setTimeout(() => {
-    void tick();
-  }, 180_000).unref();
 
   stockSyncInterval = setInterval(() => {
     void tick();

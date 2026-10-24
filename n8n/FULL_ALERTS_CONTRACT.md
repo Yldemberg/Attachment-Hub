@@ -2,7 +2,7 @@
 
 ## Fluxo
 
-1. **Gestão Full:** job iHub (`FULL_ALERTS_INTERVAL_MS`, default 1h) ou `POST /api/full/alerts/run`
+1. **Gestão Full:** job iHub (`FULL_ALERTS_INTERVAL_MS`, default 4h) ou `POST /api/full/alerts/run`
 2. **Perguntas:** webhook ML `questions` → notificação `new_question` → `notifyNewQuestionWhatsApp`
 3. iHub → `POST N8N_FULL_ALERTS_WEBHOOK_URL` com payload abaixo (`kind`: `full` | `question`)
 4. N8N formata mensagem e chama Evolution API `POST /message/sendText`

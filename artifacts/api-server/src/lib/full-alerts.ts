@@ -284,7 +284,7 @@ let alertsInterval: ReturnType<typeof setInterval> | null = null;
 export function startFullAlertsScheduler(): void {
   if (alertsInterval) return;
   const raw = process.env.FULL_ALERTS_INTERVAL_MS?.trim();
-  const intervalMs = raw ? Number(raw) : 60 * 60 * 1000;
+  const intervalMs = raw ? Number(raw) : 4 * 60 * 60 * 1000;
   if (!Number.isFinite(intervalMs) || intervalMs < 60_000) {
     logger.warn({ intervalMs }, "Invalid FULL_ALERTS_INTERVAL_MS — scheduler not started");
     return;
@@ -300,11 +300,6 @@ export function startFullAlertsScheduler(): void {
       logger.error({ err }, "Full alerts job failed");
     }
   };
-
-  // Primeira execução após 2 min (deixar o server aquecer)
-  setTimeout(() => {
-    void tick();
-  }, 120_000).unref();
 
   alertsInterval = setInterval(() => {
     void tick();

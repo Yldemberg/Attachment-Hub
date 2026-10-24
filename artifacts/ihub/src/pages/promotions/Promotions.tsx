@@ -66,7 +66,17 @@ const ALL_CANDIDATES = "all-candidates";
 const NET_PROFIT_THRESHOLD = 25;
 const NET_PROFIT_FROM = 15;
 
-type ProfitBand = "all" | "above" | "below" | "eligible" | "from15";
+type ProfitBand = "all" | "above" | "below" | "eligible" | "from15" | "activeBelow15";
+
+type ActiveCampaignRef = {
+  id: string;
+  type: string;
+  typeLabel?: string | null;
+  name?: string | null;
+  accountId: string;
+  accountNickname?: string | null;
+  deadlineDate?: string | null;
+};
 
 const PAGE_SIZES = [50, 100] as const;
 type PageSize = (typeof PAGE_SIZES)[number];
@@ -121,6 +131,7 @@ function compareProfitDesc(a: PromotionInboxEntry, b: PromotionInboxEntry): numb
 
 function matchesProfitBand(entry: PromotionInboxEntry, band: ProfitBand): boolean {
   if (band === "all") return true;
+  if (band === "activeBelow15") return false;
   const percent = entryNetProfitPercent(entry);
   if (percent == null) return false;
   if (band === "below") return percent < NET_PROFIT_THRESHOLD;
@@ -135,9 +146,51 @@ function profitBandPhrase(band: Exclude<ProfitBand, "all">): string {
   if (band === "from15") {
     return `lucro líquido a partir de ${NET_PROFIT_FROM}%`;
   }
+  if (band === "activeBelow15") {
+    return `promoção ativa e lucro líquido abaixo de ${NET_PROFIT_FROM}%`;
+  }
   return band === "above"
     ? `lucro líquido acima de ${NET_PROFIT_THRESHOLD}%`
     : `lucro líquido abaixo de ${NET_PROFIT_THRESHOLD}%`;
+}
+
+function activeDealPrice(item: PromotionItem): number | null {
+  if (item.price != null && item.price > 0) return item.price;
+  if (item.suggestedDiscountedPrice != null && item.suggestedDiscountedPrice > 0) {
+    return item.suggestedDiscountedPrice;
+  }
+  return null;
+}
+
+function activeItemNetPercent(item: PromotionItem): number | null {
+  return (
+    calcNetProfit({
+      netProceeds: item.netProceeds?.amount,
+      promoPrice: activeDealPrice(item),
+      taxPercent: item.taxPercent,
+      purchasePrice: item.purchasePrice,
+    })?.percent ?? null
+  );
+}
+
+function isActiveLowMargin(item: PromotionItem): boolean {
+  const percent = activeItemNetPercent(item);
+  return percent != null && percent < NET_PROFIT_FROM;
+}
+
+function startedItemToInboxEntry(item: PromotionItem, campaign: ActiveCampaignRef): PromotionInboxEntry {
+  return promotionItemToInboxEntry(
+    { ...item, suggestedDiscountedPrice: activeDealPrice(item) },
+    {
+      promotionId: campaign.id,
+      promotionType: campaign.type,
+      promotionTypeLabel: campaign.typeLabel,
+      promotionName: campaign.name,
+      accountId: campaign.accountId,
+      accountNickname: campaign.accountNickname,
+      deadlineDate: campaign.deadlineDate,
+    },
+  );
 }
 
 function listingPrice(product: Product): number | null {
@@ -456,6 +509,102 @@ function CandidateCard({
   );
 }
 
+function ActiveLowMarginCard({ entry }: { entry: PromotionInboxEntry }) {
+  const percent = entryNetProfitPercent(entry);
+  const deadline = formatDeadline(entry.deadlineDate);
+  const isUrgent = deadline === "Vence hoje" || deadline === "Vence amanhã";
+
+  return (
+    <div className="flex items-center gap-2 bg-card border border-card-border rounded-xl px-3 py-2 hover:border-primary/40 transition-all">
+      {entry.thumbnail ? (
+        <img src={entry.thumbnail} alt="" className="size-14 rounded-lg object-cover bg-muted flex-shrink-0" />
+      ) : (
+        <div className="size-14 rounded-lg bg-muted flex items-center justify-center flex-shrink-0">
+          <Package className="w-6 h-6 text-muted-foreground/40" />
+        </div>
+      )}
+
+      <div className="flex-1 min-w-0">
+        <p className="text-sm font-semibold text-foreground truncate">
+          {entry.promotionName ?? entry.promotionTypeLabel ?? entry.promotionType}
+        </p>
+        <p className="text-sm font-medium text-foreground truncate mt-0.5">{entry.title ?? entry.itemId}</p>
+        <p className="text-[11px] font-mono text-muted-foreground truncate">
+          {entry.sku ? `SKU ${entry.sku} · ` : ""}
+          {entry.itemId}
+        </p>
+        <div className="flex flex-wrap items-center gap-1.5 mt-1">
+          <PromotionTypeBadge type={entry.promotionType} label={entry.promotionTypeLabel ?? undefined} />
+          <span className="inline-flex items-center text-[10px] font-medium px-1.5 py-0.5 rounded-md border bg-emerald-50 text-emerald-700 border-emerald-200">
+            Ativa
+          </span>
+          {percent != null && (
+            <span className="inline-flex items-center text-[10px] font-medium px-1.5 py-0.5 rounded-md border bg-red-50 text-red-700 border-red-200">
+              Líquido {percent.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%
+            </span>
+          )}
+          <LogisticForms logisticType={entry.logisticType} isFull={entry.isFull} isFlex={entry.isFlex} />
+          {deadline && (
+            <span
+              className={cn(
+                "inline-flex items-center gap-0.5 text-[10px] font-medium px-1.5 py-0.5 rounded-md border",
+                isUrgent
+                  ? "bg-red-50 text-red-700 border-red-200"
+                  : "bg-amber-50 text-amber-700 border-amber-200",
+              )}
+            >
+              <Clock className="w-3 h-3" />
+              {deadline}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2 mt-1 text-xs">
+          {entry.originalPrice != null && (
+            <span className="text-muted-foreground line-through">{formatCurrency(entry.originalPrice)}</span>
+          )}
+          {entry.suggestedDiscountedPrice != null && (
+            <span className="font-semibold text-red-600">{formatCurrency(entry.suggestedDiscountedPrice)}</span>
+          )}
+          {entry.discountPercent != null && (
+            <span className="text-red-600 font-medium">-{entry.discountPercent}%</span>
+          )}
+          {entry.accountNickname && (
+            <span className="text-muted-foreground ml-auto truncate">{entry.accountNickname}</span>
+          )}
+        </div>
+        <PromotionEarningsBlock
+          className="mt-1.5"
+          netProceedsAmount={entry.netProceeds?.amount}
+          feeSubsidyAmount={entry.feeSubsidyAmount}
+          taxPercent={entry.taxPercent}
+          purchasePrice={entry.purchasePrice}
+          promoPrice={entry.suggestedDiscountedPrice}
+        />
+      </div>
+
+      <div className="flex flex-col gap-1 flex-shrink-0">
+        <Link
+          href={`/promotions/${encodeURIComponent(entry.promotionId)}?account_id=${entry.accountId}&promotion_type=${entry.promotionType}`}
+          className="text-[10px] text-primary hover:underline text-center"
+        >
+          Ver campanha
+        </Link>
+        {entry.permalink && (
+          <a
+            href={entry.permalink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-muted-foreground hover:text-primary p-0.5 self-center"
+            title="Abrir no ML"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function CreatedPromotionCard({ promo }: { promo: Promotion }) {
   const deadline = formatDeadline(promo.deadlineDate ?? promo.finishDate);
   return (
@@ -602,6 +751,7 @@ export default function Promotions() {
   }, [campaignFilter, campaignsDropdownData?.data]);
 
   const showUnoffered = mainTab === "candidates" && !campaignFilter && profitBand === "eligible";
+  const showActiveLowMargin = mainTab === "candidates" && profitBand === "activeBelow15";
 
   const catalogParams = {
     account_id: accountFilter,
@@ -707,7 +857,7 @@ export default function Promotions() {
     {
       query: {
         queryKey: getListPromotionsQueryKey(runningPromoParams),
-        enabled: needsParticipatingLookup,
+        enabled: needsParticipatingLookup || (showActiveLowMargin && !campaignFilter),
       },
     },
   );
@@ -729,6 +879,100 @@ export default function Promotions() {
     },
   );
   const participatingCampaigns = needsParticipatingLookup ? (runningPromosData?.data ?? []) : [];
+  const activeLowMarginCampaigns = useMemo(() => {
+    if (!showActiveLowMargin) return [] as ActiveCampaignRef[];
+    if (campaignFilter) {
+      if (!selectedCampaignMeta) return [] as ActiveCampaignRef[];
+      return [
+        {
+          id: selectedCampaignMeta.promotionId,
+          type: selectedCampaignMeta.promotionType,
+          typeLabel: selectedCampaignMeta.promotionTypeLabel,
+          name: selectedCampaignMeta.promotionName,
+          accountId: selectedCampaignMeta.accountId,
+          accountNickname: selectedCampaignMeta.accountNickname,
+          deadlineDate: selectedCampaignMeta.deadlineDate,
+        },
+      ];
+    }
+    return (runningPromosData?.data ?? []).map((promo) => ({
+      id: promo.id,
+      type: promo.type,
+      typeLabel: promo.typeLabel,
+      name: promo.name,
+      accountId: promo.accountId,
+      accountNickname: promo.accountNickname,
+      deadlineDate: promo.deadlineDate,
+    }));
+  }, [showActiveLowMargin, campaignFilter, selectedCampaignMeta, runningPromosData?.data]);
+  const activeLowMarginItemQueries = useQueries({
+    queries: activeLowMarginCampaigns.map((promo) => ({
+      queryKey: [
+        "promotion-active-low-margin",
+        promo.accountId,
+        promo.id,
+        promo.type,
+        skuQuery,
+        refreshing,
+      ],
+      queryFn: async () => {
+        const data: PromotionItem[] = [];
+        let pageNum = 1;
+        let totalPages = 1;
+        do {
+          const res = await listPromotionItems(promo.id, {
+            account_id: promo.accountId,
+            promotion_type: promo.type,
+            status: "started",
+            search: skuQuery || undefined,
+            page: pageNum,
+            limit: 200,
+            refresh: refreshing && pageNum === 1,
+          });
+          data.push(...(res.data ?? []));
+          totalPages = res.pagination?.totalPages ?? 1;
+          pageNum += 1;
+        } while (pageNum <= totalPages && pageNum <= 20);
+        return data;
+      },
+      enabled: showActiveLowMargin && !!promo.id && !!promo.accountId && !!promo.type,
+    })),
+  });
+  const activeLowMarginLoading =
+    showActiveLowMargin &&
+    ((!campaignFilter && runningPromosLoading) ||
+      (!!campaignFilter && campaignsDropdownLoading && !selectedCampaignMeta) ||
+      activeLowMarginItemQueries.some((query) => query.isLoading));
+  const activeLowMarginError =
+    showActiveLowMargin &&
+    !activeLowMarginLoading &&
+    activeLowMarginItemQueries.length > 0 &&
+    activeLowMarginItemQueries.every((query) => query.isError);
+  const activeLowMarginEntries = useMemo(() => {
+    if (!showActiveLowMargin) return [] as PromotionInboxEntry[];
+    const q = skuQuery.toLowerCase();
+    const rows: PromotionInboxEntry[] = [];
+    activeLowMarginCampaigns.forEach((promo, index) => {
+      for (const item of activeLowMarginItemQueries[index]?.data ?? []) {
+        if (!isActiveLowMargin(item)) continue;
+        if (q) {
+          const haystack = `${item.title ?? ""} ${item.sku ?? ""} ${item.itemId}`.toLowerCase();
+          if (!haystack.includes(q)) continue;
+        }
+        rows.push(startedItemToInboxEntry(item, promo));
+      }
+    });
+    rows.sort((a, b) => (entryNetProfitPercent(a) ?? 0) - (entryNetProfitPercent(b) ?? 0));
+    return rows;
+  }, [showActiveLowMargin, skuQuery, activeLowMarginCampaigns, activeLowMarginItemQueries]);
+  const activeLowMarginPageCount =
+    activeLowMarginEntries.length === 0 ? 0 : Math.ceil(activeLowMarginEntries.length / pageSize);
+  const activeLowMarginPageSafe =
+    activeLowMarginPageCount === 0 ? 1 : Math.min(page, activeLowMarginPageCount);
+  const activeLowMarginSlice = activeLowMarginEntries.slice(
+    (activeLowMarginPageSafe - 1) * pageSize,
+    activeLowMarginPageSafe * pageSize,
+  );
   const mlCampaigns = useMemo(
     () => participatingCampaigns.filter((promo) => !SELLER_CREATED_TYPES.has(promo.type)),
     [participatingCampaigns],
@@ -1353,7 +1597,7 @@ export default function Promotions() {
                 setSelected(new Set());
               }}
             >
-              <SelectTrigger className="w-[250px] h-8 text-xs">
+              <SelectTrigger className="w-[290px] h-8 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -1362,6 +1606,7 @@ export default function Promotions() {
                 <SelectItem value="from15">A partir de {NET_PROFIT_FROM}%</SelectItem>
                 <SelectItem value="above">Acima de {NET_PROFIT_THRESHOLD}%</SelectItem>
                 <SelectItem value="below">Abaixo de {NET_PROFIT_THRESHOLD}%</SelectItem>
+                <SelectItem value="activeBelow15">Ativas com líquido abaixo de {NET_PROFIT_FROM}%</SelectItem>
               </SelectContent>
             </Select>
           )}
@@ -1443,7 +1688,85 @@ export default function Promotions() {
           </>
         ) : (
           <>
-        {!showUnoffered && listedEntries.length > 0 && (
+        {showActiveLowMargin && (
+          <div className="space-y-2">
+            {activeLowMarginLoading ? (
+              <div className="flex flex-col items-center gap-2 py-12">
+                <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+                <p className="text-xs text-muted-foreground">Buscando promoções ativas…</p>
+              </div>
+            ) : activeLowMarginError ? (
+              <div className="text-center py-12 text-sm text-muted-foreground">
+                Não foi possível carregar os anúncios com promoção ativa.
+              </div>
+            ) : activeLowMarginEntries.length === 0 ? (
+              <div className="text-center py-12 text-sm text-muted-foreground">
+                {skuQuery
+                  ? `Nenhum anúncio com promoção ativa e lucro líquido abaixo de ${NET_PROFIT_FROM}% para "${skuQuery}".`
+                  : campaignFilter
+                    ? `Nenhum anúncio ativo nesta campanha com lucro líquido abaixo de ${NET_PROFIT_FROM}%.`
+                    : `Nenhum anúncio com promoção ativa e lucro líquido abaixo de ${NET_PROFIT_FROM}%.`}
+              </div>
+            ) : (
+              <>
+                <p className="text-xs text-muted-foreground">
+                  {activeLowMarginEntries.length} anúncio(s) com {profitBandPhrase("activeBelow15")}
+                  {skuQuery ? ` para "${skuQuery}"` : ""}
+                  {campaignFilter && selectedCampaignMeta
+                    ? ` em ${selectedCampaignMeta.promotionName ?? selectedCampaignMeta.promotionTypeLabel}`
+                    : ""}
+                </p>
+                {activeLowMarginSlice.map((entry) => {
+                  const product = productByMlId.get(entry.itemId);
+                  const withLogistics: PromotionInboxEntry =
+                    entry.logisticType || entry.isFull || entry.isFlex
+                      ? entry
+                      : {
+                          ...entry,
+                          logisticType: product?.logisticType,
+                          isFull: product?.isFull,
+                          isFlex: product?.isFlex,
+                        };
+                  return (
+                    <ActiveLowMarginCard
+                      key={`${entry.promotionId}-${entry.itemId}`}
+                      entry={withLogistics}
+                    />
+                  );
+                })}
+                {activeLowMarginPageCount > 1 && (
+                  <div className="flex items-center justify-center gap-2 pt-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7"
+                      disabled={activeLowMarginPageSafe <= 1}
+                      onClick={() => setPage(activeLowMarginPageSafe - 1)}
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </Button>
+                    <span className="text-xs text-muted-foreground">
+                      {(activeLowMarginPageSafe - 1) * pageSize + 1}–
+                      {Math.min(activeLowMarginPageSafe * pageSize, activeLowMarginEntries.length)} de{" "}
+                      {activeLowMarginEntries.length}
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7"
+                      disabled={activeLowMarginPageSafe >= activeLowMarginPageCount}
+                      onClick={() => setPage(activeLowMarginPageSafe + 1)}
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </Button>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {!showUnoffered && !showActiveLowMargin && listedEntries.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 bg-muted/40 border border-border rounded-lg px-3 py-2">
             <button
               type="button"
@@ -1495,7 +1818,7 @@ export default function Promotions() {
           </div>
         )}
 
-        {!showUnoffered && (isLoading ? (
+        {!showUnoffered && !showActiveLowMargin && (isLoading ? (
           <div className="flex justify-center py-12">
             <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
           </div>
@@ -1577,7 +1900,7 @@ export default function Promotions() {
           </div>
         ))}
 
-        {!showUnoffered && pageCount > 1 && (
+        {!showUnoffered && !showActiveLowMargin && pageCount > 1 && (
           <div className="flex items-center justify-center gap-2 pt-2">
             <Button
               variant="outline"

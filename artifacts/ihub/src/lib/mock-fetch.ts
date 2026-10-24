@@ -1209,6 +1209,8 @@ export function installMockFetch(): void {
                 demoMlOffer("MLB2345678902", "Smartphone Samsung Galaxy A54 128GB Azul", "SMS-A54-128-AZL", "started", 18),
                 demoMlOffer("MLB2345678909", "Mouse Logitech G203 LIGHTSYNC RGB 8000DPI", "LGT-G203-LSYNC", "started", 35),
                 demoMlOffer("MLB2345678911", "Impressora HP DeskJet 2776 Multifuncional WiFi", "HP-DJ2776-WIFI", "started", 25),
+                demoMlOffer("MLB2345678912", "Capa Silicone Premium Margem Baixa", "CAP-SIL-BAIXA", "started", 8),
+                demoMlOffer("MLB2345678913", "Cabo USB-C 1m Nylon Reforçado", "CAB-USBC-1M", "started", 14),
               ]
             : status === "candidate"
               ? [
