@@ -167,9 +167,17 @@ export default function PromotionDetail() {
   const { promotionId: rawPromotionId } = useParams<{ promotionId: string }>();
   const search = useSearch();
   const [, navigate] = useLocation();
-  const { account_id: accountId, promotion_type: promotionType } = parseSearchParams(search);
+  const { account_id: accountId, promotion_type: promotionType, item_status: itemStatusParam } =
+    parseSearchParams(search);
+  const initialItemStatus =
+    itemStatusParam === "started" ||
+    itemStatusParam === "pending" ||
+    itemStatusParam === "candidate" ||
+    itemStatusParam === "finished"
+      ? itemStatusParam
+      : "candidate";
 
-  const [itemStatus, setItemStatus] = useState<string | undefined>("candidate");
+  const [itemStatus, setItemStatus] = useState<string | undefined>(initialItemStatus);
   const [searchText, setSearchText] = useState("");
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Set<string>>(new Set());

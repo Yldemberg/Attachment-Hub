@@ -121,6 +121,8 @@ type DemoQuestion = (typeof DEMO_QUESTIONS)[number] & { answerText: string | nul
 type DemoNotification = (typeof DEMO_NOTIFICATIONS)[number];
 type DemoProduct = (typeof DEMO_PRODUCTS)[number];
 
+const _removedPromotionItems = new Set<string>();
+
 let _mockQuestions: DemoQuestion[] = DEMO_QUESTIONS.map((q) => ({ ...q }));
 let _mockNotifications: DemoNotification[] = DEMO_NOTIFICATIONS.map((n) => ({ ...n }));
 let _mockProducts: DemoProduct[] = DEMO_PRODUCTS.map((p) => ({ ...p }));
@@ -1190,6 +1192,18 @@ export function installMockFetch(): void {
               accountId: DEMO_ACCOUNT.id,
               accountNickname: DEMO_ACCOUNT.mlNickname,
             },
+            {
+              id: "PROMO-1111",
+              type: "DEAL",
+              typeLabel: "Campanha tradicional",
+              name: "11.11",
+              status: "started",
+              startDate: "2026-10-19T00:00:00.000Z",
+              finishDate: "2026-11-12T23:59:59.000Z",
+              deadlineDate: "2026-10-19T02:59:59.000Z",
+              accountId: DEMO_ACCOUNT.id,
+              accountNickname: DEMO_ACCOUNT.mlNickname,
+            },
           ],
           getNum(params, "page", 1),
           getNum(params, "limit", 20),
@@ -1197,11 +1211,19 @@ export function installMockFetch(): void {
       );
     }
 
+    const promotionItemDelete = path.match(/^\/promotions\/([^/]+)\/items\/([^/]+)$/);
+    if (promotionItemDelete && method === "DELETE") {
+      const promotionId = decodeURIComponent(promotionItemDelete[1]);
+      const itemId = decodeURIComponent(promotionItemDelete[2]);
+      _removedPromotionItems.add(`${promotionId}:${itemId}`);
+      return jsonResponse({ ok: true });
+    }
+
     const promotionItemsMatch = path.match(/^\/promotions\/([^/]+)\/items$/);
     if (promotionItemsMatch && method === "GET") {
       const promotionId = decodeURIComponent(promotionItemsMatch[1]);
       const status = params.get("status") ?? "";
-      const rows =
+      const rows = (
         promotionId === "PROMO-ML-DEMO"
           ? status === "started"
             ? [
@@ -1222,7 +1244,39 @@ export function installMockFetch(): void {
               : []
           : promotionId === "PROMO-SELLER-DEMO" && status === "started"
             ? [demoMlOffer("MLB2345678908", "Teclado Mecânico Redragon Kumara K552 RGB", "RD-K552-RGB-BRK", "started", 40)]
-            : [];
+            : promotionId === "PROMO-1111" && status === "started"
+              ? [
+                  {
+                    itemId: "MLB6555289558",
+                    status: "started" as const,
+                    title: "Rosa | Lisa",
+                    sku: "BolBagRos",
+                    originalPrice: 99.97,
+                    price: 20.07,
+                    suggestedDiscountedPrice: 67.8,
+                    availableQuantity: 13,
+                    netProceeds: { amount: 2.51, currency: "BRL" },
+                    taxPercent: 0,
+                    purchasePrice: 35,
+                    accountId: DEMO_ACCOUNT.id,
+                  },
+                  {
+                    itemId: "MLB7349588754",
+                    status: "started" as const,
+                    title: "Lilás | Lisa",
+                    sku: "BolBagLil",
+                    originalPrice: 69.9,
+                    price: 67.8,
+                    suggestedDiscountedPrice: 67.8,
+                    availableQuantity: 10,
+                    netProceeds: { amount: 49.66, currency: "BRL" },
+                    taxPercent: 0,
+                    purchasePrice: 20,
+                    accountId: DEMO_ACCOUNT.id,
+                  },
+                ]
+              : []
+      ).filter((row) => !_removedPromotionItems.has(`${promotionId}:${row.itemId}`));
       return jsonResponse(paginate(rows, getNum(params, "page", 1), getNum(params, "limit", 200)));
     }
 

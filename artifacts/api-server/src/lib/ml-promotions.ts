@@ -154,8 +154,9 @@ export type MlPromotionItemStock =
   | null;
 
 export type MlNetProceeds = {
-  amount?: number | null;
+  amount?: number | string | null;
   currency?: string | null;
+  currency_id?: string | null;
 };
 
 export type MlPromotionItem = {
@@ -212,13 +213,34 @@ export function normalizeNetProceeds(
 ): { amount: number; currency: string | null } | null {
   if (value == null) return null;
   if (typeof value === "number") {
-    return value > 0 || value === 0 ? { amount: value, currency: null } : null;
+    return Number.isFinite(value) ? { amount: value, currency: null } : null;
   }
-  if (value.amount != null) {
-    return { amount: value.amount, currency: value.currency ?? null };
-  }
-  return null;
+  if (value.amount == null) return null;
+  const amount = typeof value.amount === "number" ? value.amount : Number(value.amount);
+  if (!Number.isFinite(amount)) return null;
+  return { amount, currency: value.currency ?? value.currency_id ?? null };
 }
+
+function positiveAmount(value: number | null | undefined): number | null {
+  return value != null && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** Preço da oferta já aceita. Ignora o preço cheio quando o ML também manda o valor com desconto. */
+export function pickParticipatingDealPrice(
+  prices: Array<number | null | undefined>,
+  original: number | null | undefined,
+): number | null {
+  const positive = prices
+    .map((value) => positiveAmount(value))
+    .filter((value): value is number => value != null);
+  if (positive.length === 0) return null;
+  if (original != null && original > 0) {
+    const discounted = positive.filter((value) => value < original - 0.009);
+    if (discounted.length > 0) return Math.min(...discounted);
+  }
+  return Math.min(...positive);
+}
+
 
 /**
  * Subsídio de tarifas por venda.
@@ -264,6 +286,14 @@ export function resolveMlSuggestedPrice(
   >,
   promotionType?: string,
 ): number | null {
+  // Oferta já ativada: `price` é o valor que o comprador paga, não a sugestão do candidato.
+  if (isParticipatingPromotionItem(item.status)) {
+    return pickParticipatingDealPrice(
+      [item.price, item.suggested_discounted_price],
+      item.original_price,
+    );
+  }
+
   // Oferta relâmpago: usar `price` do candidato (não aplicar heurísticas de DEAL).
   if (promotionType === "LIGHTNING") {
     if (item.status === "candidate" && item.price != null && item.price > 0) {
@@ -367,18 +397,32 @@ export function mergePromotionItemWithContext(
 ): MlPromotionItem {
   if (!context) return item;
 
+  const original = context.original_price ?? item.original_price;
+  const participating =
+    isParticipatingPromotionItem(item.status) || isParticipatingPromotionItem(context.status);
+  const deal = participating
+    ? pickParticipatingDealPrice(
+        [item.price, context.price, item.suggested_discounted_price, context.suggested_discounted_price],
+        original,
+      )
+    : null;
+
   return {
     ...item,
-    suggested_discounted_price:
-      context.suggested_discounted_price ?? item.suggested_discounted_price,
+    status: isParticipatingPromotionItem(item.status) ? item.status : (context.status ?? item.status),
+    suggested_discounted_price: participating
+      ? (deal ?? context.suggested_discounted_price ?? item.suggested_discounted_price)
+      : (context.suggested_discounted_price ?? item.suggested_discounted_price),
     min_discounted_price: context.min_discounted_price ?? item.min_discounted_price,
     max_discounted_price: context.max_discounted_price ?? item.max_discounted_price,
-    original_price: context.original_price ?? item.original_price,
+    original_price: original,
     stock: context.stock ?? item.stock,
     net_proceeds: context.net_proceeds ?? item.net_proceeds,
     start_date: context.start_date ?? item.start_date,
     end_date: context.end_date ?? item.end_date,
-    price: item.price ?? context.price,
+    price: participating
+      ? (deal ?? (item.price != null && item.price > 0 ? item.price : context.price))
+      : (item.price ?? context.price),
     offer_id: item.offer_id ?? context.ref_id ?? null,
     meli_percentage: context.meli_percentage ?? item.meli_percentage,
     seller_percentage: context.seller_percentage ?? item.seller_percentage,
@@ -796,10 +840,13 @@ export function findPromotionItemContext(
 ): MlItemPromotionContext | undefined {
   const sameType = contexts.filter((c) => c.type === promotionType);
   if (sameType.length === 0) return undefined;
+  const sameId = sameType.filter((c) => c.id === promotionId);
+  const blankId = sameType.filter((c) => c.id == null || c.id === "");
+  const pool = sameId.length > 0 ? sameId : blankId.length > 0 ? blankId : sameType;
   return (
-    sameType.find((c) => c.id === promotionId) ??
-    sameType.find((c) => c.id == null || c.id === "") ??
-    sameType[0]
+    pool.find((c) => c.status === "started") ??
+    pool.find((c) => c.status === "pending" || c.status === "sync_requested") ??
+    pool[0]
   );
 }
 
@@ -983,6 +1030,71 @@ export async function resolvePromotionDetail(
   }
 }
 
+const ML_PROMOTION_ITEMS_PAGE = 50;
+const ML_PROMOTION_ITEMS_MAX_PAGES = 60;
+
+type MlPromotionItemsResponse = {
+  results?: MlPromotionItem[];
+  paging?: {
+    total?: number;
+    limit?: number;
+    searchAfter?: string | null;
+    search_after?: string | null;
+  } | unknown[] | null;
+};
+
+function readSearchAfter(paging: MlPromotionItemsResponse["paging"]): string | null {
+  if (!paging || Array.isArray(paging) || typeof paging !== "object") return null;
+  const record = paging as { searchAfter?: unknown; search_after?: unknown };
+  const value = record.searchAfter ?? record.search_after;
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+async function fetchPromotionItemsPage(
+  accountId: string,
+  promotionId: string,
+  promotionType: string,
+  filters?: {
+    status?: string;
+    statusItem?: string;
+    itemId?: string;
+    limit?: number;
+    searchAfter?: string | null;
+    bypassCache?: boolean;
+  },
+): Promise<{ results: MlPromotionItem[]; searchAfter: string | null }> {
+  const limit = Math.min(filters?.limit ?? ML_PROMOTION_ITEMS_PAGE, ML_PROMOTION_ITEMS_PAGE);
+  const searchAfter = filters?.searchAfter ?? "";
+  const cacheKey = `${accountId}:items:${promotionId}:${promotionType}:${filters?.status ?? ""}:${filters?.statusItem ?? ""}:${filters?.itemId ?? ""}:${limit}:${searchAfter}`;
+  if (!filters?.bypassCache && !searchAfter) {
+    const cached = promotionItemsCache.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return { results: cached.data, searchAfter: null };
+    }
+  }
+
+  const params = new URLSearchParams({
+    promotion_type: promotionType,
+    app_version: "v2",
+  });
+  if (filters?.status) params.set("status", filters.status);
+  if (filters?.statusItem) params.set("status_item", filters.statusItem);
+  if (filters?.itemId) params.set("item_id", filters.itemId);
+  params.set("limit", String(limit));
+  if (searchAfter) params.set("search_after", searchAfter);
+
+  const path =
+    `/seller-promotions/promotions/${encodeURIComponent(promotionId)}/items?${params.toString()}`;
+  const res = await ml.get<MlPromotionItemsResponse>(accountId, path);
+  const results = res.results ?? [];
+  const next = readSearchAfter(res.paging);
+
+  if (!filters?.bypassCache && !searchAfter) {
+    promotionItemsCache.set(cacheKey, { data: results, expiresAt: Date.now() + CACHE_TTL_MS });
+  }
+  return { results, searchAfter: next };
+}
+
 export async function listPromotionItems(
   accountId: string,
   promotionId: string,
@@ -996,30 +1108,63 @@ export async function listPromotionItems(
     bypassCache?: boolean;
   },
 ): Promise<MlPromotionItem[]> {
-  const status = filters?.status ?? "";
-  const cacheKey = `${accountId}:items:${promotionId}:${promotionType}:${status}:${filters?.itemId ?? ""}:${filters?.limit ?? ""}:${filters?.offset ?? ""}`;
+  // A API v2 pagina com search_after. offset não avança a lista e repetiria a primeira página.
+  if (filters?.offset && filters.offset > 0) return [];
+  const page = await fetchPromotionItemsPage(accountId, promotionId, promotionType, filters);
+  return page.results;
+}
+
+/** Todas as páginas de itens da campanha. O Mercado Livre devolve no máximo 50 por chamada. */
+export async function listAllPromotionItems(
+  accountId: string,
+  promotionId: string,
+  promotionType: string,
+  filters?: {
+    status?: string;
+    statusItem?: string;
+    itemId?: string;
+    bypassCache?: boolean;
+  },
+): Promise<MlPromotionItem[]> {
+  if (filters?.itemId) {
+    const page = await fetchPromotionItemsPage(accountId, promotionId, promotionType, filters);
+    return page.results;
+  }
+
+  const cacheKey = `${accountId}:items-all:${promotionId}:${promotionType}:${filters?.status ?? ""}:${filters?.statusItem ?? ""}`;
   if (!filters?.bypassCache) {
     const cached = promotionItemsCache.get(cacheKey);
     if (cached && Date.now() < cached.expiresAt) return cached.data;
   }
 
-  const params = new URLSearchParams({
-    promotion_type: promotionType,
-    app_version: "v2",
-  });
-  if (filters?.status) params.set("status", filters.status);
-  if (filters?.statusItem) params.set("status_item", filters.statusItem);
-  if (filters?.itemId) params.set("item_id", filters.itemId);
-  if (filters?.limit) params.set("limit", String(filters.limit));
-  if (filters?.offset) params.set("offset", String(filters.offset));
+  const all: MlPromotionItem[] = [];
+  const seenItems = new Set<string>();
+  const seenCursors = new Set<string>();
+  let searchAfter: string | null = null;
 
-  const path =
-    `/seller-promotions/promotions/${encodeURIComponent(promotionId)}/items?${params.toString()}`;
-  const res = await ml.get<{ results?: MlPromotionItem[] }>(accountId, path);
-  const data = res.results ?? [];
+  for (let page = 0; page < ML_PROMOTION_ITEMS_MAX_PAGES; page++) {
+    const batch = await fetchPromotionItemsPage(accountId, promotionId, promotionType, {
+      status: filters?.status,
+      statusItem: filters?.statusItem,
+      searchAfter,
+      bypassCache: true,
+    });
+    let added = 0;
+    for (const item of batch.results) {
+      if (!item.id || seenItems.has(item.id)) continue;
+      seenItems.add(item.id);
+      all.push(item);
+      added++;
+    }
+    if (!batch.searchAfter || seenCursors.has(batch.searchAfter) || batch.results.length === 0 || added === 0) {
+      break;
+    }
+    seenCursors.add(batch.searchAfter);
+    searchAfter = batch.searchAfter;
+  }
 
-  promotionItemsCache.set(cacheKey, { data, expiresAt: Date.now() + CACHE_TTL_MS });
-  return data;
+  promotionItemsCache.set(cacheKey, { data: all, expiresAt: Date.now() + CACHE_TTL_MS });
+  return all;
 }
 
 export async function enrichItemsWithProducts(
@@ -1076,22 +1221,14 @@ async function listPromotionItemIdsByStatus(
   status: string,
   options?: { bypassCache?: boolean },
 ): Promise<string[]> {
-  const pageSize = 50;
+  const batch = await listAllPromotionItems(accountId, promotionId, promotionType, {
+    status,
+    bypassCache: options?.bypassCache,
+  });
   const ids: string[] = [];
-  let offset = 0;
-  for (let page = 0; page < 20; page++) {
-    const batch = await listPromotionItems(accountId, promotionId, promotionType, {
-      status,
-      limit: pageSize,
-      offset,
-      bypassCache: options?.bypassCache,
-    });
-    for (const item of batch) {
-      if (!item.id) continue;
-      if (!item.status || isParticipatingPromotionItem(item.status)) ids.push(item.id);
-    }
-    if (batch.length < pageSize) break;
-    offset += pageSize;
+  for (const item of batch) {
+    if (!item.id) continue;
+    if (!item.status || isParticipatingPromotionItem(item.status)) ids.push(item.id);
   }
   return ids;
 }

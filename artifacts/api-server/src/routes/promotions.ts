@@ -8,6 +8,7 @@ import {
   listSellerPromotions,
   resolvePromotionDetail,
   listPromotionItems,
+  listAllPromotionItems,
   fetchMlItemPromotions,
   mergePromotionItemWithContext,
   enrichItemsWithProducts,
@@ -278,7 +279,8 @@ router.get("/promotions", ...auth, async (req, res) => {
           if (!matchesPromotionStatusFilter(promo, status)) continue;
 
           let candidateCount: number | undefined;
-          if (promo.status === "started" || promo.status === "pending") {
+          const skipCandidateCount = status === "started" || status === "pending";
+          if (!skipCandidateCount && (promo.status === "started" || promo.status === "pending")) {
             try {
               const items = await listPromotionItems(acc.id, promo.id, promo.type, {
                 status: "candidate",
@@ -380,11 +382,19 @@ router.get("/promotions/:promotionId/items", ...auth, async (req, res) => {
       return;
     }
 
-    const items = await listPromotionItems(acc.id, promotionId, promotion_type, {
-      status,
-      itemId: item_id,
-      bypassCache: refresh === "true",
-    });
+    const participatingStatus =
+      status === "started" || status === "pending" || status === "sync_requested";
+    const items = participatingStatus
+      ? await listAllPromotionItems(acc.id, promotionId, promotion_type, {
+          status,
+          itemId: item_id,
+          bypassCache: refresh === "true",
+        })
+      : await listPromotionItems(acc.id, promotionId, promotion_type, {
+          status,
+          itemId: item_id,
+          bypassCache: refresh === "true",
+        });
 
     const promo = await resolvePromotionDetail(
       acc.id,
@@ -430,6 +440,8 @@ router.get("/promotions/:promotionId/items", ...auth, async (req, res) => {
           isPromotionItemCandidate(e.status) &&
           hasPositiveAvailableQuantity(e.availableQuantity),
       );
+    } else if (participatingStatus) {
+      enriched = enriched.filter((e) => !e.status || e.status === status);
     }
 
     const pageResult = paginate(enriched, pageNum, limitNum);

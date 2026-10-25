@@ -11,6 +11,8 @@ type PromotionEarningsBlockProps = {
   prominent?: boolean;
   /** When false, omit "Você Recebe:" (e.g. dialog already has a Label) */
   showReceiveLabel?: boolean;
+  /** Sem preço de compra, não inventa lucro de 100%. */
+  requirePurchasePrice?: boolean;
   className?: string;
 };
 
@@ -19,9 +21,13 @@ export function calcNetProfit(params: {
   promoPrice: number | null | undefined;
   taxPercent?: number | null;
   purchasePrice?: number | null;
+  missingPurchaseAsZero?: boolean;
 }): { amount: number; percent: number } | null {
   const { netProceeds, promoPrice } = params;
   if (netProceeds == null || !(promoPrice != null && promoPrice > 0) || !(netProceeds > 0)) {
+    return null;
+  }
+  if (params.missingPurchaseAsZero === false && (params.purchasePrice == null || !Number.isFinite(params.purchasePrice))) {
     return null;
   }
   const taxPct = params.taxPercent != null && Number.isFinite(params.taxPercent) ? params.taxPercent : 0;
@@ -53,6 +59,7 @@ export function PromotionEarningsBlock({
   promoPrice,
   prominent = false,
   showReceiveLabel = true,
+  requirePurchasePrice = false,
   className,
 }: PromotionEarningsBlockProps) {
   const hasNet = netProceedsAmount != null;
@@ -64,6 +71,7 @@ export function PromotionEarningsBlock({
     promoPrice,
     taxPercent,
     purchasePrice,
+    missingPurchaseAsZero: !requirePurchasePrice,
   });
   if (!hasNet && !hasSubsidy && !hasTax && !hasPurchase && !profit) return null;
 

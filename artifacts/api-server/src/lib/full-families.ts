@@ -11,7 +11,7 @@ import { sumFullSalesMaps } from "./full-sync";
 import { getOpenInboundAggByAccount } from "./full-inbound";
 import {
   isPromotionCurrentlyOpen,
-  listPromotionItems,
+  listAllPromotionItems,
   listSellerPromotions,
   type MlPromotionItem,
 } from "./ml-promotions";
@@ -198,18 +198,7 @@ async function listStartedPromotionItems(
   promotionId: string,
   promotionType: string,
 ): Promise<MlPromotionItem[]> {
-  const all: MlPromotionItem[] = [];
-  const limit = 50;
-  for (let page = 0; page < 10; page++) {
-    const batch = await listPromotionItems(accountId, promotionId, promotionType, {
-      status: "started",
-      limit,
-      offset: page * limit,
-    });
-    all.push(...batch);
-    if (batch.length < limit) break;
-  }
-  return all;
+  return listAllPromotionItems(accountId, promotionId, promotionType, { status: "started" });
 }
 
 async function loadStartedPromotionsByItem(

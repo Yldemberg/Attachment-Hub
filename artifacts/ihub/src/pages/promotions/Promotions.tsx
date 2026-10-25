@@ -5,6 +5,8 @@ import {
   useListPromotions,
   useListAccounts,
   useListProducts,
+  useRemovePromotionItem,
+  listPromotions,
   listPromotionInbox,
   listPromotionItems,
   listPriceDiscountCandidates,
@@ -33,6 +35,16 @@ import {
   Percent,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -154,12 +166,26 @@ function profitBandPhrase(band: Exclude<ProfitBand, "all">): string {
     : `lucro líquido abaixo de ${NET_PROFIT_THRESHOLD}%`;
 }
 
+const PARTICIPATING_ITEM_STATUSES = new Set(["started", "pending", "sync_requested"]);
+
 function activeDealPrice(item: PromotionItem): number | null {
-  if (item.price != null && item.price > 0) return item.price;
-  if (item.suggestedDiscountedPrice != null && item.suggestedDiscountedPrice > 0) {
-    return item.suggestedDiscountedPrice;
+  const original = item.originalPrice;
+  const options = [item.price, item.suggestedDiscountedPrice].filter(
+    (value): value is number => value != null && value > 0,
+  );
+  if (options.length === 0) return null;
+  if (original != null && original > 0) {
+    const discounted = options.filter((value) => value < original - 0.009);
+    if (discounted.length > 0) return Math.min(...discounted);
   }
-  return null;
+  return Math.min(...options);
+}
+
+function takeHomeRatio(item: PromotionItem): number | null {
+  const deal = activeDealPrice(item);
+  const net = item.netProceeds?.amount;
+  if (deal == null || deal <= 0 || net == null || !Number.isFinite(net)) return null;
+  return net / deal;
 }
 
 function activeItemNetPercent(item: PromotionItem): number | null {
@@ -174,8 +200,37 @@ function activeItemNetPercent(item: PromotionItem): number | null {
 }
 
 function isActiveLowMargin(item: PromotionItem): boolean {
+  if (item.status && !PARTICIPATING_ITEM_STATUSES.has(item.status)) return false;
+  const net = item.netProceeds?.amount;
+  const deal = activeDealPrice(item);
+  if (net != null && net <= 0 && deal != null && deal > 0) return true;
+  const ratio = takeHomeRatio(item);
+  if (ratio != null && ratio < NET_PROFIT_FROM / 100) return true;
+  if (item.purchasePrice == null) return false;
   const percent = activeItemNetPercent(item);
   return percent != null && percent < NET_PROFIT_FROM;
+}
+
+function isCampaignStillRunning(promo: Promotion): boolean {
+  if (promo.status !== "started" && promo.status !== "pending") return false;
+  if (!promo.finishDate) return true;
+  const end = new Date(promo.finishDate).getTime();
+  return Number.isNaN(end) || end >= Date.now();
+}
+
+function entryTakeHomePercent(entry: PromotionInboxEntry): number | null {
+  const deal = entry.suggestedDiscountedPrice;
+  const net = entry.netProceeds?.amount;
+  if (deal == null || deal <= 0 || net == null || !Number.isFinite(net)) return null;
+  return Math.round((net / deal) * 10000) / 100;
+}
+
+function entryAlertPercent(entry: PromotionInboxEntry): number | null {
+  const profit = entry.purchasePrice != null ? entryNetProfitPercent(entry) : null;
+  const takeHome = entryTakeHomePercent(entry);
+  const values = [profit, takeHome].filter((value): value is number => value != null);
+  if (values.length === 0) return null;
+  return Math.min(...values);
 }
 
 function startedItemToInboxEntry(item: PromotionItem, campaign: ActiveCampaignRef): PromotionInboxEntry {
@@ -509,8 +564,14 @@ function CandidateCard({
   );
 }
 
-function ActiveLowMarginCard({ entry }: { entry: PromotionInboxEntry }) {
-  const percent = entryNetProfitPercent(entry);
+function ActiveLowMarginCard({
+  entry,
+  onLeave,
+}: {
+  entry: PromotionInboxEntry;
+  onLeave: () => void;
+}) {
+  const percent = entryAlertPercent(entry);
   const deadline = formatDeadline(entry.deadlineDate);
   const isUrgent = deadline === "Vence hoje" || deadline === "Vence amanhã";
 
@@ -579,12 +640,16 @@ function ActiveLowMarginCard({ entry }: { entry: PromotionInboxEntry }) {
           taxPercent={entry.taxPercent}
           purchasePrice={entry.purchasePrice}
           promoPrice={entry.suggestedDiscountedPrice}
+          requirePurchasePrice
         />
       </div>
 
       <div className="flex flex-col gap-1 flex-shrink-0">
+        <Button size="sm" variant="outline" className="h-7 text-xs text-red-700" onClick={onLeave}>
+          Sair da promoção
+        </Button>
         <Link
-          href={`/promotions/${encodeURIComponent(entry.promotionId)}?account_id=${entry.accountId}&promotion_type=${entry.promotionType}`}
+          href={`/promotions/${encodeURIComponent(entry.promotionId)}?account_id=${entry.accountId}&promotion_type=${entry.promotionType}&item_status=started`}
           className="text-[10px] text-primary hover:underline text-center"
         >
           Ver campanha
@@ -669,9 +734,12 @@ export default function Promotions() {
   const [bulkDiscountOpen, setBulkDiscountOpen] = useState(false);
   const [bulkPending, setBulkPending] = useState(false);
   const [bulkProgress, setBulkProgress] = useState<{ done: number; total: number } | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<PromotionInboxEntry | null>(null);
+  const [removePending, setRemovePending] = useState(false);
 
   const queryClient = useQueryClient();
   const { toast } = useToast();
+  const removePromotion = useRemovePromotionItem();
 
   const { data: accountsData } = useListAccounts();
   const accounts = accountsData?.data ?? [];
@@ -857,7 +925,7 @@ export default function Promotions() {
     {
       query: {
         queryKey: getListPromotionsQueryKey(runningPromoParams),
-        enabled: needsParticipatingLookup || (showActiveLowMargin && !campaignFilter),
+        enabled: needsParticipatingLookup,
       },
     },
   );
@@ -879,6 +947,37 @@ export default function Promotions() {
     },
   );
   const participatingCampaigns = needsParticipatingLookup ? (runningPromosData?.data ?? []) : [];
+  const runningCampaignsQuery = useQuery({
+    queryKey: ["promotions", "running-campaigns", accountFilter ?? "all", refreshing],
+    enabled: showActiveLowMargin && !campaignFilter,
+    queryFn: async () => {
+      const rows: Promotion[] = [];
+      const seen = new Set<string>();
+      for (const status of ["started", "pending"] as const) {
+        let pageNum = 1;
+        let totalPages = 1;
+        do {
+          const res = await listPromotions({
+            account_id: accountFilter,
+            status,
+            page: pageNum,
+            limit: 100,
+            refresh: refreshing && pageNum === 1 && status === "started",
+          });
+          for (const promo of res.data ?? []) {
+            if (!isCampaignStillRunning(promo)) continue;
+            const key = `${promo.accountId}:${promo.id}:${promo.type}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            rows.push(promo);
+          }
+          totalPages = res.pagination?.totalPages ?? 1;
+          pageNum += 1;
+        } while (pageNum <= totalPages && pageNum <= 20);
+      }
+      return rows;
+    },
+  });
   const activeLowMarginCampaigns = useMemo(() => {
     if (!showActiveLowMargin) return [] as ActiveCampaignRef[];
     if (campaignFilter) {
@@ -895,7 +994,7 @@ export default function Promotions() {
         },
       ];
     }
-    return (runningPromosData?.data ?? []).map((promo) => ({
+    return (runningCampaignsQuery.data ?? []).map((promo) => ({
       id: promo.id,
       type: promo.type,
       typeLabel: promo.typeLabel,
@@ -904,7 +1003,7 @@ export default function Promotions() {
       accountNickname: promo.accountNickname,
       deadlineDate: promo.deadlineDate,
     }));
-  }, [showActiveLowMargin, campaignFilter, selectedCampaignMeta, runningPromosData?.data]);
+  }, [showActiveLowMargin, campaignFilter, selectedCampaignMeta, runningCampaignsQuery.data]);
   const activeLowMarginItemQueries = useQueries({
     queries: activeLowMarginCampaigns.map((promo) => ({
       queryKey: [
@@ -917,22 +1016,34 @@ export default function Promotions() {
       ],
       queryFn: async () => {
         const data: PromotionItem[] = [];
-        let pageNum = 1;
-        let totalPages = 1;
-        do {
-          const res = await listPromotionItems(promo.id, {
-            account_id: promo.accountId,
-            promotion_type: promo.type,
-            status: "started",
-            search: skuQuery || undefined,
-            page: pageNum,
-            limit: 200,
-            refresh: refreshing && pageNum === 1,
-          });
-          data.push(...(res.data ?? []));
-          totalPages = res.pagination?.totalPages ?? 1;
-          pageNum += 1;
-        } while (pageNum <= totalPages && pageNum <= 20);
+        const seen = new Set<string>();
+        for (const status of ["started", "pending"] as const) {
+          let pageNum = 1;
+          let totalPages = 1;
+          do {
+            let res;
+            try {
+              res = await listPromotionItems(promo.id, {
+                account_id: promo.accountId,
+                promotion_type: promo.type,
+                status,
+                search: skuQuery || undefined,
+                page: pageNum,
+                limit: 200,
+                refresh: refreshing && pageNum === 1 && status === "started",
+              });
+            } catch {
+              break;
+            }
+            for (const item of res.data ?? []) {
+              if (seen.has(item.itemId)) continue;
+              seen.add(item.itemId);
+              data.push(item);
+            }
+            totalPages = res.pagination?.totalPages ?? 1;
+            pageNum += 1;
+          } while (pageNum <= totalPages && pageNum <= 30);
+        }
         return data;
       },
       enabled: showActiveLowMargin && !!promo.id && !!promo.accountId && !!promo.type,
@@ -940,14 +1051,15 @@ export default function Promotions() {
   });
   const activeLowMarginLoading =
     showActiveLowMargin &&
-    ((!campaignFilter && runningPromosLoading) ||
+    ((!campaignFilter && runningCampaignsQuery.isLoading) ||
       (!!campaignFilter && campaignsDropdownLoading && !selectedCampaignMeta) ||
       activeLowMarginItemQueries.some((query) => query.isLoading));
   const activeLowMarginError =
     showActiveLowMargin &&
     !activeLowMarginLoading &&
-    activeLowMarginItemQueries.length > 0 &&
-    activeLowMarginItemQueries.every((query) => query.isError);
+    ((!campaignFilter && runningCampaignsQuery.isError && activeLowMarginCampaigns.length === 0) ||
+      (activeLowMarginItemQueries.length > 0 &&
+        activeLowMarginItemQueries.every((query) => query.isError)));
   const activeLowMarginEntries = useMemo(() => {
     if (!showActiveLowMargin) return [] as PromotionInboxEntry[];
     const q = skuQuery.toLowerCase();
@@ -962,7 +1074,7 @@ export default function Promotions() {
         rows.push(startedItemToInboxEntry(item, promo));
       }
     });
-    rows.sort((a, b) => (entryNetProfitPercent(a) ?? 0) - (entryNetProfitPercent(b) ?? 0));
+    rows.sort((a, b) => (entryAlertPercent(a) ?? 0) - (entryAlertPercent(b) ?? 0));
     return rows;
   }, [showActiveLowMargin, skuQuery, activeLowMarginCampaigns, activeLowMarginItemQueries]);
   const activeLowMarginPageCount =
@@ -1731,6 +1843,7 @@ export default function Promotions() {
                     <ActiveLowMarginCard
                       key={`${entry.promotionId}-${entry.itemId}`}
                       entry={withLogistics}
+                      onLeave={() => setRemoveTarget(withLogistics)}
                     />
                   );
                 })}
@@ -2065,6 +2178,56 @@ export default function Promotions() {
           </>
         )}
       </div>
+
+      <AlertDialog open={!!removeTarget} onOpenChange={(open) => !open && !removePending && setRemoveTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Sair da promoção?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {removeTarget?.title ?? removeTarget?.itemId} deixa de participar de{" "}
+              {removeTarget?.promotionName ?? removeTarget?.promotionTypeLabel ?? "esta campanha"}. O
+              desconto ativado deixa de valer no Mercado Livre.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={removePending}>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              disabled={removePending}
+              onClick={(event) => {
+                event.preventDefault();
+                const entry = removeTarget;
+                if (!entry) return;
+                setRemovePending(true);
+                void removePromotion
+                  .mutateAsync({
+                    promotionId: entry.promotionId,
+                    itemId: entry.itemId,
+                    params: {
+                      account_id: entry.accountId,
+                      promotion_type: entry.promotionType,
+                    },
+                  })
+                  .then(async () => {
+                    toast({ title: "Anúncio saiu da promoção" });
+                    setRemoveTarget(null);
+                    await queryClient.invalidateQueries({ queryKey: ["promotion-active-low-margin"] });
+                  })
+                  .catch((err: unknown) => {
+                    toast({
+                      title: "Não foi possível sair da promoção",
+                      description: bulkActivateErrorMessage(err),
+                      variant: "destructive",
+                    });
+                  })
+                  .finally(() => setRemovePending(false));
+              }}
+            >
+              {removePending ? "Saindo…" : "Sair da promoção"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {activateTarget && (
         <ActivatePromotionDialog
