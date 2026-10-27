@@ -3141,6 +3141,7 @@ export const RemovePromotionItemParams = zod.object({
 export const RemovePromotionItemQueryParams = zod.object({
   account_id: zod.coerce.string(),
   promotion_type: zod.coerce.string(),
+  offer_id: zod.string().nullish(),
 });
 
 export const RemovePromotionItemResponse = zod.record(

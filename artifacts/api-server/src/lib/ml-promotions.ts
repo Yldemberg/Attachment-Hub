@@ -199,6 +199,8 @@ export type MlItemPromotionContext = {
   stock?: MlPromotionItemStock;
   start_date?: string | null;
   end_date?: string | null;
+  /** Identificador da oferta quando o ML manda o campo explícito. */
+  offer_id?: string | null;
   ref_id?: string | null;
   meli_percentage?: number | null;
   seller_percentage?: number | null;
@@ -383,12 +385,15 @@ export async function fetchMlItemPromotions(
   itemId: string,
 ): Promise<MlItemPromotionContext[]> {
   const path = `/seller-promotions/items/${encodeURIComponent(itemId)}?app_version=v2`;
-  const res = await ml.get<MlItemPromotionContext[] | { results?: MlItemPromotionContext[] }>(
-    accountId,
-    path,
-  );
+  const res = await ml.get<
+    MlItemPromotionContext[] | MlItemPromotionContext | { results?: MlItemPromotionContext[] }
+  >(accountId, path);
   if (Array.isArray(res)) return res;
-  return res.results ?? [];
+  if (res && typeof res === "object" && Array.isArray(res.results)) return res.results;
+  if (res && typeof res === "object" && ("type" in res || "ref_id" in res || "offer_id" in res)) {
+    return [res];
+  }
+  return [];
 }
 
 export function mergePromotionItemWithContext(
@@ -423,7 +428,7 @@ export function mergePromotionItemWithContext(
     price: participating
       ? (deal ?? (item.price != null && item.price > 0 ? item.price : context.price))
       : (item.price ?? context.price),
-    offer_id: item.offer_id ?? context.ref_id ?? null,
+    offer_id: preferPromotionOfferId(item.offer_id, context.offer_id, context.ref_id) ?? null,
     meli_percentage: context.meli_percentage ?? item.meli_percentage,
     seller_percentage: context.seller_percentage ?? item.seller_percentage,
     boosted_offer: context.boosted_offer ?? item.boosted_offer,
@@ -828,9 +833,27 @@ export const PROMOTION_TYPES_REQUIRING_OFFER_ID = new Set([
   "BANK",
 ]);
 
+export function normalizePromotionOfferId(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const id = value.trim();
+  if (!id || id === "null") return undefined;
+  return id;
+}
+
+/** O DELETE do ML só aceita o id da oferta ativa (OFFER-…). CANDIDATE-… é recusado como se faltasse o id. */
+export function isDeletablePromotionOfferId(value: string): boolean {
+  return value.startsWith("OFFER-");
+}
+
+export function preferPromotionOfferId(...values: unknown[]): string | undefined {
+  const ids = values
+    .map((value) => normalizePromotionOfferId(value))
+    .filter((value): value is string => value != null);
+  return ids.find(isDeletablePromotionOfferId) ?? ids[0];
+}
+
 export function resolveOfferIdFromMlItem(item: Pick<MlPromotionItem, "offer_id">): string | undefined {
-  const id = item.offer_id?.trim();
-  return id ? id : undefined;
+  return normalizePromotionOfferId(item.offer_id);
 }
 
 export function findPromotionItemContext(
@@ -850,6 +873,35 @@ export function findPromotionItemContext(
   );
 }
 
+function collectContextOfferIds(
+  contexts: MlItemPromotionContext[],
+  promotionId: string,
+  promotionType: string,
+): string[] {
+  const sameType = contexts.filter((context) => !context.type || context.type === promotionType);
+  const ranked = [
+    ...sameType.filter(
+      (context) =>
+        context.id === promotionId &&
+        (context.status === "started" || context.status === "pending" || context.status === "sync_requested"),
+    ),
+    ...sameType.filter(
+      (context) =>
+        context.status === "started" || context.status === "pending" || context.status === "sync_requested",
+    ),
+    ...sameType.filter((context) => context.id === promotionId),
+    ...sameType,
+  ];
+  const ids: string[] = [];
+  for (const context of ranked) {
+    const offerId = normalizePromotionOfferId(context.offer_id);
+    const refId = normalizePromotionOfferId(context.ref_id);
+    if (offerId) ids.push(offerId);
+    if (refId) ids.push(refId);
+  }
+  return ids;
+}
+
 export async function resolvePromotionOfferId(
   accountId: string,
   itemId: string,
@@ -857,33 +909,41 @@ export async function resolvePromotionOfferId(
   promotionType: string,
   seed?: MlPromotionItem | null,
 ): Promise<string | undefined> {
-  if (seed) {
-    const fromSeed = resolveOfferIdFromMlItem(seed);
-    if (fromSeed) return fromSeed;
-  }
+  const found: string[] = [];
+  const fromSeed = seed ? resolveOfferIdFromMlItem(seed) : undefined;
+  if (fromSeed) found.push(fromSeed);
 
-  try {
-    const [items, contexts] = await Promise.all([
-      listPromotionItems(accountId, promotionId, promotionType, {
+  const [itemsResult, contextsResult] = await Promise.allSettled([
+    (async () => {
+      const started = await listPromotionItems(accountId, promotionId, promotionType, {
         itemId,
+        status: "started",
         bypassCache: true,
-      }),
-      fetchMlItemPromotions(accountId, itemId),
-    ]);
-    const ctx = findPromotionItemContext(contexts, promotionId, promotionType);
-    const fromList = items.find((x) => x.id === itemId);
-    if (fromList) {
-      const merged = mergePromotionItemWithContext(fromList, ctx);
-      const fromMerged = resolveOfferIdFromMlItem(merged);
-      if (fromMerged) return fromMerged;
+      });
+      if (started.some((item) => item.id === itemId && resolveOfferIdFromMlItem(item))) return started;
+      const pending = await listPromotionItems(accountId, promotionId, promotionType, {
+        itemId,
+        status: "pending",
+        bypassCache: true,
+      });
+      return [...started, ...pending];
+    })(),
+    fetchMlItemPromotions(accountId, itemId),
+  ]);
+
+  if (itemsResult.status === "fulfilled") {
+    for (const item of itemsResult.value) {
+      if (item.id !== itemId) continue;
+      const offerId = resolveOfferIdFromMlItem(item);
+      if (offerId) found.push(offerId);
     }
-    const refId = ctx?.ref_id?.trim();
-    if (refId) return refId;
-  } catch {
-    // optional
   }
 
-  return undefined;
+  if (contextsResult.status === "fulfilled") {
+    found.push(...collectContextOfferIds(contextsResult.value, promotionId, promotionType));
+  }
+
+  return found.find(isDeletablePromotionOfferId) ?? found.find((id) => !id.startsWith("CANDIDATE-"));
 }
 
 export function invalidatePromotionsCache(accountId?: string): void {
@@ -2185,12 +2245,33 @@ export async function deletePromotionItem(
   itemId: string,
   promotionId: string,
   promotionType: string,
+  offerId?: string | null,
 ): Promise<unknown> {
+  let resolvedOfferId = normalizePromotionOfferId(offerId);
+  if (resolvedOfferId?.startsWith("CANDIDATE-")) resolvedOfferId = undefined;
+  const requiresOfferId = PROMOTION_TYPES_REQUIRING_OFFER_ID.has(promotionType);
+
+  if (requiresOfferId && !isDeletablePromotionOfferId(resolvedOfferId ?? "")) {
+    const lookedUp = await resolvePromotionOfferId(
+      accountId,
+      itemId,
+      promotionId,
+      promotionType,
+    );
+    if (lookedUp) resolvedOfferId = lookedUp;
+  }
+
+  if (requiresOfferId && !resolvedOfferId) {
+    throw new Error("OFFER_ID_REQUIRED");
+  }
+
   const params = new URLSearchParams({
     promotion_type: promotionType,
     promotion_id: promotionId,
     app_version: "v2",
   });
+  if (resolvedOfferId) params.set("offer_id", resolvedOfferId);
+
   const path = `/seller-promotions/items/${encodeURIComponent(itemId)}?${params.toString()}`;
   const result = await ml.delete(accountId, path);
   invalidatePromotionsCache(accountId);

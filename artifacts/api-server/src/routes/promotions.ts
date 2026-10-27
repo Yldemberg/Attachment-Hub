@@ -25,6 +25,7 @@ import {
   resolveFeeSubsidyAmount,
   normalizeNetProceeds,
   resolveOfferIdFromMlItem,
+  isDeletablePromotionOfferId,
   findPromotionItemContext,
   matchesPromotionStatusFilter,
   isPromotionItemCandidate,
@@ -405,7 +406,10 @@ router.get("/promotions/:promotionId/items", ...auth, async (req, res) => {
     );
 
     let enriched = await enrichItemsWithProducts(acc.id, items);
-    const missingOfferId = enriched.filter((row) => !resolveOfferIdFromMlItem(row));
+    const missingOfferId = enriched.filter((row) => {
+      const offerId = resolveOfferIdFromMlItem(row);
+      return !offerId || !isDeletablePromotionOfferId(offerId);
+    });
     if (missingOfferId.length > 0) {
       const chunkSize = 5;
       for (let i = 0; i < missingOfferId.length; i += chunkSize) {
@@ -677,7 +681,7 @@ router.delete("/promotions/:promotionId/items/:itemId", ...auth, async (req, res
   try {
     const promotionId = paramString(req.params.promotionId);
     const itemId = paramString(req.params.itemId);
-    const { account_id, promotion_type } = req.query as Record<string, string>;
+    const { account_id, promotion_type, offer_id } = req.query as Record<string, string>;
 
     if (!account_id || !promotion_type) {
       res.status(400).json({ error: "account_id e promotion_type são obrigatórios" });
@@ -690,7 +694,13 @@ router.delete("/promotions/:promotionId/items/:itemId", ...auth, async (req, res
       return;
     }
 
-    const result = await deletePromotionItem(account_id, itemId, promotionId, promotion_type);
+    const result = await deletePromotionItem(
+      account_id,
+      itemId,
+      promotionId,
+      promotion_type,
+      offer_id,
+    );
     res.json(result);
   } catch (err) {
     res.status(400).json({ error: mapMlPromotionError(err) });

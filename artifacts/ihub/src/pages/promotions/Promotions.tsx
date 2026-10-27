@@ -2206,6 +2206,7 @@ export default function Promotions() {
                     params: {
                       account_id: entry.accountId,
                       promotion_type: entry.promotionType,
+                      ...(entry.offerId ? { offer_id: entry.offerId } : {}),
                     },
                   })
                   .then(async () => {

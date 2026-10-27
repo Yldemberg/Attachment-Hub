@@ -9,4 +9,6 @@
 export type RemovePromotionItemParams = {
   account_id: string;
   promotion_type: string;
+  /** Identificador da oferta. Obrigatório no Mercado Livre para campanha automática e tipos equivalentes. */
+  offer_id?: string | null;
 };

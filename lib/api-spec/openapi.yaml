@@ -2552,6 +2552,13 @@ paths:
           required: true
           schema:
             type: string
+        - name: offer_id
+          in: query
+          required: false
+          schema:
+            type: string
+            nullable: true
+          description: Identificador da oferta. Obrigatório no Mercado Livre para SMART, PRICE_MATCHING e tipos equivalentes.
       responses:
         "200":
           description: Item removed
