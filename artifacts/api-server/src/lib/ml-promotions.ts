@@ -1,4 +1,5 @@
 import { ml } from "./mercadolivre";
+import { logger } from "./logger";
 import { getDb } from "./db";
 import { productsTable, inventorySkuFinancialsTable, accountsTable } from "@workspace/db/schema";
 import { eq, and, inArray } from "drizzle-orm";
@@ -827,8 +828,10 @@ export type ActivatePromotionItemBody = {
 
 export const PROMOTION_TYPES_REQUIRING_OFFER_ID = new Set([
   "SMART",
+  "SMART_LIGHTNING",
   "PRE_NEGOTIATED",
   "PRICE_MATCHING",
+  "PRICE_MATCHING_MELI_ALL",
   "UNHEALTHY_STOCK",
   "BANK",
 ]);
@@ -845,10 +848,45 @@ export function isDeletablePromotionOfferId(value: string): boolean {
   return value.startsWith("OFFER-");
 }
 
+/** No ML, a oferta ativa repete o sufixo do candidato: CANDIDATE-MLB1-99 vira OFFER-MLB1-99. */
+export function candidateIdToOfferId(value: string): string | undefined {
+  if (!value.startsWith("CANDIDATE-")) return undefined;
+  const offerId = `OFFER-${value.slice("CANDIDATE-".length)}`;
+  return isDeletablePromotionOfferId(offerId) ? offerId : undefined;
+}
+
+export function collectOfferIdsDeep(value: unknown, depth = 0): string[] {
+  if (depth > 4 || value == null) return [];
+  if (typeof value === "string") {
+    const direct = normalizePromotionOfferId(value);
+    const matches = value.match(/\b(?:OFFER|CANDIDATE)-[A-Z]{3}\d+-\d+\b/g) ?? [];
+    return [direct, ...matches].filter((id): id is string => {
+      const normalized = normalizePromotionOfferId(id);
+      return normalized != null && (normalized.startsWith("OFFER-") || normalized.startsWith("CANDIDATE-"));
+    }).map((id) => normalizePromotionOfferId(id)!);
+  }
+  if (Array.isArray(value)) return value.flatMap((entry) => collectOfferIdsDeep(entry, depth + 1));
+  if (typeof value === "object") {
+    return Object.values(value).flatMap((entry) => collectOfferIdsDeep(entry, depth + 1));
+  }
+  return [];
+}
+
+/** Ordem de tentativa no DELETE: oferta ativa, gêmea do candidato e qualquer outro id. */
+export function offerIdsForDeletion(ids: Iterable<string>): string[] {
+  const unique = [...new Set([...ids].map((id) => normalizePromotionOfferId(id)).filter((id): id is string => id != null))];
+  const offers = unique.filter(isDeletablePromotionOfferId);
+  const twins = unique
+    .map(candidateIdToOfferId)
+    .filter((id): id is string => id != null);
+  const others = unique.filter((id) => !id.startsWith("OFFER-") && !id.startsWith("CANDIDATE-"));
+  return [...new Set([...offers, ...twins, ...others])];
+}
+
 export function preferPromotionOfferId(...values: unknown[]): string | undefined {
   const ids = values
-    .map((value) => normalizePromotionOfferId(value))
-    .filter((value): value is string => value != null);
+    .flatMap((value) => collectOfferIdsDeep(value))
+    .filter((id, index, all) => all.indexOf(id) === index);
   return ids.find(isDeletablePromotionOfferId) ?? ids[0];
 }
 
@@ -873,33 +911,36 @@ export function findPromotionItemContext(
   );
 }
 
+const PARTICIPATING_CONTEXT_STATUSES = new Set([
+  "started",
+  "pending",
+  "sync_requested",
+  "active",
+  "programmed",
+]);
+
+function contextStatus(context: MlItemPromotionContext): string {
+  const status = context.status;
+  if (typeof status === "string") return status.toLowerCase();
+  return "";
+}
+
 function collectContextOfferIds(
   contexts: MlItemPromotionContext[],
   promotionId: string,
   promotionType: string,
 ): string[] {
   const sameType = contexts.filter((context) => !context.type || context.type === promotionType);
+  const participating = (context: MlItemPromotionContext) =>
+    PARTICIPATING_CONTEXT_STATUSES.has(contextStatus(context));
   const ranked = [
-    ...sameType.filter(
-      (context) =>
-        context.id === promotionId &&
-        (context.status === "started" || context.status === "pending" || context.status === "sync_requested"),
-    ),
-    ...sameType.filter(
-      (context) =>
-        context.status === "started" || context.status === "pending" || context.status === "sync_requested",
-    ),
+    ...sameType.filter((context) => context.id === promotionId && participating(context)),
+    ...sameType.filter(participating),
     ...sameType.filter((context) => context.id === promotionId),
     ...sameType,
+    ...contexts,
   ];
-  const ids: string[] = [];
-  for (const context of ranked) {
-    const offerId = normalizePromotionOfferId(context.offer_id);
-    const refId = normalizePromotionOfferId(context.ref_id);
-    if (offerId) ids.push(offerId);
-    if (refId) ids.push(refId);
-  }
-  return ids;
+  return ranked.flatMap((context) => collectOfferIdsDeep(context));
 }
 
 export async function resolvePromotionOfferId(
@@ -913,29 +954,29 @@ export async function resolvePromotionOfferId(
   const fromSeed = seed ? resolveOfferIdFromMlItem(seed) : undefined;
   if (fromSeed) found.push(fromSeed);
 
-  const [itemsResult, contextsResult] = await Promise.allSettled([
-    (async () => {
-      const started = await listPromotionItems(accountId, promotionId, promotionType, {
-        itemId,
-        status: "started",
-        bypassCache: true,
-      });
-      if (started.some((item) => item.id === itemId && resolveOfferIdFromMlItem(item))) return started;
-      const pending = await listPromotionItems(accountId, promotionId, promotionType, {
-        itemId,
-        status: "pending",
-        bypassCache: true,
-      });
-      return [...started, ...pending];
-    })(),
+  const [startedResult, pendingResult, anyResult, contextsResult] = await Promise.allSettled([
+    listPromotionItems(accountId, promotionId, promotionType, {
+      itemId,
+      status: "started",
+      bypassCache: true,
+    }),
+    listPromotionItems(accountId, promotionId, promotionType, {
+      itemId,
+      status: "pending",
+      bypassCache: true,
+    }),
+    listPromotionItems(accountId, promotionId, promotionType, {
+      itemId,
+      bypassCache: true,
+    }),
     fetchMlItemPromotions(accountId, itemId),
   ]);
 
-  if (itemsResult.status === "fulfilled") {
-    for (const item of itemsResult.value) {
-      if (item.id !== itemId) continue;
-      const offerId = resolveOfferIdFromMlItem(item);
-      if (offerId) found.push(offerId);
+  for (const result of [startedResult, pendingResult, anyResult]) {
+    if (result.status !== "fulfilled") continue;
+    for (const item of result.value) {
+      if (item.id && item.id !== itemId) continue;
+      found.push(...collectOfferIdsDeep(item));
     }
   }
 
@@ -944,6 +985,68 @@ export async function resolvePromotionOfferId(
   }
 
   return found.find(isDeletablePromotionOfferId) ?? found.find((id) => !id.startsWith("CANDIDATE-"));
+}
+
+async function resolvePromotionOfferIdsForDeletion(
+  accountId: string,
+  itemId: string,
+  promotionId: string,
+  promotionType: string,
+  hintedOfferId?: string | null,
+): Promise<string[]> {
+  const found = collectOfferIdsDeep(hintedOfferId);
+  const [startedResult, pendingResult, anyResult, contextsResult] = await Promise.allSettled([
+    listPromotionItems(accountId, promotionId, promotionType, {
+      itemId,
+      status: "started",
+      bypassCache: true,
+    }),
+    listPromotionItems(accountId, promotionId, promotionType, {
+      itemId,
+      status: "pending",
+      bypassCache: true,
+    }),
+    listPromotionItems(accountId, promotionId, promotionType, {
+      itemId,
+      bypassCache: true,
+    }),
+    fetchMlItemPromotions(accountId, itemId),
+  ]);
+
+  for (const result of [startedResult, pendingResult, anyResult]) {
+    if (result.status !== "fulfilled") continue;
+    for (const item of result.value) {
+      if (item.id && item.id !== itemId) continue;
+      found.push(...collectOfferIdsDeep(item));
+    }
+  }
+  if (contextsResult.status === "fulfilled") {
+    found.push(...collectContextOfferIds(contextsResult.value, promotionId, promotionType));
+  }
+
+  if (!offerIdsForDeletion(found).some(isDeletablePromotionOfferId)) {
+    try {
+      const started = await listAllPromotionItems(accountId, promotionId, promotionType, {
+        status: "started",
+        bypassCache: true,
+      });
+      const match = started.find((item) => item.id === itemId);
+      if (match) found.push(...collectOfferIdsDeep(match));
+    } catch {
+      // a lista filtrada por item já foi tentada
+    }
+  }
+
+  return offerIdsForDeletion(found);
+}
+
+function mlErrorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function isRetryableOfferIdError(err: unknown): boolean {
+  const text = mlErrorText(err);
+  return /offer id is required|offer_id is required|invalid offer|offer not found|does not exist/i.test(text);
 }
 
 export function invalidatePromotionsCache(accountId?: string): void {
@@ -2247,35 +2350,70 @@ export async function deletePromotionItem(
   promotionType: string,
   offerId?: string | null,
 ): Promise<unknown> {
-  let resolvedOfferId = normalizePromotionOfferId(offerId);
-  if (resolvedOfferId?.startsWith("CANDIDATE-")) resolvedOfferId = undefined;
   const requiresOfferId = PROMOTION_TYPES_REQUIRING_OFFER_ID.has(promotionType);
+  let attempts = requiresOfferId
+    ? await resolvePromotionOfferIdsForDeletion(
+        accountId,
+        itemId,
+        promotionId,
+        promotionType,
+        offerId,
+      )
+    : offerIdsForDeletion(collectOfferIdsDeep(offerId));
 
-  if (requiresOfferId && !isDeletablePromotionOfferId(resolvedOfferId ?? "")) {
-    const lookedUp = await resolvePromotionOfferId(
-      accountId,
-      itemId,
-      promotionId,
-      promotionType,
-    );
-    if (lookedUp) resolvedOfferId = lookedUp;
+  const tryDelete = (resolvedOfferId?: string) => {
+    const params = new URLSearchParams({
+      promotion_type: promotionType,
+      promotion_id: promotionId,
+      app_version: "v2",
+    });
+    if (resolvedOfferId) params.set("offer_id", resolvedOfferId);
+    const path = `/seller-promotions/items/${encodeURIComponent(itemId)}?${params.toString()}`;
+    return ml.delete(accountId, path);
+  };
+
+  if (!requiresOfferId) {
+    try {
+      const result = await tryDelete(attempts.find(isDeletablePromotionOfferId));
+      invalidatePromotionsCache(accountId);
+      return result;
+    } catch (err) {
+      if (!isRetryableOfferIdError(err)) throw err;
+      attempts = await resolvePromotionOfferIdsForDeletion(
+        accountId,
+        itemId,
+        promotionId,
+        promotionType,
+        offerId,
+      );
+    }
   }
 
-  if (requiresOfferId && !resolvedOfferId) {
+  if (attempts.length === 0) {
+    logger.warn(
+      { itemId, promotionId, promotionType },
+      "Saída da promoção sem offer_id no Mercado Livre",
+    );
     throw new Error("OFFER_ID_REQUIRED");
   }
 
-  const params = new URLSearchParams({
-    promotion_type: promotionType,
-    promotion_id: promotionId,
-    app_version: "v2",
-  });
-  if (resolvedOfferId) params.set("offer_id", resolvedOfferId);
+  let lastError: unknown;
+  for (const resolvedOfferId of attempts) {
+    try {
+      const result = await tryDelete(resolvedOfferId);
+      invalidatePromotionsCache(accountId);
+      return result;
+    } catch (err) {
+      lastError = err;
+      if (!isRetryableOfferIdError(err)) throw err;
+    }
+  }
 
-  const path = `/seller-promotions/items/${encodeURIComponent(itemId)}?${params.toString()}`;
-  const result = await ml.delete(accountId, path);
-  invalidatePromotionsCache(accountId);
-  return result;
+  logger.warn(
+    { itemId, promotionId, promotionType, attempts, error: mlErrorText(lastError) },
+    "Mercado Livre recusou os offer_id da saída da promoção",
+  );
+  throw lastError instanceof Error ? lastError : new Error("OFFER_ID_REQUIRED");
 }
 
 export async function bulkActivatePromotionItems(
