@@ -1090,6 +1090,21 @@ export interface PriceDiscountCandidatesRequest {
   items: PriceDiscountCandidateItem[];
 }
 
+export interface LivePromotionOffer {
+  promotionId: string;
+  promotionType: string;
+  promotionTypeLabel?: string | null;
+  promotionName?: string | null;
+  accountId: string;
+  accountNickname?: string | null;
+  deadlineDate?: string | null;
+  item: PromotionItem;
+}
+
+export interface LivePromotionOffersResponse {
+  data: LivePromotionOffer[];
+}
+
 export interface PriceDiscountCandidatesResponse {
   /** MLB que estão candidatos a desconto por porcentagem */
   itemIds: string[];
@@ -2164,6 +2179,12 @@ export type ListPromotionsParams = {
 
 export type CreatePriceDiscount200 = { [key: string]: unknown };
 
+export type ListLivePromotionOffersParams = {
+  account_id?: string;
+  search?: string;
+  refresh?: boolean;
+};
+
 export type GetPromotionParams = {
   account_id: string;
   promotion_type: string;
@@ -2193,7 +2214,9 @@ export type UpdatePromotionItem200 = { [key: string]: unknown };
 export type RemovePromotionItemParams = {
   account_id: string;
   promotion_type: string;
-  /** Identificador da oferta. Obrigatório no Mercado Livre para campanha automática e tipos equivalentes. */
+  /**
+   * Identificador da oferta. Obrigatório no Mercado Livre para SMART, PRICE_MATCHING e tipos equivalentes.
+   */
   offer_id?: string | null;
 };
 

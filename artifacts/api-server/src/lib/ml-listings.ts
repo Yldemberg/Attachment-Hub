@@ -11,9 +11,11 @@ import {
   getMlEffectiveLogisticType,
   getMlFamilyMeta,
   getMlOriginalListPrice,
+  getMlSellerSkuFromAttributes,
   itemIsMlFull,
 } from "./mercadolivre";
 import { logger } from "./logger";
+import { lookupGovernedSkuQuantity } from "./sku-mandate";
 
 const ML_BASE_URL = "https://api.mercadolibre.com";
 const MLB_SITE_ID = "MLB";
@@ -897,6 +899,41 @@ function buildCreateItemPayload(
   return payload;
 }
 
+async function applyGovernedStockToCreateInput(
+  accountId: string,
+  input: CreateMlListingInput,
+): Promise<CreateMlListingInput> {
+  const db = getDb();
+  const [account] = await db
+    .select({ userId: accountsTable.userId })
+    .from(accountsTable)
+    .where(eq(accountsTable.id, accountId))
+    .limit(1);
+  if (!account) return input;
+
+  const next: CreateMlListingInput = { ...input };
+  const hasVariations = Array.isArray(input.variations) && input.variations.length > 0;
+  if (!hasVariations) {
+    const itemSku = getMlSellerSkuFromAttributes(input.attributes);
+    if (itemSku) {
+      const qty = await lookupGovernedSkuQuantity(account.userId, itemSku);
+      if (qty != null) next.availableQuantity = qty;
+    }
+    return next;
+  }
+
+  next.variations = await Promise.all(
+    input.variations!.map(async (variation) => {
+      const variationSku = getMlSellerSkuFromAttributes(variation.attribute_combinations);
+      if (!variationSku) return variation;
+      const qty = await lookupGovernedSkuQuantity(account.userId, variationSku);
+      if (qty == null) return variation;
+      return { ...variation, available_quantity: qty };
+    }),
+  );
+  return next;
+}
+
 export async function createMlItem(accountId: string, input: CreateMlListingInput): Promise<MlItem> {
   if (!input.title.trim()) throw new MlListingError("Informe o título do anúncio.", "MISSING_TITLE");
   if (!input.categoryId) throw new MlListingError("Selecione uma categoria.", "MISSING_CATEGORY");
@@ -923,10 +960,10 @@ export async function createMlItem(accountId: string, input: CreateMlListingInpu
       input.attributes ?? [],
       { hasVariations, variations: input.variations },
     );
-    let workingInput: CreateMlListingInput = {
+    let workingInput: CreateMlListingInput = await applyGovernedStockToCreateInput(accountId, {
       ...input,
       attributes: sanitizedAttributes,
-    };
+    });
 
     const postItem = async (data: CreateMlListingInput) => {
       const payload = buildCreateItemPayload(data, isUpSeller);

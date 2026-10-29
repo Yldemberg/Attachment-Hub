@@ -10,6 +10,7 @@ import {
   listPromotionInbox,
   listPromotionItems,
   listPriceDiscountCandidates,
+  listLivePromotionOffers,
   getListPromotionInboxQueryKey,
   getListPromotionsQueryKey,
   getGetPromotionsSummaryQueryKey,
@@ -166,7 +167,7 @@ function profitBandPhrase(band: Exclude<ProfitBand, "all">): string {
     : `lucro líquido abaixo de ${NET_PROFIT_THRESHOLD}%`;
 }
 
-const PARTICIPATING_ITEM_STATUSES = new Set(["started", "pending", "sync_requested"]);
+const PARTICIPATING_ITEM_STATUSES = new Set(["started", "pending", "sync_requested", "active"]);
 
 function activeDealPrice(item: PromotionItem): number | null {
   const original = item.originalPrice;
@@ -213,9 +214,17 @@ function isActiveLowMargin(item: PromotionItem): boolean {
 
 function isCampaignStillRunning(promo: Promotion): boolean {
   if (promo.status !== "started" && promo.status !== "pending") return false;
+  // O desconto por porcentagem vale pela data de cada anúncio. A campanha-mãe
+  // às vezes chega com finish_date vencido enquanto a oferta segue ativa no ML.
+  if (promo.type === MANUAL_DISCOUNT_TYPE) return true;
   if (!promo.finishDate) return true;
   const end = new Date(promo.finishDate).getTime();
   return Number.isNaN(end) || end >= Date.now();
+}
+
+function lowMarginRowKey(entry: PromotionInboxEntry): string {
+  const price = Math.round((entry.suggestedDiscountedPrice ?? 0) * 100);
+  return `${entry.itemId}:${entry.promotionType}:${price}`;
 }
 
 function entryTakeHomePercent(entry: PromotionInboxEntry): number | null {
@@ -1049,11 +1058,24 @@ export default function Promotions() {
       enabled: showActiveLowMargin && !!promo.id && !!promo.accountId && !!promo.type,
     })),
   });
+  const liveOffersQuery = useQuery({
+    queryKey: ["promotions", "live-offers", accountFilter ?? "all", skuQuery, refreshing],
+    enabled:
+      showActiveLowMargin &&
+      (!campaignFilter || campaignFilter.promotionType === MANUAL_DISCOUNT_TYPE),
+    queryFn: () =>
+      listLivePromotionOffers({
+        account_id: accountFilter,
+        search: skuQuery || undefined,
+        refresh: refreshing || undefined,
+      }),
+  });
   const activeLowMarginLoading =
     showActiveLowMargin &&
     ((!campaignFilter && runningCampaignsQuery.isLoading) ||
       (!!campaignFilter && campaignsDropdownLoading && !selectedCampaignMeta) ||
-      activeLowMarginItemQueries.some((query) => query.isLoading));
+      activeLowMarginItemQueries.some((query) => query.isLoading) ||
+      liveOffersQuery.isLoading);
   const activeLowMarginError =
     showActiveLowMargin &&
     !activeLowMarginLoading &&
@@ -1064,19 +1086,60 @@ export default function Promotions() {
     if (!showActiveLowMargin) return [] as PromotionInboxEntry[];
     const q = skuQuery.toLowerCase();
     const rows: PromotionInboxEntry[] = [];
+    const seen = new Set<string>();
+    const push = (entry: PromotionInboxEntry) => {
+      const key = lowMarginRowKey(entry);
+      if (seen.has(key)) return;
+      seen.add(key);
+      rows.push(entry);
+    };
+    const matchesQuery = (title: string | null | undefined, sku: string | null | undefined, itemId: string) => {
+      if (!q) return true;
+      return `${title ?? ""} ${sku ?? ""} ${itemId}`.toLowerCase().includes(q);
+    };
+
+    for (const offer of liveOffersQuery.data?.data ?? []) {
+      if (campaignFilter) {
+        const sameCampaign =
+          offer.promotionId === campaignFilter.promotionId &&
+          offer.promotionType === campaignFilter.promotionType;
+        const percentageDiscount =
+          campaignFilter.promotionType === MANUAL_DISCOUNT_TYPE &&
+          offer.promotionType === MANUAL_DISCOUNT_TYPE;
+        if (!sameCampaign && !percentageDiscount) continue;
+      }
+      if (!isActiveLowMargin(offer.item)) continue;
+      if (!matchesQuery(offer.item.title, offer.item.sku, offer.item.itemId)) continue;
+      push(
+        startedItemToInboxEntry(offer.item, {
+          id: offer.promotionId,
+          type: offer.promotionType,
+          typeLabel: offer.promotionTypeLabel,
+          name: offer.promotionName,
+          accountId: offer.accountId,
+          accountNickname: offer.accountNickname,
+          deadlineDate: offer.deadlineDate,
+        }),
+      );
+    }
+
     activeLowMarginCampaigns.forEach((promo, index) => {
       for (const item of activeLowMarginItemQueries[index]?.data ?? []) {
         if (!isActiveLowMargin(item)) continue;
-        if (q) {
-          const haystack = `${item.title ?? ""} ${item.sku ?? ""} ${item.itemId}`.toLowerCase();
-          if (!haystack.includes(q)) continue;
-        }
-        rows.push(startedItemToInboxEntry(item, promo));
+        if (!matchesQuery(item.title, item.sku, item.itemId)) continue;
+        push(startedItemToInboxEntry(item, promo));
       }
     });
     rows.sort((a, b) => (entryAlertPercent(a) ?? 0) - (entryAlertPercent(b) ?? 0));
     return rows;
-  }, [showActiveLowMargin, skuQuery, activeLowMarginCampaigns, activeLowMarginItemQueries]);
+  }, [
+    showActiveLowMargin,
+    skuQuery,
+    activeLowMarginCampaigns,
+    activeLowMarginItemQueries,
+    liveOffersQuery.data,
+    campaignFilter,
+  ]);
   const activeLowMarginPageCount =
     activeLowMarginEntries.length === 0 ? 0 : Math.ceil(activeLowMarginEntries.length / pageSize);
   const activeLowMarginPageSafe =
@@ -2213,6 +2276,7 @@ export default function Promotions() {
                     toast({ title: "Anúncio saiu da promoção" });
                     setRemoveTarget(null);
                     await queryClient.invalidateQueries({ queryKey: ["promotion-active-low-margin"] });
+                    await queryClient.invalidateQueries({ queryKey: ["promotions", "live-offers"] });
                   })
                   .catch((err: unknown) => {
                     toast({

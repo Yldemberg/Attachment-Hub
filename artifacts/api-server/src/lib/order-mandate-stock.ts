@@ -1,6 +1,6 @@
 import { getDb } from "./db";
 import { accountsTable, ordersTable, productsTable } from "@workspace/db/schema";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { logger } from "./logger";
 import {
   buildMlItemProductRowSnapshot,
@@ -8,12 +8,27 @@ import {
   ml,
   MlItem,
   MlOrder,
+  putMlFullLocalStockForSellerSku,
   putMlItemStockForSellerSku,
+  readMlFullLocalStockQuantity,
   resolveStockPropagationSource,
 } from "./mercadolivre";
 import { patchAmazonListingQuantity } from "./amazon-listings";
-import { isAmazonProductRow, productsMatchSellerSku } from "./product-sku";
-import { recordSkuInventoryMovement } from "./sku-mandate";
+import {
+  isAmazonProductRow,
+  patchVariationJsonQuantity,
+  productHasFullLocalStock,
+  productsMatchSellerSkuIncludingVariations,
+} from "./product-sku";
+import {
+  findSkuMovementForOrder,
+  getSkuMandateQuantity,
+  orderHasSaleMovement,
+  lookupGovernedSkuQuantity,
+  recordSkuInventoryMovement,
+  upsertSkuMandateQuantity,
+  type RecordSkuInventoryMovementParams,
+} from "./sku-mandate";
 
 /**
  * Estados ML tratados como pagamento confirmado (`paid`, `confirmed`, `partially_paid`).
@@ -148,13 +163,29 @@ async function logisticAllowsMandateForOrder(
 export type PropagateStockResult = {
   synced: number;
   skipped: number;
+  results: Array<{ productId: string; mlItemId: string | null; success: boolean; reason: string | null }>;
 };
 
 /**
- * Propaga o estoque `sourceListingStock` para todos os anúncios não-Full do `userId`
- * com o mesmo `effectiveSku`, excluindo opcionalmente o anúncio de origem.
+ * Serializa leitura e escrita do mesmo SKU entre vendas, ajustes e sync.
+ * O lock dura a transação, então cobre as chamadas ao Mercado Livre feitas dentro de `fn`.
+ */
+export async function withSkuStockLock<T>(userId: string, sku: string, fn: () => Promise<T>): Promise<T> {
+  const db = getDb();
+  const key = `${userId}:${sku.trim().toLowerCase()}`;
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${key}), 0)`);
+    return fn();
+  });
+}
+
+/**
+ * Propaga o estoque `sourceListingStock` para todos os anúncios do `userId` com o mesmo SKU
+ * (também variações em `variations_json`), em todas as contas.
  *
- * Atualiza ML (PUT /items) e Amazon (Listings Items quantity) + `products.available_quantity`.
+ * Anúncio não Full: PUT /items na variação do SKU.
+ * Full com estoque local (Flex): só o depósito do vendedor, nunca o centro Full.
+ * Full puro: ignorado.
  * Retorna contagens de anúncios sincronizados e ignorados (falha).
  */
 export async function propagateStockBySku(params: {
@@ -182,12 +213,12 @@ export async function propagateStockBySku(params: {
     .where(
       and(
         eq(accountsTable.userId, userId),
-        productsMatchSellerSku(effectiveSku),
-        eq(productsTable.isFull, false),
+        productsMatchSellerSkuIncludingVariations(effectiveSku),
       ),
     );
 
   const siblings = targets.filter(({ product, platform }) => {
+    if (product.isFull && !productHasFullLocalStock(product)) return false;
     if (isAmazonProductRow({ platform, amazonSku: product.amazonSku, mlItemId: product.mlItemId })) {
       const sellerSku = product.amazonSku || product.sku;
       if (!sellerSku) return false;
@@ -213,6 +244,7 @@ export async function propagateStockBySku(params: {
 
   let synced = 0;
   let skipped = 0;
+  const results: PropagateStockResult["results"] = [];
 
   await runPool(
     siblings,
@@ -244,12 +276,19 @@ export async function propagateStockBySku(params: {
           );
           logger.info(logCtx, "Stock propagation: Amazon sibling listing aligned");
           synced++;
+          results.push({ productId: target.id, mlItemId: target.mlItemId, success: true, reason: null });
         } catch (err) {
           logger.warn(
             { err, ...logCtx },
             "Stock propagation: failed to update Amazon sibling after retries",
           );
           skipped++;
+          results.push({
+            productId: target.id,
+            mlItemId: target.mlItemId,
+            success: false,
+            reason: (err as Error).message,
+          });
         }
         return;
       }
@@ -264,6 +303,30 @@ export async function propagateStockBySku(params: {
       try {
         await withSiblingListingRetry(
           async () => {
+            if (target.isFull) {
+              const local = await putMlFullLocalStockForSellerSku(
+                target.accountId,
+                mlItemId,
+                effectiveSku,
+                sourceListingStock,
+              );
+              if (local.status !== "updated") {
+                throw new Error(local.reason);
+              }
+              await db
+                .update(productsTable)
+                .set({
+                  variationsJson: patchVariationJsonQuantity(
+                    target.variationsJson,
+                    effectiveSku,
+                    sourceListingStock,
+                  ),
+                  updatedAt: new Date(),
+                })
+                .where(eq(productsTable.id, target.id));
+              return;
+            }
+
             await putMlItemStockForSellerSku(
               target.accountId,
               mlItemId,
@@ -276,7 +339,15 @@ export async function propagateStockBySku(params: {
             );
             await db
               .update(productsTable)
-              .set({ availableQuantity: after.available_quantity })
+              .set({
+                availableQuantity: after.available_quantity,
+                variationsJson: patchVariationJsonQuantity(
+                  target.variationsJson,
+                  effectiveSku,
+                  sourceListingStock,
+                ),
+                updatedAt: new Date(),
+              })
               .where(eq(productsTable.id, target.id));
           },
           logCtx,
@@ -287,30 +358,95 @@ export async function propagateStockBySku(params: {
             accountId: target.accountId,
             sku: effectiveSku,
             sourceListingStock,
+            fullLocal: target.isFull,
           },
           "Stock propagation: sibling listing aligned to source listing stock",
         );
         synced++;
+        results.push({ productId: target.id, mlItemId, success: true, reason: null });
       } catch (err) {
         logger.warn(
           { err, ...logCtx },
           "Stock propagation: failed to update sibling listing after retries",
         );
         skipped++;
+        results.push({
+          productId: target.id,
+          mlItemId,
+          success: false,
+          reason: (err as Error).message,
+        });
       }
     },
   );
 
-  return { synced, skipped };
+  return { synced, skipped, results };
+}
+
+type OrderLineStockStatus = "synced" | "failed" | "unresolved";
+
+async function resolveOrderLineWithRetry(
+  sellingAccountId: string,
+  mlItemId: string,
+  orderLineItem: MlOrder["order_items"][number]["item"],
+  dbSku: string | null,
+) {
+  try {
+    return await resolveStockPropagationSource(sellingAccountId, mlItemId, orderLineItem, dbSku);
+  } catch (err) {
+    logger.warn({ err, mlItemId }, "Stock propagation: resolve SKU/stock; retrying");
+    await sleepMs(400);
+    return resolveStockPropagationSource(sellingAccountId, mlItemId, orderLineItem, dbSku);
+  }
 }
 
 /**
- * Fluxo: GET /orders (já feito antes), política de logística pelo GET /shipments (só descarta Fulfillment),
- * Lê o estoque no ML do anúncio que originou a venda/cancelamento e grava em `products` (origem + snapshot de variações),
- * propaga o mesmo valor no ML e em `products` para os demais anúncios não Full do mesmo SKU nas contas do usuário.
- * Não usa `sku_mandate_inventory`.
+ * Define o saldo compartilhado do SKU e empurra para todos os anúncios.
+ * Só grava o mandatário quando nenhum anúncio falha, para um retry repetir o mesmo número.
+ */
+export async function setSkuStockEverywhere(params: {
+  userId: string;
+  sku: string;
+  quantity: number;
+  source: RecordSkuInventoryMovementParams["source"];
+  operation: RecordSkuInventoryMovementParams["operation"];
+  actorUserId?: string | null;
+  relatedProductId?: string | null;
+}): Promise<PropagateStockResult> {
+  const sku = params.sku.trim();
+  const quantity = Math.max(0, Math.floor(params.quantity));
+  return withSkuStockLock(params.userId, sku, async () => {
+    const before = (await lookupGovernedSkuQuantity(params.userId, sku)) ?? quantity;
+    const result = await propagateStockBySku({
+      userId: params.userId,
+      effectiveSku: sku,
+      sourceListingStock: quantity,
+    });
+    if (result.skipped === 0 && result.synced > 0) {
+      await upsertSkuMandateQuantity(params.userId, sku, quantity);
+      await recordSkuInventoryMovement({
+        userId: params.userId,
+        sku,
+        source: params.source,
+        operation: params.operation,
+        quantityBefore: before,
+        quantityAfter: quantity,
+        actorUserId: params.actorUserId,
+        relatedProductId: params.relatedProductId,
+      });
+    }
+    return result;
+  });
+}
+
+/**
+ * Fluxo: GET /orders (já feito antes), política de logística pelo GET /shipments (só descarta Fulfillment
+ * e shipment sem tipo). Lê o saldo da variação vendida — em anúncio Full, só o depósito local —
+ * e propaga esse número para os anúncios do mesmo SKU em todas as contas, inclusive o estoque local
+ * de Full+Flex. O centro Full não é alterado.
  *
- * Persiste mandate_sale_applied / mandate_cancel_applied no pedido só como idempotência deste fluxo.
+ * `sku_mandate_inventory` acompanha o saldo propagado. A flag do pedido só é marcada quando
+ * todos os anúncios foram atualizados, para uma falha parcial ser tentada de novo sem descontar duas vezes.
  */
 export async function applyMandateStockFromWebhookOrder(sellingAccountId: string, order: MlOrder): Promise<void> {
   const db = getDb();
@@ -328,8 +464,10 @@ export async function applyMandateStockFromWebhookOrder(sellingAccountId: string
   const mandateSaleApplied = row?.mandateSaleApplied ?? false;
   const mandateCancelApplied = row?.mandateCancelApplied ?? false;
 
-  const transition = resolveMandateStockAction(order.status, mandateSaleApplied, mandateCancelApplied);
-  if (transition === "none") return;
+  let transition = resolveMandateStockAction(order.status, mandateSaleApplied, mandateCancelApplied);
+  const maybeCancelRecovery =
+    transition === "none" && order.status === "cancelled" && !mandateCancelApplied;
+  if (transition === "none" && !maybeCancelRecovery) return;
 
   const logisticOk = await logisticAllowsMandateForOrder(sellingAccountId, order);
   if (!logisticOk) {
@@ -348,7 +486,14 @@ export async function applyMandateStockFromWebhookOrder(sellingAccountId: string
   if (!sellingAccount) return;
   const { userId } = sellingAccount;
 
-  let productsPropagationApplied = false;
+  if (transition === "none") {
+    const recorded = await orderHasSaleMovement(userId, String(order.id));
+    if (!recorded) return;
+    transition = "increment_cancel";
+  }
+
+  let allLinesSynced = true;
+  let anyLineSynced = false;
 
   for (const oi of order.order_items) {
     const mlItemId = oi.item.id;
@@ -357,6 +502,10 @@ export async function applyMandateStockFromWebhookOrder(sellingAccountId: string
       .select({
         id: productsTable.id,
         sku: productsTable.sku,
+        isFull: productsTable.isFull,
+        isFlex: productsTable.isFlex,
+        logisticType: productsTable.logisticType,
+        mlItemId: productsTable.mlItemId,
       })
       .from(productsTable)
       .where(and(eq(productsTable.accountId, sellingAccountId), eq(productsTable.mlItemId, mlItemId)))
@@ -367,95 +516,187 @@ export async function applyMandateStockFromWebhookOrder(sellingAccountId: string
         { mlItemId, accountId: sellingAccountId, mlOrderId: order.id },
         "Stock propagation: no local product row for order line — skip line",
       );
+      allLinesSynced = false;
       continue;
     }
 
-    let resolved: Awaited<ReturnType<typeof resolveStockPropagationSource>>;
+    let status: OrderLineStockStatus;
     try {
-      resolved = await resolveStockPropagationSource(sellingAccountId, mlItemId, oi.item, soldProduct.sku);
+      status = await propagateSoldLineStock({
+        userId,
+        sellingAccountId,
+        orderId: String(order.id),
+        mlItemId,
+        orderLineItem: oi.item,
+        quantity: oi.quantity,
+        soldProduct,
+        transition,
+      });
     } catch (err) {
-      logger.warn({ err, mlItemId }, "Stock propagation: resolve SKU/stock; retrying");
-      await sleepMs(400);
-      try {
-        resolved = await resolveStockPropagationSource(sellingAccountId, mlItemId, oi.item, soldProduct.sku);
-      } catch (err2) {
-        logger.warn({ err: err2, mlItemId }, "Stock propagation: failed to fetch post-sale stock from ML");
-        continue;
+      logger.warn({ err, mlItemId, mlOrderId: order.id }, "Stock propagation: order line failed");
+      status = "failed";
+    }
+
+    if (status === "synced") anyLineSynced = true;
+    else allLinesSynced = false;
+  }
+
+  if (!anyLineSynced || !allLinesSynced) return;
+
+  if (transition === "decrement_sale") {
+    await db
+      .update(ordersTable)
+      .set({ mandateSaleApplied: true })
+      .where(and(eq(ordersTable.accountId, sellingAccountId), eq(ordersTable.mlOrderId, mlOrderBig)));
+  } else if (transition === "increment_cancel") {
+    await db
+      .update(ordersTable)
+      .set({ mandateSaleApplied: true, mandateCancelApplied: true })
+      .where(and(eq(ordersTable.accountId, sellingAccountId), eq(ordersTable.mlOrderId, mlOrderBig)));
+  }
+}
+
+async function propagateSoldLineStock(params: {
+  userId: string;
+  sellingAccountId: string;
+  orderId: string;
+  mlItemId: string;
+  orderLineItem: MlOrder["order_items"][number]["item"];
+  quantity: number;
+  soldProduct: {
+    id: string;
+    sku: string | null;
+    isFull: boolean;
+    isFlex: boolean | null;
+    logisticType: string | null;
+    mlItemId: string | null;
+  };
+  transition: Exclude<MandateStockTransition, "none">;
+}): Promise<OrderLineStockStatus> {
+  const { userId, sellingAccountId, orderId, mlItemId, orderLineItem, soldProduct, transition } = params;
+
+  let resolved: Awaited<ReturnType<typeof resolveStockPropagationSource>>;
+  try {
+    resolved = await resolveOrderLineWithRetry(sellingAccountId, mlItemId, orderLineItem, soldProduct.sku);
+  } catch (err) {
+    logger.warn({ err, mlItemId }, "Stock propagation: failed to fetch post-sale stock from ML");
+    return "unresolved";
+  }
+  if (!resolved) {
+    logger.warn(
+      { mlItemId, accountId: sellingAccountId, dbSku: soldProduct.sku },
+      "Stock propagation: could not resolve seller SKU / quantity for order line",
+    );
+    return "unresolved";
+  }
+
+  const { effectiveSku, mlItem: originMlItem } = resolved;
+  const movementSource = transition === "decrement_sale" ? "sale" : "cancel";
+
+  return withSkuStockLock(userId, effectiveSku, async () => {
+    const db = getDb();
+    const prior = await findSkuMovementForOrder({
+      userId,
+      sku: effectiveSku,
+      relatedOrderId: orderId,
+      source: movementSource,
+    });
+
+    let target: number;
+    let quantityBefore: number;
+    if (prior) {
+      target = prior.quantityAfter;
+      quantityBefore = prior.quantityBefore;
+    } else {
+      let live: number | null;
+      if (soldProduct.isFull) {
+        if (!soldProduct.mlItemId) return "unresolved";
+        live = await readMlFullLocalStockQuantity(sellingAccountId, soldProduct.mlItemId, effectiveSku);
+        if (live == null) {
+          logger.warn(
+            { mlItemId, sku: effectiveSku, mlOrderId: orderId },
+            "Stock propagation: refusing to copy Full warehouse available_quantity",
+          );
+          return "unresolved";
+        }
+      } else {
+        const fresh = await resolveOrderLineWithRetry(
+          sellingAccountId,
+          mlItemId,
+          orderLineItem,
+          effectiveSku,
+        );
+        if (!fresh) return "unresolved";
+        live = fresh.newStock;
       }
+
+      const mandateQty = await getSkuMandateQuantity(userId, effectiveSku);
+      const qtyLine = Math.max(0, Math.floor(Number(params.quantity) || 0));
+      if (transition === "decrement_sale") {
+        if (mandateQty != null && qtyLine > 0) {
+          target = Math.min(Math.max(0, mandateQty - qtyLine), live);
+          quantityBefore = mandateQty;
+        } else {
+          target = live;
+          quantityBefore = live + qtyLine;
+        }
+      } else if (mandateQty != null && qtyLine > 0) {
+        target = mandateQty + qtyLine;
+        quantityBefore = mandateQty;
+      } else {
+        target = live;
+        quantityBefore = Math.max(0, live - qtyLine);
+      }
+
+      await recordSkuInventoryMovement({
+        userId,
+        sku: effectiveSku,
+        source: movementSource,
+        operation: transition === "decrement_sale" ? "decrement" : "increment",
+        quantityBefore,
+        quantityAfter: target,
+        relatedOrderId: orderId,
+        relatedProductId: soldProduct.id,
+        recordEvenIfUnchanged: true,
+        throwOnError: true,
+      });
     }
 
-    if (!resolved) {
-      logger.warn(
-        { mlItemId, accountId: sellingAccountId, dbSku: soldProduct.sku },
-        "Stock propagation: could not resolve seller SKU / quantity for order line",
-      );
-      continue;
-    }
-
-    const { effectiveSku, newStock: sourceListingStock, mlItem: originMlItem } = resolved;
+    await upsertSkuMandateQuantity(userId, effectiveSku, target);
 
     const { sku: refreshedSku, variationsJson } = await buildMlItemProductRowSnapshot(
       sellingAccountId,
       originMlItem,
     );
-
     await db
       .update(productsTable)
       .set({
-        availableQuantity: originMlItem.available_quantity,
         soldQuantity: originMlItem.sold_quantity,
-        sku: refreshedSku,
-        variationsJson,
+        ...(soldProduct.isFull ? {} : { sku: refreshedSku }),
+        variationsJson: patchVariationJsonQuantity(variationsJson, effectiveSku, target),
         lastSyncedAt: new Date(),
         updatedAt: new Date(),
       })
       .where(eq(productsTable.id, soldProduct.id));
 
-    productsPropagationApplied = true;
-
     logger.info(
       {
         sku: effectiveSku,
         mlItemId,
-        sourceListingStock,
+        target,
         transition,
-        qtySoldLine: oi.quantity,
+        qtySoldLine: params.quantity,
+        fullLocal: productHasFullLocalStock(soldProduct),
       },
-      "Stock propagation: source listing persisted; pushing to sibling listings",
+      "Stock propagation: pushing shared SKU quantity to every account",
     );
 
-    await propagateStockBySku({
+    const { skipped, synced } = await propagateStockBySku({
       userId,
       effectiveSku,
-      sourceListingStock,
-      excludeMlItemId: mlItemId,
-      excludeAccountId: sellingAccountId,
+      sourceListingStock: target,
     });
-
-    const qtyLine = Math.floor(Number(oi.quantity) || 0);
-    const delta = transition === "decrement_sale" ? -qtyLine : qtyLine;
-    await recordSkuInventoryMovement({
-      userId,
-      sku: effectiveSku,
-      source: transition === "decrement_sale" ? "sale" : "cancel",
-      operation: transition === "decrement_sale" ? "decrement" : "increment",
-      quantityBefore: sourceListingStock - delta,
-      quantityAfter: sourceListingStock,
-      relatedOrderId: String(order.id),
-      relatedProductId: soldProduct.id,
-    });
-  }
-
-  /** Marca flags só após propagar pelo menos uma linha de pedido; senão permite novo processamento quando houver produto. */
-  if (transition === "decrement_sale" && productsPropagationApplied) {
-    await db
-      .update(ordersTable)
-      .set({ mandateSaleApplied: true })
-      .where(and(eq(ordersTable.accountId, sellingAccountId), eq(ordersTable.mlOrderId, mlOrderBig)));
-  } else if (transition === "increment_cancel" && productsPropagationApplied) {
-    await db
-      .update(ordersTable)
-      .set({ mandateCancelApplied: true })
-      .where(and(eq(ordersTable.accountId, sellingAccountId), eq(ordersTable.mlOrderId, mlOrderBig)));
-  }
+    if (skipped > 0 || synced === 0) return "failed";
+    return "synced";
+  });
 }

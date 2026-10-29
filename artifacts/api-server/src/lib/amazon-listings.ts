@@ -19,6 +19,7 @@ import {
 } from "./amazon";
 import { logger } from "./logger";
 import { isValidAmazonMediaUrl } from "./listing-images";
+import { lookupGovernedSkuQuantity } from "./sku-mandate";
 
 export class AmazonListingError extends Error {
   constructor(
@@ -34,16 +35,16 @@ export class AmazonListingError extends Error {
   }
 }
 
-/** Estoque mínimo para a oferta ficar ativa (0 gera "Oferta não encontrada"). */
+/** Usado só quando a quantidade não veio informada. Zero explícito é estoque real e deve ser mantido. */
 export const AMAZON_MIN_QUANTITY = 1;
 
 export function ensurePositiveAmazonQuantity(qty: unknown): number {
-  if (typeof qty === "number" && Number.isFinite(qty) && qty > 0) {
+  if (typeof qty === "number" && Number.isFinite(qty) && qty >= 0) {
     return Math.floor(qty);
   }
   if (typeof qty === "string" && qty.trim() && Number.isFinite(Number(qty))) {
     const n = Number(qty);
-    if (n > 0) return Math.floor(n);
+    if (n >= 0) return Math.floor(n);
   }
   return AMAZON_MIN_QUANTITY;
 }
@@ -1859,6 +1860,11 @@ export async function createAmazonListing(
 
   // SKU não pode ser o ASIN de terceiro (gera oferta bloqueada em ASIN genérico).
   sellerSku = ensureSellerSkuNotSourceAsin(sellerSku, asin);
+
+  const governedQty = await lookupGovernedSkuQuantity(account.userId, sellerSku);
+  if (governedQty != null) {
+    input = { ...input, availableQuantity: Math.max(0, Math.floor(governedQty)) };
+  }
 
   // Default: criar ASIN/produto novo. Só oferta no ASIN existente se matchCatalogAsin=true.
   const requirements = matchCatalog

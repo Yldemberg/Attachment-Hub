@@ -986,8 +986,8 @@ paths:
     patch:
       operationId: updateProductStock
       tags: [products]
-      summary: Update stock for a single product
-      description: Updates available_quantity for a single product by its ID. Returns 400 for FULL (Fulfillment) items.
+      summary: Update stock for a product SKU
+      description: When the product has a SKU, sets that quantity on every non-Full listing with the same SKU across all accounts, and on the seller-warehouse stock of Full listings that also sell local stock. The Full warehouse balance is never changed. Returns 400 for Full items that have no local stock. Listings without a SKU are updated individually.
       security:
         - bearerAuth: []
       parameters:
@@ -1029,7 +1029,7 @@ paths:
       operationId: updateStockBySku
       tags: [products]
       summary: Update stock for all products with matching SKU
-      description: Updates available_quantity for all non-FULL products sharing the same SKU. Optionally scoped to a single account via account_id query param.
+      description: Sets available_quantity for every listing sharing the same SKU across all of the user's accounts, including variation SKUs. Full warehouse stock is not changed. The account_id query param is ignored so one account cannot diverge from the others.
       security:
         - bearerAuth: []
       parameters:
@@ -1041,7 +1041,7 @@ paths:
         - name: account_id
           in: query
           required: false
-          description: Restrict update to products belonging to this account
+          description: Ignored. Stock is always aligned across every account that shares the SKU.
           schema:
             type: string
       requestBody:
@@ -2321,6 +2321,41 @@ paths:
                 $ref: "#/components/schemas/PriceDiscountCandidatesResponse"
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /promotions/live-offers:
+    get:
+      operationId: listLivePromotionOffers
+      tags: [promotions]
+      summary: List offers already active on the current sale price
+      description: >
+        Ofertas que o comprador já paga (desconto por porcentagem e outras com status
+        started), inclusive quando não aparecem na lista de campanhas do vendedor.
+        O preço é o da listagem promocional sincronizada.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: account_id
+          in: query
+          schema:
+            type: string
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: refresh
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Active offers on listings currently selling below the list price
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LivePromotionOffersResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -4856,6 +4891,40 @@ components:
           items:
             $ref: "#/components/schemas/PriceDiscountCandidateItem"
       required: [items]
+
+    LivePromotionOffer:
+      type: object
+      properties:
+        promotionId:
+          type: string
+        promotionType:
+          type: string
+        promotionTypeLabel:
+          type: string
+          nullable: true
+        promotionName:
+          type: string
+          nullable: true
+        accountId:
+          type: string
+        accountNickname:
+          type: string
+          nullable: true
+        deadlineDate:
+          type: string
+          nullable: true
+        item:
+          $ref: "#/components/schemas/PromotionItem"
+      required: [promotionId, promotionType, accountId, item]
+
+    LivePromotionOffersResponse:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/LivePromotionOffer"
+      required: [data]
 
     PriceDiscountCandidatesResponse:
       type: object

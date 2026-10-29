@@ -5,13 +5,12 @@ import { getDb } from "../lib/db";
 import { productsTable, accountsTable } from "@workspace/db/schema";
 import { eq, and, or, inArray, lt, sql, gt, isNotNull, asc } from "drizzle-orm";
 import { getUserAccountIds } from "../lib/account-scope";
-import { isAmazonProductRow, productsMatchSellerSku } from "../lib/product-sku";
+import { isAmazonProductRow, productHasFullLocalStock } from "../lib/product-sku";
 import {
   fetchMlItemPrices,
   getMlVariationSku,
   getMlVariationPictureUrl,
   ml,
-  putMlItemStockForSellerSku,
   resolveProductPricesFromMlPricesApi,
   MlItem,
 } from "../lib/mercadolivre";
@@ -31,7 +30,6 @@ import {
 } from "../lib/ml-listings";
 import {
   createAmazonListing,
-  patchAmazonListingQuantity,
   updateAmazonListing,
   AmazonListingError,
   type CreateAmazonListingInput,
@@ -43,7 +41,7 @@ import {
   suggestAmazonBrowseNode,
   getAmazonMarketplaceId,
 } from "../lib/amazon";
-import { recordSkuInventoryMovement, upsertSkuMandateQuantity } from "../lib/sku-mandate";
+import { setSkuStockEverywhere } from "../lib/order-mandate-stock";
 import {
   bulkChangeProductListingStatus,
   changeProductListingStatus,
@@ -973,9 +971,29 @@ router.put("/products/:id", ...auth, async (req, res) => {
         return;
       }
       const body = req.body as { price?: number; availableQuantity?: number };
+      if (typeof body.availableQuantity === "number") {
+        const mirrored = await setSkuStockEverywhere({
+          userId: req.user!.id,
+          sku: sellerSku,
+          quantity: body.availableQuantity,
+          source: "product",
+          operation: "set",
+          actorUserId: req.user!.id,
+          relatedProductId: product.id,
+        });
+        if (mirrored.skipped > 0) {
+          res.status(502).json({
+            error: {
+              code: "STOCK_PARTIAL",
+              message: "Estoque não foi alinhado em todos os anúncios deste SKU.",
+            },
+          });
+          return;
+        }
+      }
       await updateAmazonListing(product.accountId, sellerSku, {
         price: body.price,
-        availableQuantity: body.availableQuantity,
+        availableQuantity: typeof body.availableQuantity === "number" ? body.availableQuantity : undefined,
         productType: product.amazonProductType,
       });
       const [refreshed] = await db.select().from(productsTable).where(eq(productsTable.id, product.id));
@@ -993,11 +1011,13 @@ router.put("/products/:id", ...auth, async (req, res) => {
     }
 
     const body = req.body as UpdateMlListingInput;
+    const mirrorStock =
+      typeof body.availableQuantity === "number" && !product.isFull && !!product.sku;
     const input: UpdateMlListingInput = {
       title: body.title,
       familyName: body.familyName,
       price: body.price,
-      availableQuantity: body.availableQuantity,
+      availableQuantity: mirrorStock ? undefined : body.availableQuantity,
       pictures: body.pictures,
       attributes: body.attributes,
       description: body.description,
@@ -1006,8 +1026,30 @@ router.put("/products/:id", ...auth, async (req, res) => {
     const updated = await updateMlItem(product.accountId, product.mlItemId, input, {
       isFull: product.isFull,
       soldQuantity: product.soldQuantity,
+      omitStock: mirrorStock,
     });
     await upsertProductFromMlItem(product.accountId, updated);
+
+    if (mirrorStock && product.sku) {
+      const mirrored = await setSkuStockEverywhere({
+        userId: req.user!.id,
+        sku: product.sku,
+        quantity: body.availableQuantity!,
+        source: "product",
+        operation: "set",
+        actorUserId: req.user!.id,
+        relatedProductId: product.id,
+      });
+      if (mirrored.skipped > 0) {
+        res.status(502).json({
+          error: {
+            code: "STOCK_PARTIAL",
+            message: "Estoque não foi alinhado em todos os anúncios deste SKU.",
+          },
+        });
+        return;
+      }
+    }
 
     const [refreshed] = await db.select().from(productsTable).where(eq(productsTable.id, product.id));
     if (!refreshed) {
@@ -1248,41 +1290,59 @@ router.patch("/products/:id/stock", ...auth, async (req, res) => {
       .from(accountsTable)
       .where(eq(accountsTable.id, product.accountId));
 
-    if (account?.platform === "amazon" || isAmazonProductRow({ platform: account?.platform, amazonSku: product.amazonSku })) {
-      const sellerSku = product.amazonSku || product.sku;
-      if (!sellerSku) {
-        res.status(400).json({ error: { code: "BAD_REQUEST", message: "Produto Amazon sem SKU" } });
+    const sellerSku = product.amazonSku || product.sku;
+    const isAmazon =
+      account?.platform === "amazon" ||
+      isAmazonProductRow({ platform: account?.platform, amazonSku: product.amazonSku });
+
+    if (product.isFull && !productHasFullLocalStock(product)) {
+      res.status(400).json({
+        error: { code: "FULL_ITEM", message: "Estoque FULL é gerenciado pelo armazém do Mercado Livre" },
+      });
+      return;
+    }
+
+    if (sellerSku) {
+      const mirrored = await setSkuStockEverywhere({
+        userId: req.user!.id,
+        sku: sellerSku,
+        quantity,
+        source: "product",
+        operation: "set",
+        actorUserId: req.user!.id,
+        relatedProductId: product.id,
+      });
+      if (mirrored.synced === 0) {
+        res.status(502).json({
+          error: {
+            code: "STOCK_PARTIAL",
+            message: mirrored.results.find((r) => r.reason)?.reason ?? "Nenhum anúncio deste SKU foi atualizado.",
+          },
+        });
         return;
       }
-      await patchAmazonListingQuantity(
-        product.accountId,
-        sellerSku,
-        quantity,
-        product.amazonProductType,
-      );
-      await db
-        .update(productsTable)
-        .set({ availableQuantity: quantity, updatedAt: new Date() })
-        .where(eq(productsTable.id, product.id));
-      const amazonSku = product.amazonSku || product.sku;
-      if (amazonSku) {
-        await recordSkuInventoryMovement({
-          userId: req.user!.id,
-          sku: amazonSku,
-          source: "product",
-          operation: "set",
-          quantityBefore: product.availableQuantity,
-          quantityAfter: quantity,
-          actorUserId: req.user!.id,
-          relatedProductId: product.id,
+      if (mirrored.skipped > 0) {
+        res.status(502).json({
+          error: {
+            code: "STOCK_PARTIAL",
+            message: "Estoque não foi alinhado em todos os anúncios deste SKU.",
+          },
         });
+        return;
       }
       res.json({ success: true, productId: product.id, quantity });
       return;
     }
 
     if (product.isFull) {
-      res.status(400).json({ error: { code: "FULL_ITEM", message: "Estoque FULL é gerenciado pelo armazém do Mercado Livre" } });
+      res.status(400).json({
+        error: { code: "FULL_ITEM", message: "Estoque FULL é gerenciado pelo armazém do Mercado Livre" },
+      });
+      return;
+    }
+
+    if (isAmazon) {
+      res.status(400).json({ error: { code: "BAD_REQUEST", message: "Produto Amazon sem SKU" } });
       return;
     }
 
@@ -1291,30 +1351,14 @@ router.patch("/products/:id/stock", ...auth, async (req, res) => {
       return;
     }
 
-    if (product.sku) {
-      await putMlItemStockForSellerSku(product.accountId, product.mlItemId, product.sku, quantity);
-    } else {
-      await ml.put(product.accountId, `/items/${encodeURIComponent(product.mlItemId)}`, { available_quantity: quantity });
-    }
+    await ml.put(product.accountId, `/items/${encodeURIComponent(product.mlItemId)}`, {
+      available_quantity: quantity,
+    });
     const after = await ml.get<MlItem>(product.accountId, `/items/${encodeURIComponent(product.mlItemId)}`);
     await db
       .update(productsTable)
       .set({ availableQuantity: after.available_quantity })
       .where(eq(productsTable.id, product.id));
-
-    if (product.sku) {
-      await upsertSkuMandateQuantity(req.user!.id, product.sku, quantity);
-      await recordSkuInventoryMovement({
-        userId: req.user!.id,
-        sku: product.sku,
-        source: "product",
-        operation: "set",
-        quantityBefore: product.availableQuantity,
-        quantityAfter: after.available_quantity,
-        actorUserId: req.user!.id,
-        relatedProductId: product.id,
-      });
-    }
 
     res.json({ success: true, productId: product.id, quantity: after.available_quantity });
   } catch (err) {
@@ -1331,112 +1375,35 @@ router.patch("/products/:id/stock", ...auth, async (req, res) => {
 
 router.patch("/products/sku/:sku/stock", ...auth, async (req, res) => {
   try {
-    const db = getDb();
     const { quantity } = req.body as { quantity: number };
-    const { account_id } = req.query as Record<string, string>;
 
     if (typeof quantity !== "number" || quantity < 0) {
       res.status(400).json({ error: { code: "BAD_REQUEST", message: "Invalid quantity" } });
       return;
     }
 
-    const accountIds = await getUserAccountIds(req.user!.id, account_id);
+    const accountIds = await getUserAccountIds(req.user!.id);
     if (accountIds.length === 0) {
       res.json({ sku: req.params.sku, updated: 0, skipped: 0, failed: 0, results: [] });
       return;
     }
 
-    const products = await db
-      .select()
-      .from(productsTable)
-      .where(
-        and(
-          productsMatchSellerSku(req.params.sku as string),
-          inArray(productsTable.accountId, accountIds),
-        ),
-      );
+    const mirrored = await setSkuStockEverywhere({
+      userId: req.user!.id,
+      sku: req.params.sku as string,
+      quantity,
+      source: "product",
+      operation: "set",
+      actorUserId: req.user!.id,
+    });
 
-    const results: Array<{ productId: string; mlItemId: string | null; success: boolean; reason: string | null }> = [];
-    let updated = 0, skipped = 0, failed = 0;
-
-    for (const product of products) {
-      const [account] = await db
-        .select({ platform: accountsTable.platform })
-        .from(accountsTable)
-        .where(eq(accountsTable.id, product.accountId));
-
-      if (account?.platform === "amazon" || isAmazonProductRow({ platform: account?.platform, amazonSku: product.amazonSku })) {
-        const sellerSku = product.amazonSku || product.sku || (req.params.sku as string);
-        try {
-          await patchAmazonListingQuantity(
-            product.accountId,
-            sellerSku,
-            quantity,
-            product.amazonProductType,
-          );
-          await db
-            .update(productsTable)
-            .set({ availableQuantity: quantity, updatedAt: new Date() })
-            .where(eq(productsTable.id, product.id));
-          updated++;
-          results.push({ productId: product.id, mlItemId: product.mlItemId, success: true, reason: null });
-        } catch (err) {
-          failed++;
-          results.push({
-            productId: product.id,
-            mlItemId: product.mlItemId,
-            success: false,
-            reason: (err as Error).message,
-          });
-        }
-        continue;
-      }
-
-      if (product.isFull) {
-        skipped++;
-        results.push({ productId: product.id, mlItemId: product.mlItemId, success: false, reason: "FULL (Fulfillment) — stock managed by ML warehouse" });
-        continue;
-      }
-
-      if (!product.mlItemId) {
-        failed++;
-        results.push({ productId: product.id, mlItemId: null, success: false, reason: "missing mlItemId" });
-        continue;
-      }
-
-      try {
-        await putMlItemStockForSellerSku(product.accountId, product.mlItemId, req.params.sku as string, quantity);
-        const after = await ml.get<MlItem>(product.accountId, `/items/${encodeURIComponent(product.mlItemId)}`);
-        await db
-          .update(productsTable)
-          .set({ availableQuantity: after.available_quantity })
-          .where(eq(productsTable.id, product.id));
-        updated++;
-        results.push({ productId: product.id, mlItemId: product.mlItemId, success: true, reason: null });
-      } catch (err) {
-        failed++;
-        results.push({ productId: product.id, mlItemId: product.mlItemId, success: false, reason: (err as Error).message });
-      }
-    }
-
-    if (updated > 0) {
-      const sku = req.params.sku as string;
-      const listingQtys = products.filter((p) => !p.isFull).map((p) => p.availableQuantity);
-      const quantityBefore =
-        listingQtys.length > 0 ? Math.min(...listingQtys) : (products[0]?.availableQuantity ?? 0);
-      await upsertSkuMandateQuantity(req.user!.id, sku, quantity);
-      await recordSkuInventoryMovement({
-        userId: req.user!.id,
-        sku,
-        source: "product",
-        operation: "set",
-        quantityBefore,
-        quantityAfter: quantity,
-        actorUserId: req.user!.id,
-      });
-    }
-
-    res.json({ sku: req.params.sku, updated, skipped, failed, results });
+    res.json({
+      sku: req.params.sku,
+      updated: mirrored.synced,
+      skipped: 0,
+      failed: mirrored.skipped,
+      results: mirrored.results,
+    });
   } catch (err) {
     req.log.error({ err }, "Failed to update stock");
     res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });

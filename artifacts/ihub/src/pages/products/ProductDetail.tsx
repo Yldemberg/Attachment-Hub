@@ -402,8 +402,9 @@ export default function ProductDetail() {
           {!p.isFull && p.sku && (
             <div className="border-t border-border pt-4 mt-4">
               <p className="text-muted-foreground text-xs mb-3">
-                Atualizar estoque de todos os anúncios com SKU{" "}
-                <span className="font-mono text-foreground">{p.sku}</span>:
+                Atualiza o SKU{" "}
+                <span className="font-mono text-foreground">{p.sku}</span> em todas as contas.
+                O estoque do centro Full não muda.
               </p>
               <div className="flex items-center gap-2">
                 <div className="flex-1 max-w-32">

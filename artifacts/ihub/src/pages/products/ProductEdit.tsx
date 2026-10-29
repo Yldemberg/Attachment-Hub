@@ -220,7 +220,11 @@ export default function ProductEdit() {
               />
               {isFull ? (
                 <p className="text-[11px] text-muted-foreground">Estoque FULL é gerenciado pelo ML.</p>
-              ) : null}
+              ) : (
+                <p className="text-[11px] text-muted-foreground">
+                  O mesmo estoque vale para todos os anúncios com este SKU, em todas as contas. O centro Full não muda.
+                </p>
+              )}
             </div>
           </div>
 

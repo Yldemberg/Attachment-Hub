@@ -2,6 +2,7 @@ import { getDb } from "./db";
 import { accountsTable } from "@workspace/db/schema";
 import { eq } from "drizzle-orm";
 import { logger } from "./logger";
+import { sellerSkusEqual } from "./product-sku";
 
 const ML_BASE_URL = "https://api.mercadolibre.com";
 const ML_AUTH_URL = "https://auth.mercadolivre.com.br";
@@ -623,6 +624,7 @@ export function shipmentEligibleForSkuMandate(shipment: MlShipmentApi | null | u
   if (!shipment) return false;
   const tRaw = shipment.logistic?.type;
   const t = typeof tRaw === "string" ? tRaw.trim().toLowerCase() : "";
+  if (!t) return false;
   return t !== "fulfillment";
 }
 
@@ -911,17 +913,17 @@ export async function resolveStockPropagationSource(
   const vid = orderLineItem.variation_id;
   if (vid != null) {
     const soldVar = merged.find((v) => v.id === vid);
-    if (soldVar) {
-      newStock = soldVar.available_quantity;
-      const s = getMlVariationSku(soldVar);
-      if (s) effectiveSku = s;
-    }
+    if (!soldVar) return null;
+    const s = getMlVariationSku(soldVar);
+    if (!s) return null;
+    return { effectiveSku: s, newStock: soldVar.available_quantity, mlItem };
   } else if (dbFallbackSku) {
-    const soldVar = merged.find((v) => getMlVariationSku(v) === dbFallbackSku);
-    if (soldVar) {
-      newStock = soldVar.available_quantity;
-      effectiveSku = dbFallbackSku;
-    }
+    const soldVar = merged.find((v) => sellerSkusEqual(getMlVariationSku(v), dbFallbackSku));
+    if (!soldVar) return null;
+    newStock = soldVar.available_quantity;
+    effectiveSku = getMlVariationSku(soldVar) ?? dbFallbackSku;
+  } else {
+    return null;
   }
 
   if (!effectiveSku) return null;
@@ -1001,17 +1003,36 @@ export async function putMlItemStockForSellerSku(
   const detailed = await fetchMlItemVariations(accountId, mlItemId);
   const byId = new Map(detailed.map((d) => [d.id, d]));
   const merged = item.variations!.map((v) => mergeMlVariation(v, byId.get(v.id)));
-  const matched = merged.filter((v) => getMlVariationSku(v) === sellerSku);
+  const matched = merged.filter((v) => sellerSkusEqual(getMlVariationSku(v), sellerSku));
   if (matched.length === 0) {
-    await ml.put(accountId, `/items/${encodeURIComponent(mlItemId)}`, { available_quantity: quantity });
-    return;
+    throw new Error(`SKU ${sellerSku} não encontrado nas variações do anúncio ${mlItemId}`);
   }
 
   const payloadVars = merged.map((v) => ({
     id: v.id,
-    available_quantity: getMlVariationSku(v) === sellerSku ? quantity : v.available_quantity,
+    available_quantity: sellerSkusEqual(getMlVariationSku(v), sellerSku) ? quantity : v.available_quantity,
   }));
   await ml.put(accountId, `/items/${encodeURIComponent(mlItemId)}`, { variations: payloadVars });
+}
+
+/** Saldo do SKU no anúncio: quantidade da variação quando há variações, senão a raiz. Nunca a soma. */
+export async function readMlSellerSkuQuantity(
+  accountId: string,
+  mlItemId: string,
+  sellerSku: string,
+): Promise<number> {
+  const item = await ml.get<MlItem>(accountId, `/items/${encodeURIComponent(mlItemId)}`);
+  const hasVars = Array.isArray(item.variations) && item.variations.length > 0;
+  if (!hasVars) return item.available_quantity;
+
+  const detailed = await fetchMlItemVariations(accountId, mlItemId);
+  const byId = new Map(detailed.map((d) => [d.id, d]));
+  const merged = item.variations!.map((v) => mergeMlVariation(v, byId.get(v.id)));
+  const matched = merged.filter((v) => sellerSkusEqual(getMlVariationSku(v), sellerSku));
+  if (matched.length === 0) {
+    throw new Error(`SKU ${sellerSku} não encontrado nas variações do anúncio ${mlItemId}`);
+  }
+  return Math.min(...matched.map((v) => v.available_quantity));
 }
 
 export type MlUserProductStockLocation = {
@@ -1035,7 +1056,7 @@ const FULL_LOCAL_UNAVAILABLE =
   "Anúncio Full sem estoque local habilitado. O saldo do centro Full não é alterado por aqui.";
 
 function sameSellerSku(a: string | null | undefined, b: string): boolean {
-  return !!a && a.trim().toLowerCase() === b.trim().toLowerCase();
+  return sellerSkusEqual(a, b);
 }
 
 function mlStockLocationId(value: string | number | null | undefined): string | null {

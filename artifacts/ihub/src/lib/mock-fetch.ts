@@ -803,7 +803,13 @@ export function installMockFetch(): void {
       try { body = JSON.parse(init?.body as string ?? "{}"); } catch { /* ignore */ }
       const qty = typeof body.quantity === "number" ? body.quantity : null;
       if (qty !== null) {
-        _mockProducts = _mockProducts.map((p) => p.id === id ? { ...p, availableQuantity: qty } : p);
+        const current = _mockProducts.find((p) => p.id === id);
+        const sku = current?.sku;
+        _mockProducts = _mockProducts.map((p) => {
+          if (p.id === id) return { ...p, availableQuantity: qty };
+          if (sku && p.sku === sku && !p.isFull) return { ...p, availableQuantity: qty };
+          return p;
+        });
       }
       return jsonResponse({ success: true });
     }
@@ -1129,6 +1135,63 @@ export function installMockFetch(): void {
 
     if (path === "/healthz") {
       return jsonResponse({ status: "ok" });
+    }
+
+    if (path === "/promotions/live-offers" && method === "GET") {
+      const q = (params.get("search") ?? "").trim().toLowerCase();
+      const offers = [
+        {
+          promotionId: "PRICE_DISCOUNT",
+          promotionType: "PRICE_DISCOUNT",
+          promotionTypeLabel: "Desconto individual",
+          promotionName: "Desconto por porcentagem",
+          accountId: DEMO_ACCOUNT.id,
+          accountNickname: DEMO_ACCOUNT.mlNickname,
+          deadlineDate: "2026-10-29T23:59:59",
+          item: {
+            itemId: "MLB4589522035",
+            status: "started",
+            title: "Azul-claro | Bolsa Mala De Mão Azul Claro",
+            sku: "BolTraAzu",
+            originalPrice: 99.9,
+            price: 34.9,
+            suggestedDiscountedPrice: 34.9,
+            availableQuantity: 6,
+            netProceeds: { amount: 21.36, currency: "BRL" },
+            taxPercent: 0,
+            purchasePrice: 20,
+          },
+        },
+        {
+          promotionId: "P-MLB-1111",
+          promotionType: "DEAL",
+          promotionTypeLabel: "Campanha tradicional",
+          promotionName: "11.11",
+          accountId: DEMO_ACCOUNT.id,
+          accountNickname: DEMO_ACCOUNT.mlNickname,
+          deadlineDate: "2026-11-12T23:59:59",
+          item: {
+            itemId: "MLB4589522035",
+            status: "started",
+            title: "Azul-claro | Bolsa Mala De Mão Azul Claro",
+            sku: "BolTraAzu",
+            originalPrice: 99.9,
+            price: 86.91,
+            suggestedDiscountedPrice: 86.91,
+            availableQuantity: 6,
+            netProceeds: { amount: 58.29, currency: "BRL" },
+            taxPercent: 0,
+            purchasePrice: 20,
+          },
+        },
+      ];
+      return jsonResponse({
+        data: q
+          ? offers.filter((offer) =>
+              `${offer.item.title} ${offer.item.sku} ${offer.item.itemId}`.toLowerCase().includes(q),
+            )
+          : offers,
+      });
     }
 
     if (path === "/promotions/price-discount/candidates" && method === "POST") {

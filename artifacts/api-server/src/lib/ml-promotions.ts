@@ -2,7 +2,7 @@ import { ml } from "./mercadolivre";
 import { logger } from "./logger";
 import { getDb } from "./db";
 import { productsTable, inventorySkuFinancialsTable, accountsTable } from "@workspace/db/schema";
-import { eq, and, inArray } from "drizzle-orm";
+import { eq, and, inArray, or, sql, isNotNull, ilike } from "drizzle-orm";
 
 const ME2_LOGISTIC_TYPES = new Set([
   "fulfillment",
@@ -40,6 +40,7 @@ const CACHE_TTL_MS = 3 * 60 * 1000;
 type CacheEntry<T> = { data: T; expiresAt: number };
 const promotionsListCache = new Map<string, CacheEntry<MlPromotion[]>>();
 const promotionItemsCache = new Map<string, CacheEntry<MlPromotionItem[]>>();
+const liveOffersCache = new Map<string, CacheEntry<LivePromotionOffer[]>>();
 
 export const PROMOTION_TYPES = [
   "DEAL",
@@ -158,6 +159,8 @@ export type MlNetProceeds = {
   amount?: number | string | null;
   currency?: string | null;
   currency_id?: string | null;
+  selling_fee?: number | string | null;
+  shipping_fee?: number | string | null;
 };
 
 export type MlPromotionItem = {
@@ -200,6 +203,8 @@ export type MlItemPromotionContext = {
   stock?: MlPromotionItemStock;
   start_date?: string | null;
   end_date?: string | null;
+  finish_date?: string | null;
+  name?: string | null;
   /** Identificador da oferta quando o ML manda o campo explícito. */
   offer_id?: string | null;
   ref_id?: string | null;
@@ -242,6 +247,73 @@ export function pickParticipatingDealPrice(
     if (discounted.length > 0) return Math.min(...discounted);
   }
   return Math.min(...positive);
+}
+
+const LIVE_OFFER_STATUSES = new Set(["started", "active"]);
+
+/** Oferta que o comprador já paga. "Programada" (pending) fica de fora. */
+export function isLiveOfferStatus(status: string | null | undefined): boolean {
+  return LIVE_OFFER_STATUSES.has((status ?? "").trim().toLowerCase());
+}
+
+export function offerWindowStillOpen(
+  end: string | null | undefined,
+  now = Date.now(),
+): boolean {
+  if (!end) return true;
+  const time = new Date(end).getTime();
+  return Number.isNaN(time) || time >= now;
+}
+
+/**
+ * Preço que a oferta ativa cobra. No desconto por porcentagem o ML manda esse
+ * valor em `price` (não no sugerido do candidato).
+ */
+export function liveOfferDealPrice(context: MlItemPromotionContext): number | null {
+  const price = positiveAmount(context.price);
+  if (price == null) return null;
+  const original = context.original_price;
+  if (original != null && original > 0 && price >= original - 0.009) return null;
+  return price;
+}
+
+export function selectLiveItemOffers(
+  contexts: MlItemPromotionContext[],
+  now = Date.now(),
+): MlItemPromotionContext[] {
+  return contexts.filter((context) => {
+    if (!isLiveOfferStatus(context.status)) return false;
+    if (!offerWindowStillOpen(context.finish_date ?? context.end_date, now)) return false;
+    return liveOfferDealPrice(context) != null;
+  });
+}
+
+function finiteMoney(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/** "Você recebe" da oferta. Usa o valor do ML; se só vierem as tarifas, desconta do preço. */
+export function resolveContextNetProceeds(
+  context: MlItemPromotionContext,
+  dealPrice: number,
+): { amount: number; currency: string | null } | null {
+  const direct = normalizeNetProceeds(context.net_proceeds);
+  if (direct) return direct;
+  if (!context.net_proceeds || typeof context.net_proceeds !== "object") return null;
+  const selling = finiteMoney(context.net_proceeds.selling_fee);
+  const shipping = finiteMoney(context.net_proceeds.shipping_fee);
+  if (!((selling != null && selling > 0) || (shipping != null && shipping > 0))) return null;
+  const amount = Math.round((dealPrice - (selling ?? 0) - (shipping ?? 0)) * 100) / 100;
+  if (!Number.isFinite(amount)) return null;
+  return {
+    amount,
+    currency: context.net_proceeds.currency ?? context.net_proceeds.currency_id ?? null,
+  };
 }
 
 
@@ -390,7 +462,9 @@ export async function fetchMlItemPromotions(
     MlItemPromotionContext[] | MlItemPromotionContext | { results?: MlItemPromotionContext[] }
   >(accountId, path);
   if (Array.isArray(res)) return res;
-  if (res && typeof res === "object" && Array.isArray(res.results)) return res.results;
+  if (res && typeof res === "object" && "results" in res && Array.isArray(res.results)) {
+    return res.results;
+  }
   if (res && typeof res === "object" && ("type" in res || "ref_id" in res || "offer_id" in res)) {
     return [res];
   }
@@ -1050,6 +1124,7 @@ function isRetryableOfferIdError(err: unknown): boolean {
 }
 
 export function invalidatePromotionsCache(accountId?: string): void {
+  liveOffersCache.clear();
   if (!accountId) {
     promotionsListCache.clear();
     promotionItemsCache.clear();
@@ -2487,4 +2562,316 @@ export async function fetchPromotionOffer(
     accountId,
     `/seller-promotions/offers/${encodeURIComponent(offerId)}?app_version=v2`,
   );
+}
+
+const LIVE_OFFER_SCAN_LIMIT = 200;
+
+type PromoPricedProduct = {
+  id: string;
+  accountId: string;
+  mlItemId: string | null;
+  title: string | null;
+  sku: string | null;
+  thumbnail: string | null;
+  permalink: string | null;
+  availableQuantity: number;
+  mlCategoryId: string | null;
+  listingType: string | null;
+  logisticType: string | null;
+  isFull: boolean;
+  isFlex: boolean;
+  price: string | null;
+  originalPrice: string | null;
+  amount: string | null;
+  regularAmount: string | null;
+};
+
+function decimalPrice(value: string | null | undefined): number | null {
+  if (value == null || value.trim() === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+/** Preço que o comprador paga agora, quando a listagem está abaixo do preço cheio. */
+export function currentPromotionalSalePrice(product: {
+  amount?: string | null;
+  price?: string | null;
+  regularAmount?: string | null;
+  originalPrice?: string | null;
+}): number | null {
+  const sales = [decimalPrice(product.amount), decimalPrice(product.price)].filter(
+    (value): value is number => value != null,
+  );
+  if (sales.length === 0) return null;
+  const lists = [decimalPrice(product.regularAmount), decimalPrice(product.originalPrice)].filter(
+    (value): value is number => value != null,
+  );
+  const discounted = sales.filter((sale) => lists.some((list) => list > sale + 0.009));
+  if (discounted.length === 0) return null;
+  return Math.min(...discounted);
+}
+
+export function currentPromotionalListPrice(
+  product: {
+    amount?: string | null;
+    price?: string | null;
+    regularAmount?: string | null;
+    originalPrice?: string | null;
+  },
+  sale: number,
+): number | null {
+  const lists = [decimalPrice(product.regularAmount), decimalPrice(product.originalPrice)].filter(
+    (value): value is number => value != null && value > sale + 0.009,
+  );
+  if (lists.length === 0) return null;
+  return Math.max(...lists);
+}
+
+function likeContains(search: string): string {
+  return `%${search.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+}
+
+function contextOfferId(context: MlItemPromotionContext): string | null {
+  const explicit = context.offer_id?.trim();
+  if (explicit) return explicit;
+  const ref = context.ref_id?.trim();
+  if (ref && (ref.startsWith("OFFER-") || ref.startsWith("CANDIDATE-"))) return ref;
+  return null;
+}
+
+function contextPromotionId(context: MlItemPromotionContext): string {
+  const id = context.id?.trim();
+  if (id) return id;
+  return context.type?.trim() || "PRICE_DISCOUNT";
+}
+
+function liveOfferLabel(type: string, name: string | null | undefined): string | null {
+  const trimmed = name?.trim();
+  if (trimmed) return trimmed;
+  if (type === "PRICE_DISCOUNT") return "Desconto por porcentagem";
+  return PROMOTION_TYPE_LABELS[type] ?? null;
+}
+
+export type LivePromotionOffer = {
+  promotionId: string;
+  promotionType: string;
+  promotionName: string | null;
+  deadlineDate: string | null;
+  accountId: string;
+  accountNickname: string | null;
+  item: EnrichedPromotionItem;
+};
+
+function sameMoney(left: number, right: number): boolean {
+  return Math.abs(left - right) < 0.05;
+}
+
+/**
+ * Ofertas já ativas no preço que o comprador paga.
+ * Desconto por porcentagem muitas vezes não entra em GET /seller-promotions/users
+ * nem em /promotions/{id}/items; ele só aparece em GET /seller-promotions/items/{id}
+ * e no preço promocional sincronizado (amount < regular_amount).
+ */
+export async function listLivePromotionOffers(
+  userId: string,
+  accounts: Array<{ id: string; mlUserId: string; mlNickname: string | null }>,
+  options?: { search?: string; bypassCache?: boolean },
+): Promise<LivePromotionOffer[]> {
+  if (accounts.length === 0) return [];
+  const search = options?.search?.trim() ?? "";
+  const cacheKey = `${userId}:${accounts.map((account) => account.id).sort().join(",")}:${search}`;
+  if (!options?.bypassCache) {
+    const cached = liveOffersCache.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) return cached.data;
+  }
+
+  const db = getDb();
+  const accountIds = accounts.map((account) => account.id);
+  const nicknames = new Map(accounts.map((account) => [account.id, account.mlNickname]));
+  const mlUsers = new Map(accounts.map((account) => [account.id, account.mlUserId]));
+
+  const priceGap = sql`(
+      (${productsTable.regularAmount} IS NOT NULL AND ${productsTable.amount} IS NOT NULL AND ${productsTable.regularAmount}::numeric > ${productsTable.amount}::numeric)
+      OR (${productsTable.regularAmount} IS NOT NULL AND ${productsTable.price} IS NOT NULL AND ${productsTable.regularAmount}::numeric > ${productsTable.price}::numeric)
+      OR (${productsTable.originalPrice} IS NOT NULL AND ${productsTable.amount} IS NOT NULL AND ${productsTable.originalPrice}::numeric > ${productsTable.amount}::numeric)
+      OR (${productsTable.originalPrice} IS NOT NULL AND ${productsTable.price} IS NOT NULL AND ${productsTable.originalPrice}::numeric > ${productsTable.price}::numeric)
+    )`;
+  const conditions = [
+    inArray(productsTable.accountId, accountIds),
+    eq(productsTable.status, "active"),
+    isNotNull(productsTable.mlItemId),
+    sql`${productsTable.availableQuantity} > 0`,
+  ];
+  if (search) {
+    const pattern = likeContains(search);
+    const matches = or(
+      ilike(productsTable.title, pattern),
+      ilike(productsTable.sku, pattern),
+      ilike(productsTable.mlItemId, pattern),
+    );
+    if (matches) conditions.push(matches);
+  } else {
+    conditions.push(priceGap);
+  }
+
+  const products = await db
+    .select({
+      id: productsTable.id,
+      accountId: productsTable.accountId,
+      mlItemId: productsTable.mlItemId,
+      title: productsTable.title,
+      sku: productsTable.sku,
+      thumbnail: productsTable.thumbnail,
+      permalink: productsTable.permalink,
+      availableQuantity: productsTable.availableQuantity,
+      mlCategoryId: productsTable.mlCategoryId,
+      listingType: productsTable.listingType,
+      logisticType: productsTable.logisticType,
+      isFull: productsTable.isFull,
+      isFlex: productsTable.isFlex,
+      price: productsTable.price,
+      originalPrice: productsTable.originalPrice,
+      amount: productsTable.amount,
+      regularAmount: productsTable.regularAmount,
+    })
+    .from(productsTable)
+    .where(and(...conditions));
+
+  const ranked = products
+    .map((product) => {
+      const sale = currentPromotionalSalePrice(product);
+      const list = sale == null ? null : currentPromotionalListPrice(product, sale);
+      const depth = sale != null && list != null && list > 0 ? (list - sale) / list : 0;
+      return { product, sale, list, depth };
+    })
+    .sort((a, b) => b.depth - a.depth)
+    .slice(0, LIVE_OFFER_SCAN_LIMIT);
+
+  const built: LivePromotionOffer[] = [];
+  const chunkSize = 5;
+  for (let index = 0; index < ranked.length; index += chunkSize) {
+    const chunk = ranked.slice(index, index + chunkSize);
+    await Promise.all(
+      chunk.map(async ({ product, sale, list }) => {
+        if (!product.mlItemId) return;
+        let contexts: MlItemPromotionContext[] = [];
+        try {
+          contexts = await fetchMlItemPromotions(product.accountId, product.mlItemId);
+        } catch {
+          contexts = [];
+        }
+
+        const live = selectLiveItemOffers(contexts);
+        const fromLive = live.flatMap((context) => {
+          const deal = liveOfferDealPrice(context);
+          if (deal == null) return [];
+          return [
+            {
+              context,
+              deal,
+              original: context.original_price ?? list,
+            },
+          ];
+        });
+        const matched =
+          sale == null
+            ? []
+            : fromLive.filter((row) => sameMoney(row.deal, sale));
+        const priceDiscount = live.find((context) => context.type === "PRICE_DISCOUNT");
+        const chosen =
+          matched.length > 0
+            ? matched
+            : sale == null
+              ? fromLive
+              : [
+                    {
+                      // O preço sincronizado já é o da oferta ativa. Sem contexto do ML,
+                      // estima o "você recebe" nesse preço.
+                      context: {
+                        id: priceDiscount?.id,
+                        type: "PRICE_DISCOUNT",
+                        status: "started",
+                        price: sale,
+                        original_price: list,
+                        name: "Desconto por porcentagem",
+                      } satisfies MlItemPromotionContext,
+                      deal: sale,
+                      original: list,
+                    },
+                  ];
+
+        for (const row of chosen) {
+          const type = row.context.type?.trim() || "PRICE_DISCOUNT";
+          const deal = row.deal;
+          let net = resolveContextNetProceeds(row.context, deal);
+          const subsidy = resolveFeeSubsidyAmount({
+            discount_meli_boost_amount: row.context.discount_meli_boost_amount,
+            boosted_offer: row.context.boosted_offer,
+            meli_percentage: row.context.meli_percentage,
+            original_price: row.original,
+          });
+          if (net == null && product.mlCategoryId) {
+            const estimated = await estimateNetProceedsFromListingPrice(product.accountId, {
+              price: deal,
+              categoryId: product.mlCategoryId,
+              listingType: product.listingType,
+              logisticType: product.logisticType,
+              feeSubsidyAmount: subsidy,
+              itemId: product.mlItemId,
+              mlUserId: mlUsers.get(product.accountId) ?? null,
+            });
+            if (estimated != null) net = { amount: estimated, currency: "BRL" };
+          }
+
+          const end = row.context.finish_date ?? row.context.end_date ?? null;
+          built.push({
+            promotionId: contextPromotionId(row.context),
+            promotionType: type,
+            promotionName: liveOfferLabel(type, row.context.name),
+            deadlineDate: end,
+            accountId: product.accountId,
+            accountNickname: nicknames.get(product.accountId) ?? null,
+            item: {
+              id: product.mlItemId,
+              status: "started",
+              price: deal,
+              original_price: row.original,
+              suggested_discounted_price: deal,
+              start_date: row.context.start_date ?? null,
+              end_date: end,
+              net_proceeds: net,
+              offer_id: contextOfferId(row.context),
+              meli_percentage: row.context.meli_percentage,
+              seller_percentage: row.context.seller_percentage,
+              boosted_offer: row.context.boosted_offer,
+              discount_meli_boosted_percentage: row.context.discount_meli_boosted_percentage,
+              discount_meli_boost_amount: row.context.discount_meli_boost_amount,
+              productId: product.id,
+              title: product.title,
+              sku: product.sku,
+              thumbnail: product.thumbnail,
+              permalink: product.permalink,
+              availableQuantity: product.availableQuantity,
+              mlCategoryId: product.mlCategoryId,
+              listingType: product.listingType,
+              logisticType: product.logisticType,
+              isFull: product.isFull,
+              isFlex: product.isFlex,
+            },
+          });
+        }
+      }),
+    );
+  }
+
+  const withCosts = await attachInventorySkuFinancials(
+    userId,
+    built.map((row) => row.item),
+  );
+  const offers = built.map((row, index) => ({
+    ...row,
+    item: withCosts[index] ?? row.item,
+  }));
+  liveOffersCache.set(cacheKey, { data: offers, expiresAt: Date.now() + CACHE_TTL_MS });
+  return offers;
 }

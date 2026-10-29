@@ -9,16 +9,19 @@ import {
   putMlItemStockForSellerSku,
   putMlFullLocalStockForSellerSku,
   readMlFullLocalStockQuantity,
+  readMlSellerSkuQuantity,
   MlItem,
 } from "../lib/mercadolivre";
 import { patchAmazonListingQuantity } from "../lib/amazon-listings";
 import { recordSkuInventoryMovement, upsertSkuMandateQuantity } from "../lib/sku-mandate";
-import { propagateStockBySku } from "../lib/order-mandate-stock";
+import { propagateStockBySku, withSkuStockLock } from "../lib/order-mandate-stock";
 import { getUserAccountIds } from "../lib/account-scope";
 import {
   isAmazonProductRow,
-  productsMatchSellerSku,
+  productHasFullLocalStock,
   productsMatchSellerSkuIncludingVariations,
+  sellerSkusEqual,
+  variationQuantityForSku,
 } from "../lib/product-sku";
 
 const router = Router();
@@ -76,13 +79,6 @@ function shortTitle(title: string | null | undefined, max = 72): string {
 }
 
 type ProductRow = typeof productsTable.$inferSelect;
-
-/** Anúncio Full que também vende do depósito do vendedor (Flex no mesmo anúncio). */
-function productHasFullLocalStock(row: Pick<ProductRow, "isFull" | "isFlex" | "logisticType">): boolean {
-  if (!row.isFull) return false;
-  if (row.isFlex) return true;
-  return (row.logisticType ?? "").toLowerCase().includes("self_service");
-}
 
 function accountLabel(nickname: string | null | undefined, platform: string | null | undefined): string {
   const name = nickname?.trim();
@@ -501,6 +497,7 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
       return;
     }
 
+    await withSkuStockLock(req.user!.id, sku, async () => {
     const rows = await db
       .select({
         product: productsTable,
@@ -540,11 +537,21 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
       .select()
       .from(skuMandateInventoryTable)
       .where(
-        and(eq(skuMandateInventoryTable.userId, req.user!.id), eq(skuMandateInventoryTable.sku, sku)),
+        and(
+          eq(skuMandateInventoryTable.userId, req.user!.id),
+          sql`lower(trim(${skuMandateInventoryTable.sku})) = lower(${sku})`,
+        ),
       )
       .limit(1);
 
-    const listingMins = localRows.map((r) => r.product.availableQuantity);
+    const listingMins = localRows.flatMap((r) => {
+      const fromVariation = variationQuantityForSku(r.product.variationsJson, sku);
+      if (fromVariation != null) return [fromVariation];
+      if (sellerSkusEqual(r.product.sku, sku) || sellerSkusEqual(r.product.amazonSku, sku)) {
+        return [r.product.availableQuantity];
+      }
+      return [];
+    });
     let baseline = mandateRow
       ? mandateRow.quantity
       : listingMins.length > 0
@@ -753,6 +760,7 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
       failed,
       results,
     });
+    });
   } catch (err) {
     req.log.error({ err }, "mandate adjust failed");
     res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
@@ -787,7 +795,7 @@ router.post("/inventory/sync-sku", ...auth, async (req, res) => {
       .where(
         and(
           inArray(productsTable.accountId, accountIds),
-          productsMatchSellerSku(sku),
+          productsMatchSellerSkuIncludingVariations(sku),
           eq(productsTable.isFull, false),
         ),
       );
@@ -811,6 +819,7 @@ router.post("/inventory/sync-sku", ...auth, async (req, res) => {
     }
 
     const sourceProduct = sourceRow.product;
+    await withSkuStockLock(req.user!.id, sku, async () => {
     let newStock: number;
 
     if (
@@ -821,20 +830,15 @@ router.post("/inventory/sync-sku", ...auth, async (req, res) => {
       })
     ) {
       newStock = sourceProduct.availableQuantity;
-      await db
-        .update(productsTable)
-        .set({ lastSyncedAt: new Date(), updatedAt: new Date() })
-        .where(eq(productsTable.id, sourceProduct.id));
-
-      const excludeAmazonSku = sourceProduct.amazonSku || sourceProduct.sku || sku;
       const { synced, skipped } = await propagateStockBySku({
         userId: req.user!.id,
         effectiveSku: sku,
         sourceListingStock: newStock,
-        excludeAmazonSku,
-        excludeAccountId: sourceProduct.accountId,
       });
 
+      if (skipped === 0) {
+        await upsertSkuMandateQuantity(req.user!.id, sku, newStock);
+      }
       await recordSkuInventoryMovement({
         userId: req.user!.id,
         sku,
@@ -846,7 +850,7 @@ router.post("/inventory/sync-sku", ...auth, async (req, res) => {
         relatedProductId: sourceProduct.id,
       });
 
-      res.json({ synced: synced + 1, skipped, sku, newStock });
+      res.json({ synced, skipped, sku, newStock });
       return;
     }
 
@@ -857,25 +861,21 @@ router.post("/inventory/sync-sku", ...auth, async (req, res) => {
       return;
     }
 
-    const mlItem = await ml.get<MlItem>(
+    newStock = await readMlSellerSkuQuantity(
       sourceProduct.accountId,
-      `/items/${encodeURIComponent(sourceProduct.mlItemId)}`,
+      sourceProduct.mlItemId,
+      sku,
     );
-    newStock = mlItem.available_quantity;
-
-    await db
-      .update(productsTable)
-      .set({ availableQuantity: newStock, lastSyncedAt: new Date(), updatedAt: new Date() })
-      .where(eq(productsTable.id, sourceProduct.id));
 
     const { synced, skipped } = await propagateStockBySku({
       userId: req.user!.id,
       effectiveSku: sku,
       sourceListingStock: newStock,
-      excludeMlItemId: sourceProduct.mlItemId,
-      excludeAccountId: sourceProduct.accountId,
     });
 
+    if (skipped === 0) {
+      await upsertSkuMandateQuantity(req.user!.id, sku, newStock);
+    }
     await recordSkuInventoryMovement({
       userId: req.user!.id,
       sku,
@@ -887,7 +887,8 @@ router.post("/inventory/sync-sku", ...auth, async (req, res) => {
       relatedProductId: sourceProduct.id,
     });
 
-    res.json({ synced: synced + 1, skipped, sku, newStock });
+    res.json({ synced, skipped, sku, newStock });
+    });
   } catch (err) {
     req.log.error({ err }, "sync-sku failed");
     res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });

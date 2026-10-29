@@ -35,6 +35,7 @@ import {
   attachInventorySkuFinancials,
   previewPriceDiscountProfits,
   listPriceDiscountCandidateIds,
+  listLivePromotionOffers,
   PROMOTION_TYPE_LABELS,
   type MlPromotion,
   type EnrichedPromotionItem,
@@ -321,6 +322,31 @@ function paramString(value: string | string[]): string {
   return Array.isArray(value) ? value[0] : value;
 }
 
+router.get("/promotions/live-offers", ...auth, async (req, res) => {
+  try {
+    const { account_id, search = "", refresh } = req.query as Record<string, string>;
+    const accounts = await getUserAccounts(req.user!.id, account_id);
+    const offers = await listLivePromotionOffers(req.user!.id, accounts, {
+      search,
+      bypassCache: refresh === "true",
+    });
+    res.json({
+      data: offers.map((offer) => ({
+        promotionId: offer.promotionId,
+        promotionType: offer.promotionType,
+        promotionTypeLabel: PROMOTION_TYPE_LABELS[offer.promotionType] ?? offer.promotionType,
+        promotionName: offer.promotionName,
+        accountId: offer.accountId,
+        accountNickname: offer.accountNickname,
+        deadlineDate: offer.deadlineDate,
+        item: mapPromotionItem(offer.item, offer.promotionType),
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ error: mapMlPromotionError(err) });
+  }
+});
+
 router.get("/promotions/:promotionId", ...auth, async (req, res) => {
   try {
     const promotionId = paramString(req.params.promotionId);
@@ -445,7 +471,12 @@ router.get("/promotions/:promotionId/items", ...auth, async (req, res) => {
           hasPositiveAvailableQuantity(e.availableQuantity),
       );
     } else if (participatingStatus) {
-      enriched = enriched.filter((e) => !e.status || e.status === status);
+      enriched = enriched.filter((e) => {
+        if (!e.status) return true;
+        if (e.status === status) return true;
+        // A Central do ML mostra "ATIVA" e a API às vezes devolve status active.
+        return status === "started" && e.status.toLowerCase() === "active";
+      });
     }
 
     const pageResult = paginate(enriched, pageNum, limitNum);

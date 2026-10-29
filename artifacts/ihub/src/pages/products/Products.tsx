@@ -1089,7 +1089,7 @@ export default function Products() {
           setNewQuantity("");
           toast({
             title: "Estoque atualizado",
-            description: "Estoque deste anúncio atualizado com sucesso.",
+            description: "Estoque do SKU atualizado em todos os anúncios.",
           });
         },
         onError: (err) => {
@@ -1783,7 +1783,7 @@ export default function Products() {
             <DialogHeader className="shrink-0 space-y-3 text-left">
               <DialogTitle className="text-base">Editar Estoque</DialogTitle>
               <DialogDescription>
-                Atualiza somente este anúncio no Mercado Livre.
+                Atualiza este SKU em todos os anúncios das suas contas. O estoque do centro Full não muda.
               </DialogDescription>
             </DialogHeader>
             <div className="mt-4 space-y-4">

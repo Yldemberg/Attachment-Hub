@@ -199,16 +199,16 @@ export function PublishFamilyDialog({
 
   return (
     <Dialog open={open} onOpenChange={(value) => !publishing && onOpenChange(value)}>
-      <DialogContent className="max-h-[90vh] w-[min(100%,32rem)] max-w-lg overflow-x-hidden overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Publicar família</DialogTitle>
+      <DialogContent className="flex max-h-[min(90vh,40rem)] w-[min(calc(100%-2rem),32rem)] max-w-lg flex-col gap-0 overflow-hidden p-0">
+        <DialogHeader className="shrink-0 space-y-1.5 px-6 pb-2 pt-6 text-left">
+          <DialogTitle className="pr-6">Publicar família</DialogTitle>
           <DialogDescription className="text-left">
             Marque as variações que devem virar anúncios novos. O botão Publicar esta variação, no
             rodapé, continua criando só o anúncio aberto.
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3">
+        <div className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto px-6 py-2">
           <div className="space-y-1.5">
             <Label className="text-xs">Conta de destino</Label>
             <select
@@ -246,7 +246,7 @@ export function PublishFamilyDialog({
           {family && !loading ? (
             <div className="space-y-2">
               {familyLabel ? (
-                <p className="truncate font-mono text-[11px] text-muted-foreground" title={familyLabel}>
+                <p className="min-w-0 truncate font-mono text-[11px] text-muted-foreground" title={familyLabel}>
                   {familyLabel}
                 </p>
               ) : null}
@@ -266,13 +266,13 @@ export function PublishFamilyDialog({
                   {selectedMembers.length} de {publishable.length} variações
                 </label>
               )}
-              <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-border p-1">
+              <div className="max-h-64 min-w-0 space-y-1 overflow-y-auto rounded-lg border border-border p-1">
                 {members.map((member) => {
                   const disabled = member.isCatalog || publishing || !!results;
                   return (
                     <label
                       key={member.mlItemId}
-                      className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/50"
+                      className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/50"
                     >
                       <Checkbox
                         checked={selected.has(member.mlItemId)}
@@ -341,7 +341,7 @@ export function PublishFamilyDialog({
           ) : null}
         </div>
 
-        <DialogFooter className="gap-2 sm:space-x-0">
+        <DialogFooter className="shrink-0 gap-2 border-t px-6 py-4 sm:space-x-0">
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={publishing}>
             Fechar
           </Button>

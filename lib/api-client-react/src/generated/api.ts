@@ -80,6 +80,7 @@ import type {
   ListFullInboundsParams,
   ListInventoryMovementsParams,
   ListListingTemplatesParams,
+  ListLivePromotionOffersParams,
   ListNotificationsParams,
   ListOrdersParams,
   ListProductsParams,
@@ -90,6 +91,7 @@ import type {
   ListingPrepareJobResponse,
   ListingTemplateFamilyResponse,
   ListingTemplateListResponse,
+  LivePromotionOffersResponse,
   MandateAdjustRequest,
   MandateAdjustResponse,
   MarkAllNotificationsRead200,
@@ -6731,6 +6733,111 @@ export const useListPriceDiscountCandidates = <
 > => {
   return useMutation(getListPriceDiscountCandidatesMutationOptions(options));
 };
+
+/**
+ * Ofertas que o comprador já paga (desconto por porcentagem e outras com status started), inclusive quando não aparecem na lista de campanhas do vendedor. O preço é o da listagem promocional sincronizada.
+
+ * @summary List offers already active on the current sale price
+ */
+export const getListLivePromotionOffersUrl = (
+  params?: ListLivePromotionOffersParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/promotions/live-offers?${stringifiedParams}`
+    : `/api/promotions/live-offers`;
+};
+
+export const listLivePromotionOffers = async (
+  params?: ListLivePromotionOffersParams,
+  options?: RequestInit,
+): Promise<LivePromotionOffersResponse> => {
+  return customFetch<LivePromotionOffersResponse>(
+    getListLivePromotionOffersUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getListLivePromotionOffersQueryKey = (
+  params?: ListLivePromotionOffersParams,
+) => {
+  return [`/api/promotions/live-offers`, ...(params ? [params] : [])] as const;
+};
+
+export const getListLivePromotionOffersQueryOptions = <
+  TData = Awaited<ReturnType<typeof listLivePromotionOffers>>,
+  TError = ErrorType<UnauthorizedResponse>,
+>(
+  params?: ListLivePromotionOffersParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listLivePromotionOffers>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getListLivePromotionOffersQueryKey(params);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof listLivePromotionOffers>>
+  > = ({ signal }) =>
+    listLivePromotionOffers(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof listLivePromotionOffers>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type ListLivePromotionOffersQueryResult = NonNullable<
+  Awaited<ReturnType<typeof listLivePromotionOffers>>
+>;
+export type ListLivePromotionOffersQueryError = ErrorType<UnauthorizedResponse>;
+
+/**
+ * @summary List offers already active on the current sale price
+ */
+
+export function useListLivePromotionOffers<
+  TData = Awaited<ReturnType<typeof listLivePromotionOffers>>,
+  TError = ErrorType<UnauthorizedResponse>,
+>(
+  params?: ListLivePromotionOffersParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof listLivePromotionOffers>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getListLivePromotionOffersQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
 
 /**
  * @summary Get promotion campaign details

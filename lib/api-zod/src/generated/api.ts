@@ -2893,6 +2893,85 @@ export const ListPriceDiscountCandidatesResponse = zod.object({
 });
 
 /**
+ * Ofertas que o comprador já paga (desconto por porcentagem e outras com status started), inclusive quando não aparecem na lista de campanhas do vendedor. O preço é o da listagem promocional sincronizada.
+
+ * @summary List offers already active on the current sale price
+ */
+export const listLivePromotionOffersQueryRefreshDefault = false;
+
+export const ListLivePromotionOffersQueryParams = zod.object({
+  account_id: zod.coerce.string().optional(),
+  search: zod.coerce.string().optional(),
+  refresh: zod.coerce
+    .boolean()
+    .default(listLivePromotionOffersQueryRefreshDefault),
+});
+
+export const ListLivePromotionOffersResponse = zod.object({
+  data: zod.array(
+    zod.object({
+      promotionId: zod.string(),
+      promotionType: zod.string(),
+      promotionTypeLabel: zod.string().nullish(),
+      promotionName: zod.string().nullish(),
+      accountId: zod.string(),
+      accountNickname: zod.string().nullish(),
+      deadlineDate: zod.string().nullish(),
+      item: zod.object({
+        itemId: zod.string(),
+        status: zod.string(),
+        price: zod.number().nullish(),
+        originalPrice: zod.number().nullish(),
+        maxOriginalPrice: zod.number().nullish(),
+        minDiscountedPrice: zod.number().nullish(),
+        maxDiscountedPrice: zod.number().nullish(),
+        suggestedDiscountedPrice: zod.number().nullish(),
+        topDealPrice: zod.number().nullish(),
+        discountPercentage: zod.number().nullish(),
+        startDate: zod.string().nullish(),
+        endDate: zod.string().nullish(),
+        stockMin: zod.number().nullish(),
+        stockMax: zod.number().nullish(),
+        netProceeds: zod
+          .object({
+            amount: zod.number().optional(),
+            currency: zod.string().nullish(),
+          })
+          .nullish(),
+        feeSubsidyAmount: zod.number().nullish(),
+        taxPercent: zod
+          .number()
+          .nullish()
+          .describe(
+            "Percentual de imposto (0–100) salvo no inventário geral \/ Custos (relatórios), por SKU",
+          ),
+        purchasePrice: zod
+          .number()
+          .nullish()
+          .describe(
+            "Preço de compra (BRL) salvo no inventário geral \/ Custos (relatórios), por SKU",
+          ),
+        productId: zod.string().nullish(),
+        title: zod.string().nullish(),
+        sku: zod.string().nullish(),
+        thumbnail: zod.string().nullish(),
+        permalink: zod.string().nullish(),
+        availableQuantity: zod.number().nullish(),
+        offerId: zod.string().nullish(),
+        logisticType: zod
+          .string()
+          .nullish()
+          .describe(
+            "Formas de logística do anúncio, separadas por vírgula (ex. fulfillment,self_service_in)",
+          ),
+        isFull: zod.boolean().nullish(),
+        isFlex: zod.boolean().nullish(),
+      }),
+    }),
+  ),
+});
+
+/**
  * @summary Get promotion campaign details
  */
 export const GetPromotionParams = zod.object({
@@ -3141,7 +3220,12 @@ export const RemovePromotionItemParams = zod.object({
 export const RemovePromotionItemQueryParams = zod.object({
   account_id: zod.coerce.string(),
   promotion_type: zod.coerce.string(),
-  offer_id: zod.string().nullish(),
+  offer_id: zod.coerce
+    .string()
+    .nullish()
+    .describe(
+      "Identificador da oferta. Obrigatório no Mercado Livre para SMART, PRICE_MATCHING e tipos equivalentes.",
+    ),
 });
 
 export const RemovePromotionItemResponse = zod.record(
