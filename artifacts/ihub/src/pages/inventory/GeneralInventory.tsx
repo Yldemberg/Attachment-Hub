@@ -252,7 +252,6 @@ export default function GeneralInventory() {
               ? {
                   ...s,
                   mandateQuantity: data.mandateQuantity,
-                  currentStock: data.mandateQuantity,
                 }
               : null,
           );
@@ -397,7 +396,6 @@ export default function GeneralInventory() {
   };
 
   const displayMandate = selected?.mandateQuantity;
-  const displayCurrent = selected?.currentStock ?? 0;
   const nonFullListingCount = selected
     ? (selected.nonFullListingCount ?? selected.listingCount)
     : 0;
@@ -603,8 +601,15 @@ export default function GeneralInventory() {
                       <p className="text-[10px] text-muted-foreground mt-1 line-clamp-2">{item.variationLabel}</p>
                     )}
                     <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
-                      <span className={cn("font-bold tabular-nums", stockColorClass(item.currentStock))}>
-                        {item.currentStock} un.
+                      <span
+                        className={cn(
+                          "font-bold tabular-nums",
+                          item.mandateQuantity == null
+                            ? "text-muted-foreground"
+                            : stockColorClass(item.mandateQuantity),
+                        )}
+                      >
+                        {item.mandateQuantity == null ? "Mandatário —" : `Mandatário ${item.mandateQuantity} un.`}
                       </span>
                       {(item.nonFullListingCount ?? item.listingCount) === 0 && (
                         <span className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-800">
@@ -682,13 +687,14 @@ export default function GeneralInventory() {
                     </p>
                   )}
                   <p>
-                    <span className="text-muted-foreground">Mandatário (DB): </span>
-                    <span className="font-semibold tabular-nums">{displayMandate ?? "—"}</span>
-                  </p>
-                  <p>
-                    <span className="text-muted-foreground">Representativo (DB): </span>
-                    <span className={cn("font-semibold tabular-nums", stockColorClass(displayCurrent))}>
-                      {displayCurrent} un.
+                    <span className="text-muted-foreground">Mandatário: </span>
+                    <span
+                      className={cn(
+                        "font-semibold tabular-nums",
+                        displayMandate == null ? "text-muted-foreground" : stockColorClass(displayMandate),
+                      )}
+                    >
+                      {displayMandate == null ? "—" : `${displayMandate} un.`}
                     </span>
                   </p>
                 </div>
