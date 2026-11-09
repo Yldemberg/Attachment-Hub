@@ -39,6 +39,8 @@ type ReportProduct = {
   familyId?: string | null;
   familyName?: string | null;
   lastSyncedAt?: string | null;
+  stockLines?: Array<{ channel: "full" | "local"; quantity: number | null }>;
+  account?: { mlNickname?: string | null } | null;
 };
 
 const COLOR_TOKENS: Array<[RegExp, string]> = [
@@ -204,7 +206,8 @@ function logisticsLabel(p: ReportProduct): string | null {
 }
 
 function stockClass(qty: number | null): string {
-  if (qty == null || qty < 5) return "low";
+  if (qty == null) return "";
+  if (qty < 5) return "low";
   if (qty <= 20) return "mid";
   return "ok";
 }
@@ -217,9 +220,45 @@ function familySortKey(p: ReportProduct): string {
   return (p.familyName?.trim() || p.familyId?.trim() || "\uffff").toLowerCase();
 }
 
-function photoSrc(thumbnail?: string | null): string | null {
-  if (!thumbnail || !thumbnail.startsWith("https://")) return null;
-  return thumbnail;
+function normalizePhotoUrl(raw?: string | null): string | null {
+  if (!raw) return null;
+  let url = raw.trim();
+  if (!url) return null;
+  if (url.startsWith("//")) url = `https:${url}`;
+  else if (/^http:\/\//i.test(url)) url = `https://${url.slice(url.indexOf("://") + 3)}`;
+  if (!url.startsWith("https://")) return null;
+  return url;
+}
+
+function photoSrc(p: ReportProduct): string | null {
+  const fromListing = normalizePhotoUrl(p.thumbnail);
+  if (fromListing) return fromListing;
+  for (const variation of parseVariations(p.variationsJson)) {
+    const fromVariation = normalizePhotoUrl(variation.pictureUrl);
+    if (fromVariation) return fromVariation;
+  }
+  return null;
+}
+
+function storeName(p: ReportProduct, nicknames: Record<string, string | null>): string {
+  const fromMap = p.accountId ? nicknames[p.accountId]?.trim() : "";
+  const fromRow = p.account?.mlNickname?.trim() ?? "";
+  return fromMap || fromRow || "Sem loja";
+}
+
+function stockParts(p: ReportProduct): Array<{ label: string; qty: number | null }> {
+  if (Array.isArray(p.stockLines) && p.stockLines.length > 0) {
+    return p.stockLines.map((line) => ({
+      label: line.channel === "full" ? "Full" : "Local",
+      qty: line.quantity,
+    }));
+  }
+  const full = p.logisticType === "fulfillment" || !!p.isFull || (p.logisticType ?? "").includes("fulfillment");
+  return [{ label: full ? "Full" : "Local", qty: p.availableQuantity ?? 0 }];
+}
+
+function knownQuantities(p: ReportProduct): number[] {
+  return stockParts(p).map((part) => part.qty).filter((qty): qty is number => qty != null);
 }
 
 function buildReportHtml(input: {
@@ -229,26 +268,40 @@ function buildReportHtml(input: {
   generatedAt: Date;
   truncatedAt: number | null;
 }): string {
-  const { products, accountLabel, nicknames, generatedAt, truncatedAt } = input;
-  const showAccount = new Set(products.map((p) => p.accountId).filter(Boolean)).size > 1;
-  const units = products.reduce((sum, p) => sum + (p.availableQuantity ?? 0), 0);
-  const critical = products.filter((p) => (p.availableQuantity ?? 0) < 5).length;
-  const empty = products.filter((p) => (p.availableQuantity ?? 0) <= 0).length;
+  const { products: source, accountLabel, nicknames, generatedAt, truncatedAt } = input;
+  const products = [...source].sort((a, b) => {
+    const byStore = storeName(a, nicknames).localeCompare(storeName(b, nicknames), "pt-BR");
+    if (byStore !== 0) return byStore;
+    const byFamily = familySortKey(a).localeCompare(familySortKey(b), "pt-BR");
+    if (byFamily !== 0) return byFamily;
+    const bySku = (listingSku(a) ?? "\uffff").localeCompare(listingSku(b) ?? "\uffff", "pt-BR", {
+      numeric: true,
+      sensitivity: "base",
+    });
+    if (bySku !== 0) return bySku;
+    return (listingCode(a) ?? "").localeCompare(listingCode(b) ?? "", "pt-BR", { numeric: true });
+  });
+  const units = products.reduce((sum, p) => sum + knownQuantities(p).reduce((inner, qty) => inner + qty, 0), 0);
+  const critical = products.filter((p) => knownQuantities(p).some((qty) => qty < 5)).length;
+  const empty = products.filter((p) => {
+    const qtys = knownQuantities(p);
+    return qtys.length > 0 && qtys.every((qty) => qty <= 0);
+  }).length;
   const synced = products
     .map((p) => (p.lastSyncedAt ? new Date(p.lastSyncedAt).getTime() : 0))
     .reduce((max, value) => Math.max(max, value), 0);
 
+  let previousStore = "";
   const rows = products
     .map((p) => {
-      const qty = p.availableQuantity ?? null;
       const sku = listingSku(p);
       const colors = listingColors(p);
       const family = familyText(p);
       const lines = variationLines(p.variationsJson);
       const visibleLines = lines.slice(0, 6);
       const hidden = lines.length - visibleLines.length;
-      const photo = photoSrc(p.thumbnail);
-      const nickname = p.accountId ? nicknames[p.accountId] : null;
+      const photo = photoSrc(p);
+      const store = storeName(p, nicknames);
       const typeLabel = listingTypeLabel(p.listingType);
       const logistic = logisticsLabel(p);
       const sold = p.soldQuantity ?? 0;
@@ -258,11 +311,22 @@ function buildReportHtml(input: {
         logistic,
         sold > 0 ? `${sold} vendidos` : null,
       ].filter(Boolean);
+      const stockHtml = stockParts(p)
+        .map(
+          (part) =>
+            `<div class="stockline"><span class="ch">${esc(part.label)}</span> <span class="qty ${stockClass(part.qty)}">${part.qty == null ? "—" : part.qty}</span></div>`,
+        )
+        .join("");
+      const storeBanner =
+        store !== previousStore
+          ? `<tr class="store"><td colspan="8">${esc(store)}</td></tr>`
+          : "";
+      previousStore = store;
 
-      return `<tr>
+      return `${storeBanner}<tr>
         <td class="photo">${
           photo
-            ? `<img src="${esc(photo)}" alt="" />`
+            ? `<img src="${esc(photo)}" alt="" referrerpolicy="no-referrer" />`
             : `<div class="nophoto">sem foto</div>`
         }</td>
         <td>
@@ -273,7 +337,6 @@ function buildReportHtml(input: {
               ? codeLines(p).map((line) => `<div class="sub">${esc(line)}</div>`).join("")
               : `<div class="sub">—</div>`
           }
-          ${showAccount && nickname ? `<div class="sub">${esc(nickname)}</div>` : ""}
           ${
             visibleLines.length
               ? `<div class="vars">${visibleLines.map((line) => esc(line)).join("<br />")}${
@@ -282,9 +345,10 @@ function buildReportHtml(input: {
               : ""
           }
         </td>
+        <td class="loja">${esc(store)}</td>
         <td>${colors.length ? esc(colors.join(" · ")) : "—"}</td>
         <td>${family ? esc(family) : "—"}</td>
-        <td class="num"><span class="qty ${stockClass(qty)}">${qty == null ? "—" : qty}</span></td>
+        <td class="num">${stockHtml}</td>
         <td class="num">${esc(formatCurrency(salePrice(p)))}</td>
         <td class="sit">${situation.map((part) => `<div>${esc(String(part))}</div>`).join("")}</td>
       </tr>`;
@@ -293,7 +357,7 @@ function buildReportHtml(input: {
 
   const bodyRows =
     products.length === 0
-      ? `<tr><td class="empty" colspan="7">Nenhum anúncio nesta conta. Conecte a conta em Integrações e sincronize o catálogo.</td></tr>`
+      ? `<tr><td class="empty" colspan="8">Nenhum anúncio nesta conta. Conecte a conta em Integrações e sincronize o catálogo.</td></tr>`
       : rows;
 
   const limitNote =
@@ -326,11 +390,14 @@ function buildReportHtml(input: {
     th { text-align: left; font-size: 7pt; letter-spacing: 0.04em; text-transform: uppercase; color: #555; border-bottom: 1px solid #111; padding: 3px 4px; }
     td { vertical-align: top; border-bottom: 1px solid #e5e5e5; padding: 4px; overflow-wrap: break-word; }
     col.photo { width: 12%; }
-    col.color { width: 12%; }
-    col.family { width: 18%; }
-    col.stock { width: 9%; }
+    col.loja { width: 14%; }
+    col.color { width: 10%; }
+    col.family { width: 16%; }
+    col.stock { width: 14%; }
     col.price { width: 11%; }
-    col.sit { width: 13%; }
+    col.sit { width: 12%; }
+    tr.store td { background: #111827; color: #fff; font-size: 11pt; font-weight: 700; letter-spacing: 0.03em; padding: 5px 8px; }
+    td.loja { font-weight: 700; color: #1e3a8a; background: #eef2ff; }
     td.photo { width: 16mm; }
     td.photo img, .nophoto { width: 14mm; height: 14mm; object-fit: cover; border: 1px solid #e5e5e5; border-radius: 2px; background: #f4f4f5; }
     .nophoto { display: flex; align-items: center; justify-content: center; color: #888; font-size: 6pt; text-align: center; }
@@ -343,6 +410,8 @@ function buildReportHtml(input: {
     .qty.low { background: #fef2f2; color: #b91c1c; }
     .qty.mid { background: #fffbeb; color: #b45309; }
     .qty.ok { background: #ecfdf5; color: #047857; }
+    .stockline { margin-bottom: 2px; }
+    .ch { display: inline-block; min-width: 2.4em; font-size: 7pt; font-weight: 700; color: #374151; }
     td.empty { padding: 18px 8px; color: #444; }
     .note, footer { margin-top: 8px; color: #555; font-size: 7.5pt; }
   </style>
@@ -371,6 +440,7 @@ function buildReportHtml(input: {
     <colgroup>
       <col class="photo" />
       <col />
+      <col class="loja" />
       <col class="color" />
       <col class="family" />
       <col class="stock" />
@@ -381,6 +451,7 @@ function buildReportHtml(input: {
       <tr>
         <th>Foto</th>
         <th>Anúncio</th>
+        <th>Loja</th>
         <th>Cor</th>
         <th>Família</th>
         <th>Estoque</th>
@@ -394,6 +465,7 @@ function buildReportHtml(input: {
   </table>
   <footer>
     Cor vem do atributo da variação. Sem atributo, usa a cor citada no título.
+    Full é o saldo do centro; Local é o depósito do anúncio (no Full com estoque local, o mandatário do SKU).
     Estoque vermelho é menor que 5; âmbar vai até 20. Imprima em A4 retrato ou salve como PDF.
   </footer>
 </body>
@@ -453,17 +525,6 @@ export function CatalogReport({ initialAccountId = "all" }: { initialAccountId?:
           totalPages = res.pagination?.totalPages ?? 1;
           page += 1;
         } while (page <= totalPages && page <= maxPages);
-
-        all.sort((a, b) => {
-          const byFamily = familySortKey(a).localeCompare(familySortKey(b), "pt-BR");
-          if (byFamily !== 0) return byFamily;
-          const bySku = (listingSku(a) ?? "\uffff").localeCompare(listingSku(b) ?? "\uffff", "pt-BR", {
-            numeric: true,
-            sensitivity: "base",
-          });
-          if (bySku !== 0) return bySku;
-          return (listingCode(a) ?? "").localeCompare(listingCode(b) ?? "", "pt-BR", { numeric: true });
-        });
 
         if (cancelled) return;
         setProducts(all);
