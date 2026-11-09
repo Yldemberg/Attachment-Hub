@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { listProducts, useListAccounts } from "@workspace/api-client-react";
 import { Download, Loader2, Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -233,6 +233,53 @@ function storeName(p: ReportProduct, nicknames: Record<string, string | null>): 
   return fromMap || fromRow || "Sem loja";
 }
 
+type StatusFilter = "all" | "active" | "inactive";
+type StockFilter = "all" | "critical" | "empty" | "in_stock";
+type ShipFilter = "all" | "full" | "flex" | "cross" | "catalog";
+type TypeFilter = "all" | "gold_special" | "gold_pro" | "gold_premium";
+
+function isFullListing(p: ReportProduct): boolean {
+  const logistic = p.logisticType ?? "";
+  return logistic === "fulfillment" || !!p.isFull || logistic.includes("fulfillment");
+}
+
+function isFlexListing(p: ReportProduct): boolean {
+  const logistic = p.logisticType ?? "";
+  return !!p.isFlex || logistic === "self_service" || logistic.includes("self_service");
+}
+
+function isCrossListing(p: ReportProduct): boolean {
+  const logistic = p.logisticType ?? "";
+  return logistic === "cross_docking" || logistic === "xd_drop_off" || logistic.includes("cross_docking");
+}
+
+function matchesStatus(p: ReportProduct, filter: StatusFilter): boolean {
+  if (filter === "all") return true;
+  if (filter === "active") return p.status === "active";
+  return p.status !== "active";
+}
+
+function matchesStock(p: ReportProduct, filter: StockFilter): boolean {
+  if (filter === "all") return true;
+  const qtys = knownQuantities(p);
+  if (filter === "critical") return qtys.some((qty) => qty < 5);
+  if (filter === "empty") return qtys.length > 0 && qtys.every((qty) => qty <= 0);
+  return qtys.some((qty) => qty > 0);
+}
+
+function matchesShip(p: ReportProduct, filter: ShipFilter): boolean {
+  if (filter === "all") return true;
+  if (filter === "full") return isFullListing(p);
+  if (filter === "flex") return isFlexListing(p);
+  if (filter === "cross") return isCrossListing(p);
+  return !!p.catalogListing;
+}
+
+function matchesType(p: ReportProduct, filter: TypeFilter): boolean {
+  if (filter === "all") return true;
+  return p.listingType === filter;
+}
+
 function stockParts(p: ReportProduct): Array<{ label: string; qty: number | null }> {
   if (Array.isArray(p.stockLines) && p.stockLines.length > 0) {
     return p.stockLines.map((line) => ({
@@ -250,12 +297,13 @@ function knownQuantities(p: ReportProduct): number[] {
 
 function buildReportHtml(input: {
   products: ReportProduct[];
-  accountLabel: string;
+  scopeLabel: string;
   nicknames: Record<string, string | null>;
   generatedAt: Date;
   truncatedAt: number | null;
+  filtered: boolean;
 }): string {
-  const { products: source, accountLabel, nicknames, generatedAt, truncatedAt } = input;
+  const { products: source, scopeLabel, nicknames, generatedAt, truncatedAt, filtered } = input;
   const products = [...source].sort((a, b) => {
     const skuA = listingSku(a);
     const skuB = listingSku(b);
@@ -334,7 +382,11 @@ function buildReportHtml(input: {
 
   const bodyRows =
     products.length === 0
-      ? `<tr><td class="empty" colspan="8">Nenhum anúncio nesta conta. Conecte a conta em Integrações e sincronize o catálogo.</td></tr>`
+      ? `<tr><td class="empty" colspan="8">${
+          filtered
+            ? "Nenhum anúncio com esses filtros."
+            : "Nenhum anúncio nesta conta. Conecte a conta em Integrações e sincronize o catálogo."
+        }</td></tr>`
       : rows;
 
   const limitNote =
@@ -398,7 +450,7 @@ function buildReportHtml(input: {
     <div>
       <div class="brand">iHub</div>
       <h1>Relatório de anúncios</h1>
-      <p class="meta">${esc(accountLabel)} · todos os status · gerado em ${esc(formatWhen(generatedAt))} (Brasília)</p>
+      <p class="meta">${esc(scopeLabel)} · gerado em ${esc(formatWhen(generatedAt))} (Brasília)</p>
     </div>
   </header>
   <div class="kpis">
@@ -449,9 +501,36 @@ function buildReportHtml(input: {
 </html>`;
 }
 
+function scopeLabel(input: {
+  accountLabel: string;
+  status: StatusFilter;
+  stock: StockFilter;
+  ship: ShipFilter;
+  listingType: TypeFilter;
+}): string {
+  const bits = [input.accountLabel];
+  if (input.status === "active") bits.push("somente ativos");
+  else if (input.status === "inactive") bits.push("somente inativos");
+  else bits.push("todos os status");
+  if (input.stock === "critical") bits.push("estoque crítico");
+  else if (input.stock === "empty") bits.push("sem estoque");
+  else if (input.stock === "in_stock") bits.push("com estoque");
+  if (input.ship === "full") bits.push("Full");
+  else if (input.ship === "flex") bits.push("Flex");
+  else if (input.ship === "cross") bits.push("Cross");
+  else if (input.ship === "catalog") bits.push("catálogo");
+  const type = listingTypeLabel(input.listingType);
+  if (type) bits.push(type);
+  return bits.join(" · ");
+}
+
 export function CatalogReport({ initialAccountId = "all" }: { initialAccountId?: string }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [accountId, setAccountId] = useState(initialAccountId);
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+  const [stockFilter, setStockFilter] = useState<StockFilter>("all");
+  const [shipFilter, setShipFilter] = useState<ShipFilter>("all");
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const { data: accountsData } = useListAccounts();
   const accounts = (
     accountsData as { data?: { id: string; mlNickname?: string | null }[] } | null
@@ -469,14 +548,13 @@ export function CatalogReport({ initialAccountId = "all" }: { initialAccountId?:
   const [products, setProducts] = useState<ReportProduct[] | null>(null);
   const [truncatedAt, setTruncatedAt] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [ready, setReady] = useState(false);
+  const [readyHtml, setReadyHtml] = useState<string | null>(null);
   const generatedAt = useMemo(() => new Date(), [accountId]);
 
   useEffect(() => {
     let cancelled = false;
     setProducts(null);
     setError(null);
-    setReady(false);
     setTruncatedAt(null);
 
     (async () => {
@@ -516,16 +594,38 @@ export function CatalogReport({ initialAccountId = "all" }: { initialAccountId?:
     };
   }, [accountId]);
 
-  const html = useMemo(() => {
+  const visibleProducts = useMemo(() => {
     if (!products) return null;
+    return products.filter(
+      (product) =>
+        matchesStatus(product, statusFilter) &&
+        matchesStock(product, stockFilter) &&
+        matchesShip(product, shipFilter) &&
+        matchesType(product, typeFilter),
+    );
+  }, [products, statusFilter, stockFilter, shipFilter, typeFilter]);
+
+  const filtered =
+    statusFilter !== "all" || stockFilter !== "all" || shipFilter !== "all" || typeFilter !== "all";
+  const printedScope = scopeLabel({
+    accountLabel,
+    status: statusFilter,
+    stock: stockFilter,
+    ship: shipFilter,
+    listingType: typeFilter,
+  });
+
+  const html = useMemo(() => {
+    if (!visibleProducts) return null;
     return buildReportHtml({
-      products,
-      accountLabel,
+      products: visibleProducts,
+      scopeLabel: printedScope,
       nicknames,
       generatedAt,
       truncatedAt,
+      filtered,
     });
-  }, [products, accountLabel, nicknames, generatedAt, truncatedAt]);
+  }, [visibleProducts, printedScope, nicknames, generatedAt, truncatedAt, filtered]);
 
   const download = () => {
     if (!html) return;
@@ -548,32 +648,58 @@ export function CatalogReport({ initialAccountId = "all" }: { initialAccountId?:
         <div className="min-w-0 flex-1">
           <h1 className="text-base font-bold text-foreground">Relatório de anúncios</h1>
           <p className="text-xs text-muted-foreground">
-            Folha A4 · {accountLabel} · foto, SKU, MLB, cor, família e estoque
+            Folha A4
+            {products && visibleProducts
+              ? ` · ${visibleProducts.length} de ${products.length} anúncios`
+              : ` · ${accountLabel}`}
           </p>
         </div>
-        {accounts.length > 0 && (
-          <Select value={accountId} onValueChange={setAccountId}>
-            <SelectTrigger className="h-8 w-[180px] text-xs" aria-label="Conta do relatório">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">Todas as contas</SelectItem>
-              {accounts.map((account) => (
-                <SelectItem key={account.id} value={account.id}>
-                  {account.mlNickname ?? account.id.slice(0, 8)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
         <Button type="button" variant="outline" size="sm" className="h-8 text-xs" disabled={!html} onClick={download}>
           <Download className="w-3.5 h-3.5" />
           Baixar
         </Button>
-        <Button type="button" size="sm" className="h-8 text-xs" disabled={!html || !ready} onClick={print}>
+        <Button type="button" size="sm" className="h-8 text-xs" disabled={!html || readyHtml !== html} onClick={print}>
           <Printer className="w-3.5 h-3.5" />
           Imprimir
         </Button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-background px-4 py-2">
+        {accounts.length > 0 && (
+          <FilterSelect label="Loja" value={accountId} onValueChange={setAccountId}>
+            <SelectItem value="all">Todas as contas</SelectItem>
+            {accounts.map((account) => (
+              <SelectItem key={account.id} value={account.id}>
+                {account.mlNickname ?? account.id.slice(0, 8)}
+              </SelectItem>
+            ))}
+          </FilterSelect>
+        )}
+        <FilterSelect label="Situação" value={statusFilter} onValueChange={(value) => setStatusFilter(value as StatusFilter)}>
+          <SelectItem value="all">Todas</SelectItem>
+          <SelectItem value="active">Ativo</SelectItem>
+          <SelectItem value="inactive">Inativo</SelectItem>
+        </FilterSelect>
+        <FilterSelect label="Estoque" value={stockFilter} onValueChange={(value) => setStockFilter(value as StockFilter)}>
+          <SelectItem value="all">Todo</SelectItem>
+          <SelectItem value="critical">Crítico (&lt; 5)</SelectItem>
+          <SelectItem value="empty">Sem estoque</SelectItem>
+          <SelectItem value="in_stock">Com estoque</SelectItem>
+        </FilterSelect>
+        <FilterSelect label="Envio" value={shipFilter} onValueChange={(value) => setShipFilter(value as ShipFilter)}>
+          <SelectItem value="all">Todos</SelectItem>
+          <SelectItem value="full">Full</SelectItem>
+          <SelectItem value="flex">Flex</SelectItem>
+          <SelectItem value="cross">Cross</SelectItem>
+          <SelectItem value="catalog">Catálogo</SelectItem>
+        </FilterSelect>
+        <FilterSelect label="Tipo" value={typeFilter} onValueChange={(value) => setTypeFilter(value as TypeFilter)}>
+          <SelectItem value="all">Todos</SelectItem>
+          {MLB_LISTING_TYPES.map((type) => (
+            <SelectItem key={type.id} value={type.id}>
+              {type.label}
+            </SelectItem>
+          ))}
+        </FilterSelect>
       </div>
       <div className="min-h-0 flex-1 overflow-auto p-3 md:p-6">
         {!html && !error && (
@@ -588,11 +714,35 @@ export function CatalogReport({ initialAccountId = "all" }: { initialAccountId?:
             ref={frameRef}
             title="Relatório de anúncios para impressão A4"
             srcDoc={html}
-            onLoad={() => setReady(true)}
+            onLoad={() => setReadyHtml(html)}
             className="mx-auto block h-full min-h-[70vh] w-[210mm] max-w-none border border-border bg-white shadow-sm"
           />
         )}
       </div>
     </div>
+  );
+}
+
+function FilterSelect({
+  label,
+  value,
+  onValueChange,
+  children,
+}: {
+  label: string;
+  value: string;
+  onValueChange: (value: string) => void;
+  children: ReactNode;
+}) {
+  return (
+    <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      {label}
+      <Select value={value} onValueChange={onValueChange}>
+        <SelectTrigger className="h-8 w-[168px] text-xs text-foreground" aria-label={label}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>{children}</SelectContent>
+      </Select>
+    </label>
   );
 }

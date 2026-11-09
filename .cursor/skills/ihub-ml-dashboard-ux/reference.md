@@ -17,7 +17,7 @@ Rotas em `artifacts/ihub/src/App.tsx`. Navegação em `navItems` de `artifacts/i
 | --- | --- | --- |
 | `/dashboard` | Dashboard | Ver pedidos e vendas (hoje e mês), pendências, perguntas, estoque crítico, contas ativas, gráfico e custos extras do mês (Product Ads, frete Full, armazenagem). Filtro "Todas as contas". |
 | `/reports/sales` | Relatório de vendas | No submenu Relatórios. Pedidos pagos e confirmados no horário de Brasília. Mostra tipo de anúncio, SKU, logística, frete/custo operacional, imposto, A Receber, Ads rateado em itens com Product Ads e margem (A Receber − imposto − preço de compra − Ads). |
-| `/reports/listings` | Relatório de anúncios | No submenu Relatórios. Baixa e imprime em A4 o catálogo da conta (foto, SKU, MLB, cor, família, loja em destaque, estoque Full e local, preço e situação). Filtro "Todas as contas". |
+| `/reports/listings` | Relatório de anúncios | No submenu Relatórios. Baixa e imprime em A4 o catálogo filtrado (foto, SKU, MLB, cor, família, loja em destaque, estoque Full e local, preço e situação). Filtros: loja ("Todas as contas"), situação (ativo/inativo), estoque, envio e tipo de anúncio. |
 | `/ads` | Gestão Ads | Product Ads: gasto, faturamento, campanhas e alertas no período. |
 
 ## Catálogo e estoque
