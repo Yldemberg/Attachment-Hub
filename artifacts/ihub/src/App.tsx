@@ -21,6 +21,7 @@ import Integrations from "@/pages/Integrations";
 import Profile from "@/pages/Profile";
 import GeneralInventory from "@/pages/inventory/GeneralInventory";
 import SalesReport from "@/pages/reports/SalesReport";
+import ListingsReport from "@/pages/reports/ListingsReport";
 import Promotions from "@/pages/promotions/Promotions";
 import PromotionDetail from "@/pages/promotions/PromotionDetail";
 import CriticalAds from "@/pages/CriticalAds";
@@ -173,6 +174,14 @@ function AppRoutes() {
         <ProtectedRoute>
           <AppLayout>
             <SalesReport />
+          </AppLayout>
+        </ProtectedRoute>
+      </Route>
+
+      <Route path="/reports/listings">
+        <ProtectedRoute>
+          <AppLayout>
+            <ListingsReport />
           </AppLayout>
         </ProtectedRoute>
       </Route>

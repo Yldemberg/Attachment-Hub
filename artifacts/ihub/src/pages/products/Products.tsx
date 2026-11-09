@@ -42,6 +42,7 @@ import {
   Clapperboard,
   X,
   Loader2,
+  Printer,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -1339,6 +1340,18 @@ export default function Products() {
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <Link
+              href={
+                accountId !== "all"
+                  ? `/reports/listings?account=${encodeURIComponent(accountId)}`
+                  : "/reports/listings"
+              }
+            >
+              <Button type="button" size="sm" variant="outline" className="h-7 text-xs gap-1">
+                <Printer className="w-3.5 h-3.5" />
+                Relatório A4
+              </Button>
+            </Link>
             <Link href="/products/new">
               <Button size="sm" className="h-7 text-xs gap-1">
                 <Plus className="w-3.5 h-3.5" />
@@ -1940,6 +1953,7 @@ export default function Products() {
           if (closeDialog) closeListing({ id: closeDialog.productId });
         }}
       />
+
     </div>
   );
 }

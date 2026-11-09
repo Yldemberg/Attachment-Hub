@@ -9,14 +9,15 @@ Rotas em `artifacts/ihub/src/App.tsx`. Navegação em `navItems` de `artifacts/i
 | `/questions` | Perguntas | Responder perguntas abertas. Sem resposta, o anúncio perde conversão. O dashboard lista as 3 mais recentes com resposta rápida e o KPI aponta para cá. |
 | `/orders`, `/orders/:id` | Pedidos | Tratar pedidos pendentes. O id visível é o do Mercado Livre (`mlOrderId`). |
 | `/critical-ads` | Anúncios Críticos | Corrigir anúncio com diagnóstico do Mercado Livre. Busca por loja, título ou problema. |
-| `/products` | Produtos | Achar anúncio por MLB, SKU ou título. Estoque `< 5` é crítico; `<= 20` é baixo. O KPI de baixo estoque do dashboard aponta para cá. |
+| `/products` | Produtos | Achar anúncio por MLB, SKU ou título. Estoque `< 5` é crítico; `<= 20` é baixo. O KPI de baixo estoque do dashboard aponta para cá. O atalho Relatório A4 abre o submenu Relatórios → Anúncios. |
 
 ## Dinheiro
 
 | Rota | Tela | O que o vendedor faz |
 | --- | --- | --- |
 | `/dashboard` | Dashboard | Ver pedidos e vendas (hoje e mês), pendências, perguntas, estoque crítico, contas ativas, gráfico e custos extras do mês (Product Ads, frete Full, armazenagem). Filtro "Todas as contas". |
-| `/reports/sales` | Relatório de vendas | Pedidos pagos e confirmados no horário de Brasília. Mostra tipo de anúncio, SKU, logística, frete/custo operacional, imposto, A Receber, Ads rateado em itens com Product Ads e margem (A Receber − imposto − preço de compra − Ads). |
+| `/reports/sales` | Relatório de vendas | No submenu Relatórios. Pedidos pagos e confirmados no horário de Brasília. Mostra tipo de anúncio, SKU, logística, frete/custo operacional, imposto, A Receber, Ads rateado em itens com Product Ads e margem (A Receber − imposto − preço de compra − Ads). |
+| `/reports/listings` | Relatório de anúncios | No submenu Relatórios. Baixa e imprime em A4 o catálogo da conta (foto, SKU, MLB, cor, família, estoque, preço e situação). Filtro "Todas as contas". |
 | `/ads` | Gestão Ads | Product Ads: gasto, faturamento, campanhas e alertas no período. |
 
 ## Catálogo e estoque

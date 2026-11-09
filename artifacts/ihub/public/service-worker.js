@@ -1,4 +1,4 @@
-const CACHE_NAME = "ihub-v1";
+const CACHE_NAME = "ihub-v2";
 const STATIC_ASSETS = ["/", "/index.html", "/manifest.json"];
 
 self.addEventListener("install", (event) => {
@@ -23,6 +23,25 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
 
   if (url.pathname.startsWith("/api")) return;
+  if (url.pathname === "/service-worker.js") return;
+
+  const isDocument =
+    event.request.mode === "navigate" || event.request.destination === "document";
+
+  if (isDocument) {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response && response.status === 200 && response.type === "basic") {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone));
+          }
+          return response;
+        })
+        .catch(async () => (await caches.match(event.request)) || (await caches.match("/index.html")))
+    );
+    return;
+  }
 
   event.respondWith(
     caches.match(event.request).then((cached) => {

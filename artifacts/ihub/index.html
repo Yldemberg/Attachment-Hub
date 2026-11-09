@@ -21,6 +21,14 @@
     <script type="module" src="/src/main.tsx"></script>
     <script>
       if ("serviceWorker" in navigator) {
+        if (navigator.serviceWorker.controller) {
+          var reloading = false;
+          navigator.serviceWorker.addEventListener("controllerchange", function () {
+            if (reloading) return;
+            reloading = true;
+            window.location.reload();
+          });
+        }
         window.addEventListener("load", function () {
           navigator.serviceWorker.register("/service-worker.js").catch(function (err) {
             console.warn("Service worker registration failed:", err);
