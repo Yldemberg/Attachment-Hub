@@ -125,19 +125,10 @@ function codeLines(p: ReportProduct): string[] {
   return lines;
 }
 
-function familyCode(id: string): string {
-  if (id.startsWith("#")) return id;
-  if (/^\d+$/.test(id)) return `#${id}`;
-  return id;
-}
-
-function familyText(p: ReportProduct): string | null {
-  const name = p.familyName?.trim() || "";
+function familyNumber(p: ReportProduct): string | null {
   const id = p.familyId?.trim() || "";
-  if (name && id) return `${name} · ${familyCode(id)}`;
-  if (name) return name;
-  if (id) return familyCode(id);
-  return null;
+  if (!id) return null;
+  return id.replace(/^#/, "");
 }
 
 function colorsFromAttributes(raw: unknown): string[] {
@@ -216,10 +207,6 @@ function salePrice(p: ReportProduct): number | null {
   return p.amount ?? p.price ?? null;
 }
 
-function familySortKey(p: ReportProduct): string {
-  return (p.familyName?.trim() || p.familyId?.trim() || "\uffff").toLowerCase();
-}
-
 function normalizePhotoUrl(raw?: string | null): string | null {
   if (!raw) return null;
   let url = raw.trim();
@@ -270,14 +257,10 @@ function buildReportHtml(input: {
 }): string {
   const { products: source, accountLabel, nicknames, generatedAt, truncatedAt } = input;
   const products = [...source].sort((a, b) => {
-    const byStore = storeName(a, nicknames).localeCompare(storeName(b, nicknames), "pt-BR");
-    if (byStore !== 0) return byStore;
-    const byFamily = familySortKey(a).localeCompare(familySortKey(b), "pt-BR");
-    if (byFamily !== 0) return byFamily;
-    const bySku = (listingSku(a) ?? "\uffff").localeCompare(listingSku(b) ?? "\uffff", "pt-BR", {
-      numeric: true,
-      sensitivity: "base",
-    });
+    const skuA = listingSku(a);
+    const skuB = listingSku(b);
+    if (!skuA !== !skuB) return skuA ? -1 : 1;
+    const bySku = (skuA ?? "").localeCompare(skuB ?? "", "pt-BR", { numeric: true, sensitivity: "base" });
     if (bySku !== 0) return bySku;
     return (listingCode(a) ?? "").localeCompare(listingCode(b) ?? "", "pt-BR", { numeric: true });
   });
@@ -291,12 +274,11 @@ function buildReportHtml(input: {
     .map((p) => (p.lastSyncedAt ? new Date(p.lastSyncedAt).getTime() : 0))
     .reduce((max, value) => Math.max(max, value), 0);
 
-  let previousStore = "";
   const rows = products
     .map((p) => {
       const sku = listingSku(p);
       const colors = listingColors(p);
-      const family = familyText(p);
+      const family = familyNumber(p);
       const lines = variationLines(p.variationsJson);
       const visibleLines = lines.slice(0, 6);
       const hidden = lines.length - visibleLines.length;
@@ -317,13 +299,8 @@ function buildReportHtml(input: {
             `<div class="stockline"><span class="ch">${esc(part.label)}</span> <span class="qty ${stockClass(part.qty)}">${part.qty == null ? "—" : part.qty}</span></div>`,
         )
         .join("");
-      const storeBanner =
-        store !== previousStore
-          ? `<tr class="store"><td colspan="8">${esc(store)}</td></tr>`
-          : "";
-      previousStore = store;
 
-      return `${storeBanner}<tr>
+      return `<tr>
         <td class="photo">${
           photo
             ? `<img src="${esc(photo)}" alt="" referrerpolicy="no-referrer" />`
@@ -331,7 +308,7 @@ function buildReportHtml(input: {
         }</td>
         <td>
           <div class="title">${esc(p.title?.trim() || "Sem título")}</div>
-          <div class="sub">SKU ${esc(sku ?? "—")}</div>
+          <div class="sku">SKU ${esc(sku ?? "—")}</div>
           ${
             codeLines(p).length
               ? codeLines(p).map((line) => `<div class="sub">${esc(line)}</div>`).join("")
@@ -396,12 +373,12 @@ function buildReportHtml(input: {
     col.stock { width: 14%; }
     col.price { width: 11%; }
     col.sit { width: 12%; }
-    tr.store td { background: #111827; color: #fff; font-size: 11pt; font-weight: 700; letter-spacing: 0.03em; padding: 5px 8px; }
     td.loja { font-weight: 700; color: #1e3a8a; background: #eef2ff; }
     td.photo { width: 16mm; }
     td.photo img, .nophoto { width: 14mm; height: 14mm; object-fit: cover; border: 1px solid #e5e5e5; border-radius: 2px; background: #f4f4f5; }
     .nophoto { display: flex; align-items: center; justify-content: center; color: #888; font-size: 6pt; text-align: center; }
-    .title { font-weight: 600; font-size: 8.5pt; line-height: 1.25; }
+    .title { font-weight: 400; font-size: 2.83pt; line-height: 1.2; color: #4b5563; }
+    .sku { display: inline-block; margin-top: 1px; font-weight: 700; font-size: 9pt; line-height: 1.2; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; color: #111; background: #fef3c7; padding: 1px 4px; border-radius: 2px; }
     .sub, .sit { color: #333; font-size: 7.5pt; line-height: 1.35; }
     .sub { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
     .vars { margin-top: 2px; color: #333; font-size: 7.5pt; line-height: 1.35; }
