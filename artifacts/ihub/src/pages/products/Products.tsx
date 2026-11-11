@@ -17,6 +17,7 @@ import {
   NotificationType,
 } from "@workspace/api-client-react";
 import { cn, formatCurrency } from "@/lib/utils";
+import { isEmptyStock, pooledStockLines, stockLinesOf, StockLines } from "@/components/StockLines";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Search,
@@ -27,8 +28,6 @@ import {
   Zap,
   Tag,
   Library,
-  AlertTriangle,
-  AlertCircle,
   Pencil,
   Plus,
   FileEdit,
@@ -116,6 +115,8 @@ interface Product {
   /** Mercado Livre User Products: agrupa os anúncios que são variações entre si. */
   familyId?: string | null;
   familyName?: string | null;
+  stockLines?: Array<{ channel: "full" | "local"; quantity: number | null }>;
+  skuStock?: { full: number | null; local: number | null } | null;
 }
 
 interface StockUpdateDialog {
@@ -255,8 +256,7 @@ function ProductCard({
   const isFlex = productOffersFlex(p);
   const isCross = p.logisticType === "cross_docking";
 
-  const qty = p.availableQuantity ?? 0;
-  const stockColor = stockTextColor(p.availableQuantity);
+  const lines = stockLinesOf(p);
 
   const statusBadgeCls =
     p.status === "active"
@@ -376,7 +376,7 @@ function ProductCard({
           <img
             src={p.thumbnail}
             alt=""
-            className={`${thumbCls} ${qty === 0 ? "grayscale opacity-50" : ""}`}
+            className={`${thumbCls} ${isEmptyStock(p) ? "grayscale opacity-50" : ""}`}
           />
         ) : (
           <div className={`${thumbCls} flex items-center justify-center`}>
@@ -407,9 +407,7 @@ function ProductCard({
             )}
           </div>
           <div className="sm:hidden flex items-center justify-between gap-2 mt-1">
-            <span className={`text-sm font-bold tabular-nums ${stockColor}`}>
-              {qty} <span className="text-[10px] text-muted-foreground font-medium">un.</span>
-            </span>
+            <StockLines lines={lines} />
             <span className="flex flex-col items-end gap-0 min-w-0">
               {isPromo && listPrice != null ? (
                 <span className="text-muted-foreground text-[10px] line-through leading-none">
@@ -481,12 +479,7 @@ function ProductCard({
         </div>
 
         <div className="hidden sm:flex flex-col items-end gap-1.5 flex-shrink-0 min-w-[120px]">
-          <div className="flex items-center gap-1 justify-end">
-            <span className={`text-lg font-bold leading-none tabular-nums ${stockColor}`}>{qty}</span>
-            <span className="text-[10px] text-muted-foreground font-medium">un.</span>
-            {qty > 0 && qty < 3 && <AlertTriangle className="w-3 h-3 text-red-500 shrink-0" />}
-            {qty >= 3 && qty <= 7 && <AlertCircle className="w-3 h-3 text-amber-500 shrink-0" />}
-          </div>
+          <StockLines lines={lines} quantityClassName="text-lg" />
           <p className="text-amber-600 text-sm font-semibold">{formatCurrency(salePrice)}</p>
           {isPromo && listPrice != null ? (
             <p className="text-muted-foreground text-[10px] line-through">{formatCurrency(listPrice)}</p>
@@ -637,10 +630,16 @@ function ProductCard({
                   <span className="mr-1 text-[10px] font-medium text-muted-foreground sm:hidden">Preço</span>
                   {formatCurrency(v.price)}
                 </p>
-                <p className={cn("text-sm font-bold tabular-nums sm:text-right", empty ? "text-red-600" : stockTextColor(v.availableQuantity))}>
+                <div className="sm:flex sm:justify-end">
                   <span className="mr-1 text-[10px] font-medium text-muted-foreground sm:hidden">Estoque</span>
-                  {empty ? "Sem estoque" : <>{v.availableQuantity} <span className="text-[10px] font-medium text-muted-foreground">un.</span></>}
-                </p>
+                  {stockLinesOf(p).some((line) => line.channel === "full") ? (
+                    <StockLines lines={stockLinesOf(p)} />
+                  ) : (
+                    <p className={cn("text-sm font-bold tabular-nums sm:text-right", empty ? "text-red-600" : stockTextColor(v.availableQuantity))}>
+                      {empty ? "Sem estoque" : <>{v.availableQuantity} <span className="text-[10px] font-medium text-muted-foreground">un.</span></>}
+                    </p>
+                  )}
+                </div>
                 <p className="text-sm tabular-nums text-muted-foreground sm:text-right">
                   <span className="mr-1 text-[10px] font-medium text-muted-foreground sm:hidden">Vendidos</span>
                   {v.soldQuantity}
@@ -665,8 +664,8 @@ function FamilyGroup({
   children: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
-  const qty = products.reduce((sum, p) => sum + (p.availableQuantity ?? 0), 0);
-  const outOfStock = products.filter((p) => (p.availableQuantity ?? 0) <= 0).length;
+  const lines = pooledStockLines(products);
+  const outOfStock = products.filter((p) => isEmptyStock(p)).length;
   const prices = products
     .map((p) => listingSalePrice(p))
     .filter((n): n is number => n != null);
@@ -730,9 +729,7 @@ function FamilyGroup({
           ) : null}
         </div>
         <div className="hidden max-w-[11rem] shrink-0 flex-col items-end gap-1 text-right sm:flex">
-          <p className={cn("text-lg font-bold leading-none tabular-nums", stockTextColor(qty))}>
-            {qty} <span className="text-[10px] font-medium text-muted-foreground">un.</span>
-          </p>
+          <StockLines lines={lines} quantityClassName="text-lg" />
           <p className="text-sm font-semibold tabular-nums text-amber-600">
             {minPrice == null
               ? "—"

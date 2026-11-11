@@ -2,8 +2,9 @@ import { Router } from "express";
 import { requireAuth } from "../lib/auth";
 import { requireActivePlan } from "../lib/trial";
 import { getDb } from "../lib/db";
-import { productsTable, accountsTable, fullStockSnapshotTable, skuMandateInventoryTable } from "@workspace/db/schema";
-import { eq, and, or, inArray, lt, sql, gt, isNotNull, asc } from "drizzle-orm";
+import { productsTable, accountsTable } from "@workspace/db/schema";
+import { eq, and, or, inArray, sql, gt, isNotNull, asc } from "drizzle-orm";
+import { loadListingStock, stockFieldsFor, isCriticalStock, type ListingStockSource } from "../lib/listing-stock";
 import { getUserAccountIds } from "../lib/account-scope";
 import { isAmazonProductRow, productHasFullLocalStock } from "../lib/product-sku";
 import {
@@ -222,7 +223,25 @@ function handleMlListingRouteError(
   res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
 }
 
-async function formatProductResponse(product: ProductRow) {
+function listingStockSource(product: {
+  id: string;
+  sku: string | null;
+  isFull: boolean;
+  isFlex: boolean;
+  logisticType: string | null;
+  availableQuantity: number;
+}): ListingStockSource {
+  return {
+    id: product.id,
+    sku: product.sku,
+    isFull: product.isFull,
+    isFlex: product.isFlex,
+    logisticType: product.logisticType,
+    availableQuantity: product.availableQuantity,
+  };
+}
+
+async function formatProductResponse(product: ProductRow, userId?: string) {
   const db = getDb();
   const [account] = await db
     .select({
@@ -236,8 +255,16 @@ async function formatProductResponse(product: ProductRow) {
     .from(accountsTable)
     .where(eq(accountsTable.id, product.accountId));
 
+  const stock = userId
+    ? stockFieldsFor(
+        await loadListingStock(userId, [product.accountId], [listingStockSource(product)]),
+        product,
+      )
+    : {};
+
   return {
     ...product,
+    ...stock,
     price: product.price !== null ? Number(product.price) : null,
     originalPrice: product.originalPrice !== null ? Number(product.originalPrice) : null,
     amount: product.amount !== null ? Number(product.amount) : null,
@@ -249,84 +276,6 @@ async function formatProductResponse(product: ProductRow) {
 /** Escape `%`, `_` and `\` for use in ILIKE … ESCAPE '\\' (PostgreSQL). */
 function escapeIlikePattern(token: string): string {
   return token.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
-}
-
-type ListingStockLine = { channel: "full" | "local"; quantity: number | null };
-
-type ListingStockSource = {
-  id: string;
-  sku: string | null;
-  isFull: boolean;
-  isFlex: boolean;
-  logisticType: string | null;
-  availableQuantity: number;
-};
-
-/** Full vem do snapshot do centro. Local do anúncio comum é a quantidade do anúncio; no Full com depósito local, é o mandatário do SKU. */
-async function listingStockLines(
-  userId: string,
-  rows: ListingStockSource[],
-): Promise<Map<string, ListingStockLine[]>> {
-  const out = new Map<string, ListingStockLine[]>();
-  if (rows.length === 0) return out;
-
-  const db = getDb();
-  const ids = rows.map((row) => row.id);
-  const [snaps, mandates] = await Promise.all([
-    db
-      .select({
-        productId: fullStockSnapshotTable.productId,
-        inventoryId: fullStockSnapshotTable.inventoryId,
-        availableQuantity: fullStockSnapshotTable.availableQuantity,
-      })
-      .from(fullStockSnapshotTable)
-      .where(inArray(fullStockSnapshotTable.productId, ids)),
-    db
-      .select({
-        sku: skuMandateInventoryTable.sku,
-        quantity: skuMandateInventoryTable.quantity,
-      })
-      .from(skuMandateInventoryTable)
-      .where(eq(skuMandateInventoryTable.userId, userId)),
-  ]);
-
-  const fullByProduct = new Map<string, number>();
-  const localSnapByProduct = new Map<string, number>();
-  for (const snap of snaps) {
-    if (!snap.productId) continue;
-    const bucket = snap.inventoryId.startsWith("local:") ? localSnapByProduct : fullByProduct;
-    bucket.set(snap.productId, (bucket.get(snap.productId) ?? 0) + snap.availableQuantity);
-  }
-
-  const mandateBySku = new Map<string, number>();
-  for (const mandate of mandates) {
-    const sku = mandate.sku.trim().toLowerCase();
-    if (sku) mandateBySku.set(sku, mandate.quantity);
-  }
-
-  for (const row of rows) {
-    const sellsFullLocal = productHasFullLocalStock(row);
-    const snapFull = fullByProduct.has(row.id) ? fullByProduct.get(row.id)! : null;
-    const snapLocal = localSnapByProduct.has(row.id) ? localSnapByProduct.get(row.id)! : null;
-    const mandate = row.sku?.trim() ? mandateBySku.get(row.sku.trim().toLowerCase()) : undefined;
-    const lines: ListingStockLine[] = [];
-
-    if (row.isFull || snapFull != null) {
-      lines.push({ channel: "full", quantity: snapFull ?? (row.isFull ? row.availableQuantity : null) });
-    }
-    if (!row.isFull) {
-      lines.push({ channel: "local", quantity: row.availableQuantity });
-    } else if (sellsFullLocal) {
-      lines.push({ channel: "local", quantity: snapLocal ?? mandate ?? null });
-    }
-
-    if (lines.length === 0) {
-      lines.push({ channel: "local", quantity: row.availableQuantity });
-    }
-    out.set(row.id, lines);
-  }
-
-  return out;
 }
 
 function isPickerMode(raw: string | string[] | undefined): boolean {
@@ -441,13 +390,13 @@ router.get("/products", ...auth, async (req, res) => {
       .from(accountsTable)
       .where(inArray(accountsTable.id, accountIds));
     const accountMap = Object.fromEntries(accounts.map((a) => [a.id, a]));
-    const stockLinesById = await listingStockLines(req.user!.id, rows);
+    const stockBundle = await loadListingStock(req.user!.id, accountIds, rows.map(listingStockSource));
 
     if (picker) {
       res.json({
         data: rows.map((p) => ({
           ...p,
-          stockLines: stockLinesById.get(p.id) ?? [],
+          ...stockFieldsFor(stockBundle, p),
           price: p.price !== null ? Number(p.price) : null,
           originalPrice: p.originalPrice !== null ? Number(p.originalPrice) : null,
           amount: p.amount !== null ? Number(p.amount) : null,
@@ -485,7 +434,7 @@ router.get("/products", ...auth, async (req, res) => {
                 return { ...stored, picture_url: live?.picture_url ?? (stored as { picture_url?: string | null }).picture_url ?? null };
               })
             : liveVariations ?? p.variationsJson,
-        stockLines: stockLinesById.get(p.id) ?? [],
+        ...stockFieldsFor(stockBundle, p),
         account: accountMap[p.accountId] ?? null,
       })),
       pagination: { page: pageNum, limit: limitNum, total, totalPages: Math.ceil(total / limitNum) },
@@ -500,7 +449,8 @@ router.get("/products/low-stock", ...auth, async (req, res) => {
   try {
     const db = getDb();
     const { account_id, threshold = "5" } = req.query as Record<string, string>;
-    const thresholdNum = parseInt(threshold);
+    const parsedThreshold = Number.parseInt(threshold, 10);
+    const thresholdNum = Number.isFinite(parsedThreshold) ? parsedThreshold : 5;
 
     const accountIds = await getUserAccountIds(req.user!.id, account_id);
     if (accountIds.length === 0) {
@@ -511,7 +461,11 @@ router.get("/products/low-stock", ...auth, async (req, res) => {
     const rows = await db
       .select()
       .from(productsTable)
-      .where(and(inArray(productsTable.accountId, accountIds), lt(productsTable.availableQuantity, thresholdNum)));
+      .where(inArray(productsTable.accountId, accountIds));
+    const stockBundle = await loadListingStock(req.user!.id, accountIds, rows.map(listingStockSource));
+    const critical = rows.filter((row) =>
+      isCriticalStock(stockBundle.linesByProductId.get(row.id) ?? [], thresholdNum),
+    );
 
     const accounts = await db
       .select({ id: accountsTable.id, mlNickname: accountsTable.mlNickname, mlUserId: accountsTable.mlUserId })
@@ -520,8 +474,9 @@ router.get("/products/low-stock", ...auth, async (req, res) => {
     const accountMap = Object.fromEntries(accounts.map((a) => [a.id, a]));
 
     res.json({
-      data: rows.map((p) => ({
+      data: critical.map((p) => ({
         ...p,
+        ...stockFieldsFor(stockBundle, p),
         price: p.price !== null ? Number(p.price) : null,
         originalPrice: p.originalPrice !== null ? Number(p.originalPrice) : null,
         account: accountMap[p.accountId] ?? null,
@@ -897,17 +852,7 @@ router.get("/products/:id", ...auth, async (req, res) => {
       return;
     }
 
-    const [account] = await db
-      .select({ id: accountsTable.id, mlNickname: accountsTable.mlNickname, mlUserId: accountsTable.mlUserId })
-      .from(accountsTable)
-      .where(eq(accountsTable.id, product.accountId));
-
-    res.json({
-      ...product,
-      price: product.price !== null ? Number(product.price) : null,
-      originalPrice: product.originalPrice !== null ? Number(product.originalPrice) : null,
-      account: account ?? null,
-    });
+    res.json(await formatProductResponse(product, req.user!.id));
   } catch (err) {
     req.log.error({ err }, "Failed to get product");
     res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
@@ -1001,7 +946,7 @@ router.get("/products/:id/listing-detail", ...auth, async (req, res) => {
     const detail = await getMlListingDetail(product.accountId, product.mlItemId);
     const conditionAttr = detail.attributes.find((a) => a.id === "ITEM_CONDITION");
     res.json({
-      product: await formatProductResponse(product),
+      product: await formatProductResponse(product, req.user!.id),
       description: detail.description,
       pictures: detail.pictures,
       attributes: detail.attributes,

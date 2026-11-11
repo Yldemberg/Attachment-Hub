@@ -3,7 +3,8 @@ import { requireAuth } from "../lib/auth";
 import { requireActivePlan } from "../lib/trial";
 import { getDb } from "../lib/db";
 import { ordersTable, questionsTable, productsTable, accountsTable, inventorySkuFinancialsTable } from "@workspace/db/schema";
-import { eq, and, inArray, lt, sql, desc } from "drizzle-orm";
+import { eq, and, inArray, sql, desc } from "drizzle-orm";
+import { countCriticalStock } from "../lib/listing-stock";
 import { getUserAccountIds } from "../lib/account-scope";
 import {
   PAID_ORDER_STATUSES,
@@ -64,7 +65,7 @@ router.get("/dashboard/summary", ...auth, async (req, res) => {
       return;
     }
 
-    const [todaySalesRow, monthSalesRow, todayOrdersRow, monthOrdersRow, pendingOrdersRow, unansweredQRow, criticalStockRow] =
+    const [todaySalesRow, monthSalesRow, todayOrdersRow, monthOrdersRow, pendingOrdersRow, unansweredQRow, criticalStockCount] =
       await Promise.all([
         db
           .select({ total: sql<number>`coalesce(sum(cast(${ordersTable.totalAmount} as numeric)), 0)` })
@@ -114,10 +115,7 @@ router.get("/dashboard/summary", ...auth, async (req, res) => {
           .select({ count: sql<number>`cast(count(*) as int)` })
           .from(questionsTable)
           .where(and(inArray(questionsTable.accountId, accountIds), eq(questionsTable.status, "unanswered"))),
-        db
-          .select({ count: sql<number>`cast(count(*) as int)` })
-          .from(productsTable)
-          .where(and(inArray(productsTable.accountId, accountIds), lt(productsTable.availableQuantity, 5))),
+        countCriticalStock(req.user!.id, accountIds),
       ]);
 
     res.json({
@@ -127,7 +125,7 @@ router.get("/dashboard/summary", ...auth, async (req, res) => {
       ordersMonth: monthOrdersRow[0]?.count ?? 0,
       pendingOrders: pendingOrdersRow[0]?.count ?? 0,
       unansweredQuestions: unansweredQRow[0]?.count ?? 0,
-      criticalStockCount: criticalStockRow[0]?.count ?? 0,
+      criticalStockCount,
       activeAccounts: accountIds.length,
     });
   } catch (err) {

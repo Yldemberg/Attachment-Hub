@@ -307,6 +307,8 @@ export type MlItem = {
     logistic_type: string;
     /** Shipping-level tags — "self_service_in" signals Flex/Coleta logistics. */
     tags?: string[] | null;
+    /** True when the buyer does not pay shipping. */
+    free_shipping?: boolean | null;
   };
   seller_custom_field?: string | null;
   /** Root-level attributes on GET /items/{id} (SELLER_SKU for listings without variations). */
@@ -805,11 +807,12 @@ export async function enrichMlItemCatalogListing(accountId: string, item: MlItem
 export async function enrichMlItem(accountId: string, item: MlItem): Promise<MlItem> {
   const needsTags = !Array.isArray(item.shipping?.tags);
   const needsLogisticType = !item.shipping?.logistic_type;
+  const needsFreeShipping = typeof item.shipping?.free_shipping !== "boolean";
   const needsCatalog = item.catalog_listing !== true;
-  if (!needsTags && !needsLogisticType && !needsCatalog) return item;
+  if (!needsTags && !needsLogisticType && !needsFreeShipping && !needsCatalog) return item;
   try {
     const full = await ml.get<MlItem>(accountId, `/items/${encodeURIComponent(item.id)}`);
-    const needsShipping = needsTags || needsLogisticType;
+    const needsShipping = needsTags || needsLogisticType || needsFreeShipping;
     return {
       ...item,
       ...(needsShipping ? { shipping: full.shipping ?? item.shipping } : {}),
@@ -819,6 +822,14 @@ export async function enrichMlItem(accountId: string, item: MlItem): Promise<MlI
     logger.warn({ err, itemId: item.id }, "ML fetch full item for enrichment failed");
     return item;
   }
+}
+
+/** Buyer-paid vs free shipping from GET /items. Null when the payload omitted the flag. */
+export function getMlFreeShipping(item: {
+  shipping?: { free_shipping?: boolean | null } | null;
+}): boolean | null {
+  const value = item.shipping?.free_shipping;
+  return typeof value === "boolean" ? value : null;
 }
 
 /** True when shipping logistic includes Mercado Envios Full (fulfillment). */

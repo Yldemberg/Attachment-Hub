@@ -2,7 +2,7 @@ import { Router } from "express";
 import { requireAuth } from "../lib/auth";
 import { requireActivePlan } from "../lib/trial";
 import { syncCriticalAdsFromMercadoLivre } from "../lib/critical-ads-sync";
-import { getDiagnosticoDb } from "../lib/diagnostico-db";
+import { ensureDiagnosticoSchema, getDiagnosticoDb } from "../lib/diagnostico-db";
 import { mlDiagnosticoCriticoTable } from "@workspace/db/schema";
 import { desc, ilike, or, sql } from "drizzle-orm";
 
@@ -21,8 +21,21 @@ function formatProblemas(value: unknown): string | null {
   return String(value);
 }
 
+function errorText(err: unknown): string {
+  if (!(err instanceof Error)) return "Unknown error";
+  const cause = err.cause instanceof Error ? err.cause.message.trim() : "";
+  return cause ? `${err.message}\n${cause}` : err.message;
+}
+
+function clientErrorDetail(err: unknown): string {
+  const cause = err instanceof Error && err.cause instanceof Error ? err.cause.message.trim() : "";
+  const detail = cause || (err instanceof Error ? err.message : "Unknown error");
+  return detail.replace(/postgres(?:ql)?:\/\/\S+/gi, "[redacted]").slice(0, 300);
+}
+
 router.get("/critical-ads", ...auth, async (req, res) => {
   try {
+    await ensureDiagnosticoSchema();
     const { search, page = "1", limit = "20", refresh } = req.query as Record<string, string>;
     if (refresh === "true") {
       if (!req.user?.id) {
@@ -87,16 +100,23 @@ router.get("/critical-ads", ...auth, async (req, res) => {
     });
   } catch (err) {
     console.error("GET /critical-ads error:", err);
-    const message = err instanceof Error ? err.message : "Unknown error";
+    const message = errorText(err);
     if (message.includes("ML_DIAGNOSTICO_DATABASE_URL")) {
       res.status(503).json({ error: "Critical ads database not configured" });
       return;
     }
-    if (message.includes("Mercado Livre") || message.includes("conectada")) {
-      res.status(502).json({ error: message });
+    if (
+      message.includes("Mercado Livre") ||
+      message.includes("conectada") ||
+      message.includes("ML API") ||
+      message.includes("ML token") ||
+      message.includes("ML credentials")
+    ) {
+      const detail = err instanceof Error ? err.message : message;
+      res.status(502).json({ error: detail });
       return;
     }
-    res.status(500).json({ error: "Failed to load critical ads" });
+    res.status(500).json({ error: `Failed to load critical ads: ${clientErrorDetail(err)}` });
   }
 });
 

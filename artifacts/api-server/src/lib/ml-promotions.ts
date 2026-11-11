@@ -3,6 +3,7 @@ import { logger } from "./logger";
 import { getDb } from "./db";
 import { productsTable, inventorySkuFinancialsTable, accountsTable } from "@workspace/db/schema";
 import { eq, and, inArray, or, sql, isNotNull, ilike } from "drizzle-orm";
+import { loadListingStock, sellableQuantity } from "./listing-stock";
 
 const ME2_LOGISTIC_TYPES = new Set([
   "fulfillment",
@@ -1432,9 +1433,35 @@ export async function enrichItemsWithProducts(
     .where(and(eq(productsTable.accountId, accountId), inArray(productsTable.mlItemId, itemIds)));
 
   const byItemId = Object.fromEntries(prods.map((p) => [p.mlItemId, p]));
+  const [account] = await db
+    .select({ userId: accountsTable.userId })
+    .from(accountsTable)
+    .where(eq(accountsTable.id, accountId))
+    .limit(1);
+  const stockBundle = account
+    ? await loadListingStock(
+        account.userId,
+        [accountId],
+        prods.flatMap((product) =>
+          product.id
+            ? [
+                {
+                  id: product.id,
+                  sku: product.sku,
+                  isFull: product.isFull,
+                  isFlex: product.isFlex,
+                  logisticType: product.logisticType,
+                  availableQuantity: product.availableQuantity,
+                },
+              ]
+            : [],
+        ),
+      )
+    : null;
 
   return items.map((item) => {
     const p = byItemId[item.id];
+    const lines = p?.id ? stockBundle?.linesByProductId.get(p.id) : undefined;
     return {
       ...item,
       productId: p?.id ?? null,
@@ -1442,7 +1469,7 @@ export async function enrichItemsWithProducts(
       sku: p?.sku ?? null,
       thumbnail: p?.thumbnail ?? null,
       permalink: p?.permalink ?? null,
-      availableQuantity: p?.availableQuantity ?? null,
+      availableQuantity: lines ? sellableQuantity(lines) : (p?.availableQuantity ?? null),
       mlCategoryId: p?.mlCategoryId ?? null,
       listingType: p?.listingType ?? null,
       logisticType: p?.logisticType ?? null,

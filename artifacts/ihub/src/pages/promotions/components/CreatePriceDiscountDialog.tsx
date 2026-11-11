@@ -28,6 +28,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn, formatCurrency } from "@/lib/utils";
+import { hasSellableStock, stockLinesOf, StockLines } from "@/components/StockLines";
 import { useToast } from "@/hooks/use-toast";
 import { ArrowLeft, Loader2, Package, Search } from "lucide-react";
 import {
@@ -169,7 +170,7 @@ export function CreatePriceDiscountDialog({
   const products = useMemo(
     () =>
       (productsData?.data ?? []).filter(
-        (p) => !!p.mlItemId && (p.availableQuantity ?? 0) > 0,
+        (p) => !!p.mlItemId && hasSellableStock(p),
       ),
     [productsData?.data],
   );
@@ -488,15 +489,9 @@ export function CreatePriceDiscountDialog({
                 <p className="text-sm font-medium text-foreground leading-snug line-clamp-2">
                   {selected.title ?? selected.mlItemId}
                 </p>
-                {selected.availableQuantity != null && (
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Estoque total:{" "}
-                    <span className="font-semibold text-foreground">
-                      {selected.availableQuantity} unidade
-                      {selected.availableQuantity !== 1 ? "s" : ""}
-                    </span>
-                  </p>
-                )}
+                <div className="mt-1">
+                  <StockLines lines={stockLinesOf(selected)} className="items-start" quantityClassName="text-xs" />
+                </div>
               </div>
             </div>
 

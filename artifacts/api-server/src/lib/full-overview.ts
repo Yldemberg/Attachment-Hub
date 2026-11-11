@@ -22,7 +22,7 @@ export type FullOverviewItem = {
   mlItemId: string | null;
   productId: string | null;
   permalink: string | null;
-  stockFull: number;
+  stockFull: number | null;
   notAvailable: number;
   unitsSoldPeriod: number;
   salesPerDay: number;
@@ -229,13 +229,14 @@ export async function buildFullOverviewForAccount(opts: {
   };
 
   for (const snap of snapshots) {
+    if (snap.inventoryId.startsWith("local:")) continue;
     if (snap.productId) {
       mergeSnap(snapByProductId, snap.productId, snap.availableQuantity, snap.notAvailableQuantity, snap.syncedAt);
     }
     if (snap.mlItemId) {
       mergeSnap(snapByMlItemId, snap.mlItemId, snap.availableQuantity, snap.notAvailableQuantity, snap.syncedAt);
     }
-    const sku = snap.sku.trim();
+    const sku = snap.sku.trim().toLowerCase();
     if (sku) {
       mergeSnap(snapBySku, sku, snap.availableQuantity, snap.notAvailableQuantity, snap.syncedAt);
     }
@@ -275,7 +276,7 @@ export async function buildFullOverviewForAccount(opts: {
 
     let snap: SnapAgg | undefined;
     if (sku) {
-      snap = snapBySku.get(sku);
+      snap = snapBySku.get(sku.toLowerCase());
     }
     if (!snap) {
       // Estoque compartilhado: evita somar o mesmo CD em vários anúncios — usa o maior snapshot.
@@ -288,11 +289,7 @@ export async function buildFullOverviewForAccount(opts: {
       }
     }
 
-    const fallbackStock = members.reduce(
-      (max, m) => Math.max(max, m.availableQuantity ?? 0),
-      0,
-    );
-    const stockFull = snap ? snap.available : fallbackStock;
+    const stockFull = snap ? snap.available : null;
     const notAvailable = snap ? snap.notAvailable : 0;
     const lastSyncedAt =
       snap?.syncedAt ??
@@ -329,16 +326,25 @@ export async function buildFullOverviewForAccount(opts: {
     const inTransitQty = inboundAgg?.qty ?? 0;
     const inboundScheduledDate = inboundAgg?.nextScheduledDate ?? null;
 
-    const metrics = computeFullSkuMetrics(
-      { stockFull, unitsSoldPeriod },
-      {
-        coverageTargetDays: settings.coverageTargetDays,
-        leadTimeDays: settings.leadTimeDays,
-        salesPeriodDays: settings.salesPeriodDays,
-        stuckMultiplier: settings.stuckMultiplier,
-        inTransit: inTransitQty,
-      },
-    );
+    const metrics =
+      stockFull == null
+        ? {
+            salesPerDay: 0,
+            coverageDays: null as number | null,
+            suggestedQty: 0,
+            sendBy: null as string | null,
+            status: "saudavel" as const,
+          }
+        : computeFullSkuMetrics(
+            { stockFull, unitsSoldPeriod },
+            {
+              coverageTargetDays: settings.coverageTargetDays,
+              leadTimeDays: settings.leadTimeDays,
+              salesPeriodDays: settings.salesPeriodDays,
+              stuckMultiplier: settings.stuckMultiplier,
+              inTransit: inTransitQty,
+            },
+          );
 
     items.push({
       sku: displaySku,

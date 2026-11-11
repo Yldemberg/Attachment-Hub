@@ -24,7 +24,8 @@ import {
   Tooltip,
   ResponsiveContainer,
 } from "recharts";
-import { formatCurrency, stockBgColor } from "@/lib/utils";
+import { formatCurrency } from "@/lib/utils";
+import { stockLinesOf, StockLines } from "@/components/StockLines";
 import {
   ShoppingCart,
   Clock,
@@ -65,7 +66,10 @@ interface Product {
   title?: string | null;
   sku?: string | null;
   availableQuantity?: number | null;
+  isFull?: boolean | null;
+  logisticType?: string | null;
   thumbnail?: string | null;
+  stockLines?: Array<{ channel: "full" | "local"; quantity: number | null }> | null;
 }
 
 interface ChartPoint {
@@ -500,9 +504,7 @@ export default function Dashboard() {
                         <p className="text-foreground text-xs truncate">{p.title}</p>
                         <p className="text-muted-foreground text-[10px]">{p.sku}</p>
                       </div>
-                      <span className={`text-xs font-bold px-1.5 py-0.5 rounded ${stockBgColor(p.availableQuantity)}`}>
-                        {p.availableQuantity ?? 0}
-                      </span>
+                      <StockLines lines={stockLinesOf(p)} quantityClassName="text-xs" />
                     </div>
                   </Link>
                 ))}

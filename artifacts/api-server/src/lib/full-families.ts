@@ -35,7 +35,7 @@ export type FullFamilyVariation = {
   /** Share of the family's period units. Null when sales are lifetime only. */
   salesSharePct: number | null;
   salesSource: "period" | "lifetime";
-  stockFull: number;
+  stockFull: number | null;
   coverageDays: number | null;
   suggestedQty: number;
   sendBy: string | null;
@@ -101,7 +101,7 @@ type VariationDraft = {
   thumbnail: string | null;
   unitsSold: number;
   salesSource: "period" | "lifetime";
-  stockFull: number;
+  stockFull: number | null;
   inTransitQty: number;
   onPromotion: boolean;
   promotions: FullFamilyPromotion[];
@@ -291,13 +291,14 @@ export async function buildFullFamiliesForAccount(opts: {
     prev.notAvailable += notAvailable;
   };
   for (const snap of snapshots) {
+    if (snap.inventoryId.startsWith("local:")) continue;
     if (snap.productId) {
       mergeSnap(snapByProductId, snap.productId, snap.availableQuantity, snap.notAvailableQuantity);
     }
     if (snap.mlItemId) {
       mergeSnap(snapByMlItemId, snap.mlItemId, snap.availableQuantity, snap.notAvailableQuantity);
     }
-    const sku = snap.sku.trim();
+    const sku = snap.sku.trim().toLowerCase();
     if (sku) mergeSnap(snapBySku, sku, snap.availableQuantity, snap.notAvailableQuantity);
   }
 
@@ -325,14 +326,14 @@ export async function buildFullFamiliesForAccount(opts: {
 
   const stockForSku = (sku: string | null): number | null => {
     if (!sku) return null;
-    const snap = snapBySku.get(sku);
+    const snap = snapBySku.get(sku.trim().toLowerCase());
     return snap ? snap.available : null;
   };
 
-  const stockForProducts = (group: ProductRow[], sku: string | null): number => {
+  const stockForProducts = (group: ProductRow[], sku: string | null): number | null => {
     const fromSku = stockForSku(sku);
     if (fromSku != null) return fromSku;
-    let best = 0;
+    let sum = 0;
     let found = false;
     for (const product of group) {
       const snap =
@@ -340,10 +341,9 @@ export async function buildFullFamiliesForAccount(opts: {
         (product.mlItemId ? snapByMlItemId.get(product.mlItemId) : undefined);
       if (!snap) continue;
       found = true;
-      best = Math.max(best, snap.available);
+      sum += snap.available;
     }
-    if (found) return best;
-    return group.reduce((max, product) => Math.max(max, product.availableQuantity ?? 0), 0);
+    return found ? sum : null;
   };
 
   const periodUnitsForProducts = (group: ProductRow[], sku: string | null): number => {
@@ -397,7 +397,7 @@ export async function buildFullFamiliesForAccount(opts: {
           unitsSold = Math.max(0, Number(variation.sold_quantity) || 0);
           salesSource = "lifetime";
         }
-        const snap = uniqueSku ? stockForSku(sku) : null;
+        const snap = sku ? stockForSku(sku) : null;
         const promo = promotionsFor(
           [single.mlItemId],
           promosByItem,
@@ -412,7 +412,7 @@ export async function buildFullFamiliesForAccount(opts: {
           thumbnail: trim(variation.picture_url) || single.thumbnail,
           unitsSold,
           salesSource,
-          stockFull: snap ?? Math.max(0, Number(variation.available_quantity) || 0),
+          stockFull: snap,
           inTransitQty: uniqueSku && sku ? (inboundBySku.get(sku)?.qty ?? 0) : 0,
           onPromotion: promo.onPromotion,
           promotions: promo.promotions,
@@ -470,10 +470,13 @@ export async function buildFullFamiliesForAccount(opts: {
     );
 
     const variations: FullFamilyVariation[] = drafts.map((draft) => {
-      const metrics = computeFullSkuMetrics(
-        { stockFull: draft.stockFull, unitsSoldPeriod: draft.salesSource === "period" ? draft.unitsSold : 0 },
-        { ...engineParams, inTransit: draft.inTransitQty },
-      );
+      const metrics =
+        draft.stockFull == null
+          ? { coverageDays: null, suggestedQty: 0, sendBy: null, status: "saudavel" as const }
+          : computeFullSkuMetrics(
+              { stockFull: draft.stockFull, unitsSoldPeriod: draft.salesSource === "period" ? draft.unitsSold : 0 },
+              { ...engineParams, inTransit: draft.inTransitQty },
+            );
       return {
         label: draft.label,
         sku: draft.sku,
@@ -506,7 +509,7 @@ export async function buildFullFamiliesForAccount(opts: {
           (row) =>
             row !== winner &&
             (row.status === "saudavel" || row.status === "parado") &&
-            row.stockFull > 0,
+            (row.stockFull ?? 0) > 0,
         )
       : [];
     const slow = holders.sort((a, b) => (b.coverageDays ?? Number.POSITIVE_INFINITY) - (a.coverageDays ?? Number.POSITIVE_INFINITY))[0];
@@ -524,7 +527,13 @@ export async function buildFullFamiliesForAccount(opts: {
       unitsSoldPeriod: familyPeriod,
       status: worstStatus(variations.map((row) => row.status)),
       sendBy: earliestSendBy(variations),
-      suggestedQty: variations.reduce((sum, row) => sum + row.suggestedQty, 0),
+      suggestedQty: variations.reduce((sum, row, index) => {
+        const key = row.sku?.trim().toLowerCase();
+        if (key && variations.findIndex((other) => other.sku?.trim().toLowerCase() === key) !== index) {
+          return sum;
+        }
+        return sum + row.suggestedQty;
+      }, 0),
       onPromotionCount: variations.filter((row) => row.onPromotion).length,
       variationCount: variations.length,
       boxLocked: !!slow,

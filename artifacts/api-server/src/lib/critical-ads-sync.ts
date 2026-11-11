@@ -387,7 +387,8 @@ export async function syncCriticalAdsFromMercadoLivre(userId: string): Promise<v
         alreadyListed,
       );
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Falha ao consultar o Mercado Livre";
+      const cause = err instanceof Error && err.cause instanceof Error ? err.cause.message.trim() : "";
+      const message = cause || (err instanceof Error ? err.message : "Falha ao consultar o Mercado Livre");
       failures.push(message);
       logger.error({ err, accountId: account.id }, "critical ads ML sync failed");
     }

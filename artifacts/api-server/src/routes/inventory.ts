@@ -16,6 +16,7 @@ import { patchAmazonListingQuantity } from "../lib/amazon-listings";
 import { recordSkuInventoryMovement, upsertSkuMandateQuantity } from "../lib/sku-mandate";
 import { propagateStockBySku, withSkuStockLock } from "../lib/order-mandate-stock";
 import { getUserAccountIds } from "../lib/account-scope";
+import { loadListingStock, skuKey } from "../lib/listing-stock";
 import {
   isAmazonProductRow,
   productHasFullLocalStock,
@@ -181,6 +182,20 @@ router.get("/inventory/search", ...auth, async (req, res) => {
       }
     }
 
+    const stockRows = [...bySku.values()].flat();
+    const stockBundle = await loadListingStock(
+      req.user!.id,
+      accountIds,
+      stockRows.map((row) => ({
+        id: row.id,
+        sku: row.sku?.trim() || row.amazonSku?.trim() || null,
+        isFull: row.isFull,
+        isFlex: row.isFlex,
+        logisticType: row.logisticType,
+        availableQuantity: row.availableQuantity,
+      })),
+    );
+
     const skus = [...bySku.keys()];
     const mandateRows =
       skus.length === 0
@@ -246,7 +261,8 @@ router.get("/inventory/search", ...auth, async (req, res) => {
         thumbnail: rep.thumbnail ?? null,
         titleShort,
         variationLabel: varLabel,
-        currentStock: rep.availableQuantity,
+        currentStock: stockBundle.skuStockBySku.get(skuKey(sku))?.local ?? 0,
+        stockFull: stockBundle.skuStockBySku.get(skuKey(sku))?.full ?? null,
         representativeProductId: rep.id,
         listingCount: list.length,
         nonFullListingCount,

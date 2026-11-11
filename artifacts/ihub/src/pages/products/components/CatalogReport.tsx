@@ -10,6 +10,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { formatCurrency } from "@/lib/utils";
+import { pooledUnits } from "@/components/StockLines";
 import { MLB_LISTING_TYPES } from "./listing-constants";
 import { parseVariations } from "./VariationsListing";
 
@@ -29,6 +30,7 @@ type ReportProduct = {
   isFull?: boolean | null;
   isFlex?: boolean | null;
   catalogListing?: boolean | null;
+  freeShipping?: boolean | null;
   logisticType?: string | null;
   thumbnail?: string | null;
   mlItemId?: string | null;
@@ -40,6 +42,7 @@ type ReportProduct = {
   familyName?: string | null;
   lastSyncedAt?: string | null;
   stockLines?: Array<{ channel: "full" | "local"; quantity: number | null }>;
+  skuStock?: { full: number | null; local: number | null } | null;
   account?: { mlNickname?: string | null } | null;
 };
 
@@ -155,14 +158,14 @@ function listingColors(p: ReportProduct): string[] {
   return colorsFromTitle(p.title ?? "");
 }
 
-function variationLines(raw: unknown): string[] {
+function variationLines(raw: unknown, hideQuantity: boolean): string[] {
   return parseVariations(raw).map((variation) => {
     const attrs = variation.attributes
       .map((attr) => attr.value)
       .filter((value) => value && value !== "—");
     const parts = [...attrs];
     if (variation.sku) parts.push(`SKU ${variation.sku}`);
-    parts.push(`${variation.availableQuantity} un.`);
+    if (!hideQuantity) parts.push(`${variation.availableQuantity} un.`);
     return parts.join(" · ");
   });
 }
@@ -178,6 +181,12 @@ function statusLabel(status?: string | null): string {
 function listingTypeLabel(id?: string | null): string | null {
   if (!id) return null;
   return MLB_LISTING_TYPES.find((type) => type.id === id)?.label ?? null;
+}
+
+function shippingPayerLabel(freeShipping?: boolean | null): string | null {
+  if (freeShipping === true) return "Frete Grátis";
+  if (freeShipping === false) return "Pago pelo Comprador";
+  return null;
 }
 
 function logisticsLabel(p: ReportProduct): string | null {
@@ -288,7 +297,8 @@ function stockParts(p: ReportProduct): Array<{ label: string; qty: number | null
     }));
   }
   const full = p.logisticType === "fulfillment" || !!p.isFull || (p.logisticType ?? "").includes("fulfillment");
-  return [{ label: full ? "Full" : "Local", qty: p.availableQuantity ?? 0 }];
+  if (full) return [{ label: "Full", qty: null }];
+  return [{ label: "Local", qty: p.availableQuantity ?? 0 }];
 }
 
 function knownQuantities(p: ReportProduct): number[] {
@@ -312,7 +322,7 @@ function buildReportHtml(input: {
     if (bySku !== 0) return bySku;
     return (listingCode(a) ?? "").localeCompare(listingCode(b) ?? "", "pt-BR", { numeric: true });
   });
-  const units = products.reduce((sum, p) => sum + knownQuantities(p).reduce((inner, qty) => inner + qty, 0), 0);
+  const units = pooledUnits(products);
   const critical = products.filter((p) => knownQuantities(p).some((qty) => qty < 5)).length;
   const empty = products.filter((p) => {
     const qtys = knownQuantities(p);
@@ -327,7 +337,7 @@ function buildReportHtml(input: {
       const sku = listingSku(p);
       const colors = listingColors(p);
       const family = familyNumber(p);
-      const lines = variationLines(p.variationsJson);
+      const lines = variationLines(p.variationsJson, isFullListing(p));
       const visibleLines = lines.slice(0, 6);
       const hidden = lines.length - visibleLines.length;
       const photo = photoSrc(p);
@@ -339,6 +349,7 @@ function buildReportHtml(input: {
         statusLabel(p.status),
         typeLabel,
         logistic,
+        shippingPayerLabel(p.freeShipping),
         sold > 0 ? `${sold} vendidos` : null,
       ].filter(Boolean);
       const stockHtml = stockParts(p)
@@ -495,6 +506,7 @@ function buildReportHtml(input: {
   <footer>
     Cor vem do atributo da variação. Sem atributo, usa a cor citada no título.
     Full é o saldo do centro; Local é o depósito do anúncio (no Full com estoque local, o mandatário do SKU).
+    Frete grátis ou pago pelo comprador vem do anúncio. Sem essa informação na última sincronização, a linha não aparece.
     Estoque vermelho é menor que 5; âmbar vai até 20. Imprima em A4 retrato ou salve como PDF.
   </footer>
 </body>

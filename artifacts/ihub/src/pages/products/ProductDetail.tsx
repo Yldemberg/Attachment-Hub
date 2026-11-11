@@ -12,6 +12,7 @@ import {
   getListListingTemplatesQueryKey,
 } from "@workspace/api-client-react";
 import { formatCurrency, formatDateTime, stockBgColor } from "@/lib/utils";
+import { stockLinesOf, StockLines } from "@/components/StockLines";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ArrowLeft, Copy, ExternalLink, FileEdit, LayoutTemplate, Package, RefreshCw, Tag, Trash2, Zap } from "lucide-react";
@@ -394,9 +395,7 @@ export default function ProductDetail() {
         <div className="bg-card border border-card-border rounded-xl p-5">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-foreground">Estoque disponível</h2>
-            <span className={`text-xl font-bold px-3 py-1 rounded-lg ${stockBgColor(p.availableQuantity)}`}>
-              {p.availableQuantity ?? 0}
-            </span>
+            <StockLines lines={stockLinesOf(p)} quantityClassName="text-xl" />
           </div>
 
           {!p.isFull && p.sku && (
@@ -474,9 +473,13 @@ export default function ProductDetail() {
                         {formatCurrency(v.price)}
                       </td>
                       <td className="px-5 py-2.5 text-right">
-                        <span className={`font-bold px-1.5 py-0.5 rounded ${stockBgColor(v.available_quantity)}`}>
-                          {v.available_quantity}
-                        </span>
+                        {p.isFull ? (
+                          <StockLines lines={stockLinesOf(p)} className="items-end" />
+                        ) : (
+                          <span className={`font-bold px-1.5 py-0.5 rounded ${stockBgColor(v.available_quantity)}`}>
+                            {v.available_quantity}
+                          </span>
+                        )}
                       </td>
                       <td className="px-5 py-2.5 text-right text-muted-foreground">
                         {v.sold_quantity}

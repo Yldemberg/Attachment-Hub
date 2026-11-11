@@ -1094,8 +1094,13 @@ function FullListingCard({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs sm:shrink-0">
-            <span className={cn("font-bold tabular-nums", stockColorClass(item.stockFull))}>
-              {item.stockFull} un.
+            <span
+              className={cn(
+                "font-bold tabular-nums",
+                item.stockFull == null ? "text-muted-foreground" : stockColorClass(item.stockFull),
+              )}
+            >
+              {item.stockFull == null ? "—" : `${item.stockFull} un.`}
             </span>
             <span
               className={cn(

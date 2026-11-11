@@ -141,6 +141,10 @@ export interface Product {
   createdAt: string;
   updatedAt: string;
   account?: AccountSummary | null;
+  /** Full = centro de distribuição; Local = depósito do anúncio ou mandatário do SKU. */
+  stockLines?: Array<{ channel: "full" | "local"; quantity: number | null }> | null;
+  /** Saldo físico do SKU, contado uma vez. */
+  skuStock?: { full: number | null; local: number | null } | null;
 }
 
 export interface ProductListResponse {
@@ -597,8 +601,10 @@ export interface InventorySearchItem {
   titleShort: string;
   /** Cor / tamanho etc. quando há variações */
   variationLabel?: string | null;
-  /** Estoque no anúncio representativo (banco) */
+  /** Local do SKU: mandatário, ou o menor saldo dos anúncios não Full. */
   currentStock: number;
+  /** Full do SKU: soma dos inventários de fulfillment distintos. Null se ainda não há snapshot. */
+  stockFull?: number | null;
   representativeProductId: string;
   /** Quantidade total de anúncios (Full e não Full) com este SKU */
   listingCount: number;
@@ -1496,7 +1502,7 @@ export interface FullOverviewItem {
   mlItemId?: string | null;
   productId?: string | null;
   permalink?: string | null;
-  stockFull: number;
+  stockFull: number | null;
   notAvailable: number;
   unitsSoldPeriod: number;
   salesPerDay: number;
@@ -1571,7 +1577,7 @@ export interface FullFamilyVariation {
   unitsSold: number;
   salesSharePct?: number | null;
   salesSource: FullFamilyVariationSalesSource;
-  stockFull: number;
+  stockFull: number | null;
   coverageDays?: number | null;
   suggestedQty: number;
   sendBy?: string | null;

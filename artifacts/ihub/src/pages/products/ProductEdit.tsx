@@ -20,6 +20,7 @@ import { buildProductsListReturnPath } from "@/lib/products-list-persistence";
 import type { ListingFormAttribute, UploadedPicture } from "./components/listing-constants";
 import { DynamicAttributesForm, validateRequiredAttributes } from "./components/DynamicAttributesForm";
 import { PictureUploader, readFileAsBase64 } from "./components/PictureUploader";
+import { stockLinesOf, StockLines } from "@/components/StockLines";
 
 export default function ProductEdit() {
   const { id } = useParams<{ id: string }>();
@@ -210,20 +211,26 @@ export default function ProductEdit() {
             </div>
             <div className="space-y-1.5">
               <Label>Estoque</Label>
-              <Input
-                type="number"
-                min={0}
-                value={availableQuantity}
-                onChange={(e) => setAvailableQuantity(e.target.value)}
-                disabled={isFull}
-                className="h-9"
-              />
               {isFull ? (
-                <p className="text-[11px] text-muted-foreground">Estoque FULL é gerenciado pelo ML.</p>
+                <>
+                  <StockLines lines={stockLinesOf(detail?.product ?? {})} className="items-start" />
+                  <p className="text-[11px] text-muted-foreground">
+                    O centro Full não se edita aqui. O depósito local do SKU fica no inventário.
+                  </p>
+                </>
               ) : (
-                <p className="text-[11px] text-muted-foreground">
-                  O mesmo estoque vale para todos os anúncios com este SKU, em todas as contas. O centro Full não muda.
-                </p>
+                <>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={availableQuantity}
+                    onChange={(e) => setAvailableQuantity(e.target.value)}
+                    className="h-9"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    O mesmo estoque vale para todos os anúncios com este SKU, em todas as contas. O centro Full não muda.
+                  </p>
+                </>
               )}
             </div>
           </div>

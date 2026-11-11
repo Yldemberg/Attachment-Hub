@@ -19,6 +19,7 @@ import {
 import type { Product, Promotion, PromotionInboxEntry, PromotionItem } from "@workspace/api-client-react";
 import { Link } from "wouter";
 import { cn, formatCurrency } from "@/lib/utils";
+import { hasSellableStock } from "@/components/StockLines";
 import {
   Tag,
   Search,
@@ -1326,7 +1327,7 @@ export default function Promotions() {
     const q = skuQuery.toLowerCase();
     return (catalogData?.data ?? []).filter((product) => {
       if (!product.mlItemId) return false;
-      if ((product.availableQuantity ?? 0) <= 0) return false;
+      if (!hasSellableStock(product)) return false;
       if (offeredItemIds.has(product.mlItemId)) return false;
       if (manualDiscountIds.has(product.mlItemId) || mlStartedIds.has(product.mlItemId)) return false;
       if (hasActivePricePromotion(product)) return false;
@@ -1345,7 +1346,7 @@ export default function Promotions() {
         ? (catalogData?.data ?? []).flatMap((product) =>
             product.mlItemId &&
             product.accountId &&
-            (product.availableQuantity ?? 0) > 0 &&
+            hasSellableStock(product) &&
             canRequestPriceDiscount(product) &&
             !manualDiscountIds.has(product.mlItemId)
               ? [{ accountId: product.accountId, itemId: product.mlItemId }]
@@ -1438,7 +1439,7 @@ export default function Promotions() {
     const q = skuQuery.toLowerCase();
     return (catalogData?.data ?? []).filter((product) => {
       if (!product.mlItemId || !ids.has(product.mlItemId)) return false;
-      if ((product.availableQuantity ?? 0) <= 0) return false;
+      if (!hasSellableStock(product)) return false;
       if (manualDiscountIds.has(product.mlItemId)) return false;
       if (!canRequestPriceDiscount(product)) return false;
       const offer = mlPromotionProfit.get(product.mlItemId);

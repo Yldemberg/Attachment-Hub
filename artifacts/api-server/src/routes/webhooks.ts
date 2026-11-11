@@ -22,6 +22,7 @@ import {
   fetchMlItemPricesBatch,
   getMlEffectiveLogisticType,
   getMlFamilyMeta,
+  getMlFreeShipping,
   getMlOriginalListPrice,
   itemIsMlFull,
 } from "../lib/mercadolivre";
@@ -305,6 +306,7 @@ router.post("/webhooks/mercadolivre", mlWebhookRateLimit, async (req, res) => {
             isFull,
             isFlex,
             catalogListing: !!item.catalog_listing,
+            freeShipping: getMlFreeShipping(item),
             thumbnail: item.thumbnail,
             permalink: item.permalink,
             mlCategoryId: item.category_id,
@@ -330,6 +332,7 @@ router.post("/webhooks/mercadolivre", mlWebhookRateLimit, async (req, res) => {
               isFull,
               isFlex,
               catalogListing: !!item.catalog_listing,
+              freeShipping: getMlFreeShipping(item),
               thumbnail: item.thumbnail,
               permalink: item.permalink,
               familyId,

@@ -611,6 +611,14 @@ export default function GeneralInventory() {
                       >
                         {item.mandateQuantity == null ? "Mandatário —" : `Mandatário ${item.mandateQuantity} un.`}
                       </span>
+                      <span
+                        className={cn(
+                          "font-bold tabular-nums",
+                          item.stockFull == null ? "text-muted-foreground" : stockColorClass(item.stockFull),
+                        )}
+                      >
+                        {item.stockFull == null ? "Full —" : `Full ${item.stockFull} un.`}
+                      </span>
                       {(item.nonFullListingCount ?? item.listingCount) === 0 && (
                         <span className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium text-sky-800">
                           {(item.fullLocalListingCount ?? 0) > 0 ? "Full com estoque local" : "Somente Full"}
@@ -695,6 +703,17 @@ export default function GeneralInventory() {
                       )}
                     >
                       {displayMandate == null ? "—" : `${displayMandate} un.`}
+                    </span>
+                  </p>
+                  <p>
+                    <span className="text-muted-foreground">Full: </span>
+                    <span
+                      className={cn(
+                        "font-semibold tabular-nums",
+                        selected.stockFull == null ? "text-muted-foreground" : stockColorClass(selected.stockFull),
+                      )}
+                    >
+                      {selected.stockFull == null ? "—" : `${selected.stockFull} un.`}
                     </span>
                   </p>
                 </div>

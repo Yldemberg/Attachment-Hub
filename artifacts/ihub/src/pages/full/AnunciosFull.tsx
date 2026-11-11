@@ -156,7 +156,9 @@ function VariationBlock({
           {variation.salesSharePct != null ? `${variation.salesSharePct}%` : "—"}
         </Fact>
         <Fact label="Estoque Full">
-          <span className={stockColor(variation.stockFull)}>{variation.stockFull} un.</span>
+          <span className={stockColor(variation.stockFull)}>
+            {variation.stockFull == null ? "—" : `${variation.stockFull} un.`}
+          </span>
         </Fact>
         <Fact label="Cobertura">{formatCoverage(variation.coverageDays)}</Fact>
         <Fact label="Status">

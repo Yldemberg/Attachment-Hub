@@ -233,7 +233,7 @@ export async function runFullAlertsJob(): Promise<{ accounts: number; alertsSent
           type: it.status,
           sku: it.sku,
           title: it.title,
-          stockFull: it.stockFull,
+          stockFull: it.stockFull ?? 0,
           salesPerDay: it.salesPerDay,
           suggestedQty: it.suggestedQty,
           sendBy: it.sendBy,
