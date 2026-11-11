@@ -22,6 +22,7 @@ import {
   getPublishBlockReasons,
   isAmazonListingDraft,
   normalizeAmazonDraftForReview,
+  normalizeMlDraftForReview,
   revalidateDraftReadiness,
   type ListingPrepareDraft,
 } from "./components/n8n-listing-types";
@@ -117,7 +118,7 @@ export default function ProductCreate() {
       setDraft(
         amazon
           ? normalizeAmazonDraftForReview(nextDraft)
-          : nextDraft,
+          : normalizeMlDraftForReview(nextDraft),
       );
       setJobNeedsReview(jobData.status === "needs_review");
       setStep(2);
@@ -224,7 +225,14 @@ export default function ProductCreate() {
 
   const handlePublish = async () => {
     const draftForPublish =
-      draft && isAmazonListingDraft(draft) ? applyAmazonGtinExemption(draft) : draft;
+      draft && isAmazonListingDraft(draft)
+        ? applyAmazonGtinExemption(draft)
+        : draft
+          ? normalizeMlDraftForReview(draft)
+          : draft;
+    if (draftForPublish && draftForPublish !== draft) {
+      setDraft(draftForPublish);
+    }
 
     if (!draftForPublish || !canPublishDraft(draftForPublish)) {
       const reasons = draftForPublish ? getPublishBlockReasons(draftForPublish) : ["Dados incompletos."];

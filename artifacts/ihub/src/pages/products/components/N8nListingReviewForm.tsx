@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import type { N8nListingDraft } from "@workspace/api-client-react";
 import { AlertTriangle, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -17,6 +18,7 @@ import {
   getMlValidationWarnings,
   getPublishBlockReasons,
   getRequiredAttributeIdsFromMlErrors,
+  normalizeMlDraftForReview,
   removeDraftPicture,
   updateDraftAttributeValue,
   updateDraftDescription,
@@ -122,6 +124,11 @@ export function N8nListingReviewForm({
   const reviewFields = buildReviewEditableFields(draft, requiredFromMl);
   const publishBlockReasons = getPublishBlockReasons(draft);
   const readyToPublish = publishBlockReasons.length === 0;
+
+  useEffect(() => {
+    const next = normalizeMlDraftForReview(draft);
+    if (next !== draft) onDraftChange(next);
+  }, [draft, onDraftChange]);
 
   const grouped = (Object.keys(REVIEW_GROUP_LABELS) as ReviewFieldGroup[])
     .map((group) => ({
@@ -344,7 +351,7 @@ export function N8nListingReviewForm({
                   : group === "embalagem_fabrica"
                     ? "Dimensões e peso da embalagem de fábrica."
                     : group === "embalagem_envio"
-                      ? "Dimensões e peso da embalagem de envio."
+                      ? "Dimensões e peso da embalagem de envio. Só número inteiro: cm e g (ex.: 40 cm, 500 g)."
                       : "Revise e ajuste se necessário."}
             </p>
           </div>

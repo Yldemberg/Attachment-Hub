@@ -384,6 +384,53 @@ function isAttributeFilled(
   return Boolean(attr?.value_name?.trim() || attr?.value_id);
 }
 
+const SELLER_PACKAGE_DIMENSION_IDS = new Set([
+  "SELLER_PACKAGE_HEIGHT",
+  "SELLER_PACKAGE_WIDTH",
+  "SELLER_PACKAGE_LENGTH",
+  "SELLER_PACKAGE_DEPTH",
+]);
+
+/** Inteiro + cm/g, como o Mercado Livre exige na embalagem de envio. */
+function normalizeSellerPackageValue(id: string, raw: string | null | undefined): string | null {
+  const key = id.trim().toUpperCase();
+  const isDimension = SELLER_PACKAGE_DIMENSION_IDS.has(key);
+  const isWeight = key === "SELLER_PACKAGE_WEIGHT";
+  if (!isDimension && !isWeight) return null;
+  if (!raw?.trim()) return null;
+
+  const match = raw.trim().replace(",", ".").match(/^(\d+(?:\.\d+)?)\s*([a-zA-Z]+)?$/);
+  if (!match) return null;
+  let value = Number(match[1]);
+  if (!Number.isFinite(value) || value < 0) return null;
+  const unit = (match[2] ?? "").toLowerCase();
+
+  if (isDimension) {
+    if (unit === "m") value *= 100;
+    else if (unit === "mm") value /= 10;
+    else if (unit && unit !== "cm") return null;
+    return `${Math.max(1, Math.round(value))} cm`;
+  }
+
+  if (unit === "kg") value *= 1000;
+  else if (unit === "mg") value /= 1000;
+  else if (unit && unit !== "g") return null;
+  return `${Math.max(1, Math.round(value))} g`;
+}
+
+function withNormalizedSellerPackages(draft: N8nListingDraft): N8nListingDraft {
+  let changed = false;
+  const attributes = draft.payload.attributes.map((attr) => {
+    if (!attr.value_name) return attr;
+    const next = normalizeSellerPackageValue(attr.id, attr.value_name);
+    if (!next || next === attr.value_name.trim()) return attr;
+    changed = true;
+    return { ...attr, value_name: next };
+  });
+  if (!changed) return draft;
+  return { ...draft, payload: { ...draft.payload, attributes } };
+}
+
 /** Erros do N8N/ML que o usuário já corrigiu no rascunho deixam de bloquear a publicação. */
 function isMlErrorResolvedByDraft(
   item: { type?: string; code?: string; message?: string },
@@ -394,9 +441,20 @@ function isMlErrorResolvedByDraft(
     return isAttributeFilled(draft, "UNITS_PER_PACK");
   }
 
-  const requiredIds = extractAttributeIdsFromMlText(blob);
-  if (requiredIds.length > 0 && /are required|são obrigat|is required/i.test(blob)) {
-    return requiredIds.every((id) => isAttributeFilled(draft, id));
+  const citedIds = extractAttributeIdsFromMlText(blob);
+  if (
+    citedIds.length > 0 &&
+    /wrong format|formato incorreto|only integers are accepted/i.test(blob)
+  ) {
+    return citedIds.every((id) => {
+      const attr = draft.payload.attributes.find((row) => row.id.toUpperCase() === id);
+      const normalized = normalizeSellerPackageValue(id, attr?.value_name);
+      return Boolean(normalized && attr?.value_name?.trim() === normalized);
+    });
+  }
+
+  if (citedIds.length > 0 && /are required|são obrigat|is required/i.test(blob)) {
+    return citedIds.every((id) => isAttributeFilled(draft, id));
   }
 
   return false;
@@ -499,8 +557,9 @@ export async function publishDraftOnMercadoLivre(
   if (isAmazonListingDraft(draft)) {
     throw new N8nListingError("Rascunho Amazon não pode ser publicado no Mercado Livre", 400);
   }
-  assertDraftReadyToPublish(draft);
-  const input = n8nDraftToCreateInput(draft);
+  const readyDraft = withNormalizedSellerPackages(draft);
+  assertDraftReadyToPublish(readyDraft);
+  const input = n8nDraftToCreateInput(readyDraft);
   const created = await createMlItem(accountId, input);
   const productId = await upsertProductFromMlItem(accountId, created);
   return { productId, mlItemId: created.id };

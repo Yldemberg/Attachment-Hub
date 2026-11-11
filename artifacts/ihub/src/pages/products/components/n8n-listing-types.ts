@@ -1733,6 +1733,51 @@ export function isBlockingMlValidation(item: MlValidationItem): boolean {
   return type === "" && Boolean(item.message);
 }
 
+const SELLER_PACKAGE_DIMENSION_IDS = new Set([
+  "SELLER_PACKAGE_HEIGHT",
+  "SELLER_PACKAGE_WIDTH",
+  "SELLER_PACKAGE_LENGTH",
+  "SELLER_PACKAGE_DEPTH",
+]);
+
+/**
+ * Mercado Livre só aceita inteiro na embalagem de envio: centímetros e gramas.
+ * "39.5" e "39.5 cm" viram "40 cm"; "500 g" permanece.
+ */
+export function normalizeSellerPackageValue(
+  id: string,
+  raw: string | null | undefined,
+): string | null {
+  const key = id.trim().toUpperCase();
+  const isDimension = SELLER_PACKAGE_DIMENSION_IDS.has(key);
+  const isWeight = key === "SELLER_PACKAGE_WEIGHT";
+  if (!isDimension && !isWeight) return null;
+  if (!raw?.trim()) return null;
+
+  const match = raw.trim().replace(",", ".").match(/^(\d+(?:\.\d+)?)\s*([a-zA-Z]+)?$/);
+  if (!match) return null;
+  let value = Number(match[1]);
+  if (!Number.isFinite(value) || value < 0) return null;
+  const unit = (match[2] ?? "").toLowerCase();
+
+  if (isDimension) {
+    if (unit === "m") value *= 100;
+    else if (unit === "mm") value /= 10;
+    else if (unit && unit !== "cm") return null;
+    return `${Math.max(1, Math.round(value))} cm`;
+  }
+
+  if (unit === "kg") value *= 1000;
+  else if (unit === "mg") value /= 1000;
+  else if (unit && unit !== "g") return null;
+  return `${Math.max(1, Math.round(value))} g`;
+}
+
+function sellerPackageAttribute(draft: N8nListingDraft, attributeId: string) {
+  const key = attributeId.toUpperCase();
+  return draft.payload.attributes.find((attr) => attr.id.toUpperCase() === key);
+}
+
 function isMlErrorResolvedByDraft(item: MlValidationItem, draft: N8nListingDraft): boolean {
   const blob = `${item.code ?? ""} ${item.message ?? ""} ${JSON.stringify(item.raw ?? {})}`;
   if (/UNITS_PER_PACK|unidades por kit|invalid_sale_units/i.test(blob)) {
@@ -1740,11 +1785,24 @@ function isMlErrorResolvedByDraft(item: MlValidationItem, draft: N8nListingDraft
     return Boolean(units?.value_name?.trim() || units?.value_id);
   }
 
+  const citedIds = extractAttributeIdsFromMlText(blob);
+
+  // "seller_package_length ... wrong format" — resolvido quando o valor já está "40 cm" / "500 g"
+  if (
+    citedIds.length > 0 &&
+    /wrong format|formato incorreto|only integers are accepted/i.test(blob)
+  ) {
+    return citedIds.every((id) => {
+      const attr = sellerPackageAttribute(draft, id);
+      const normalized = normalizeSellerPackageValue(id, attr?.value_name);
+      return Boolean(normalized && attr?.value_name?.trim() === normalized);
+    });
+  }
+
   // "The attributes [GENDER] are required..." — resolved when all cited attrs are filled
-  const requiredIds = extractAttributeIdsFromMlText(blob);
-  if (requiredIds.length > 0 && /are required|são obrigat|is required/i.test(blob)) {
-    return requiredIds.every((id) => {
-      const attr = draft.payload.attributes.find((a) => a.id === id);
+  if (citedIds.length > 0 && /are required|são obrigat|is required/i.test(blob)) {
+    return citedIds.every((id) => {
+      const attr = sellerPackageAttribute(draft, id);
       return Boolean(attr?.value_name?.trim() || attr?.value_id);
     });
   }
@@ -1781,7 +1839,13 @@ export function getMlValidationWarnings(draft: N8nListingDraft): MlValidationIte
 }
 
 export function formatMlValidationMessage(item: MlValidationItem): string {
-  return item.message?.trim() || item.code || "Erro de validação do Mercado Livre";
+  const message = item.message?.trim() || item.code || "Erro de validação do Mercado Livre";
+  if (/wrong format|only integers are accepted/i.test(message) && /seller_package/i.test(message)) {
+    const labels = extractAttributeIdsFromMlText(message).map((id) => ATTR_LABELS[id] ?? id);
+    const field = labels.length > 0 ? labels.join(", ") : "Embalagem de envio";
+    return `${field}: o Mercado Livre só aceita número inteiro, em centímetros (cm) e gramas (g). Ex.: 40 cm, 500 g.`;
+  }
+  return message;
 }
 
 /** Attribute IDs mentioned in blocking ML errors (e.g. GENDER, UNITS_PER_PACK). */
@@ -1800,6 +1864,23 @@ export function getRequiredAttributeIdsFromMlErrors(draft: N8nListingDraft): str
   }
 
   return [...ids];
+}
+
+/** Arredonda a embalagem de envio para o formato que o Mercado Livre aceita. */
+export function normalizeMlDraftForReview(draft: N8nListingDraft): N8nListingDraft {
+  let changed = false;
+  const attributes = draft.payload.attributes.map((attr) => {
+    if (!attr.value_name) return attr;
+    const next = normalizeSellerPackageValue(attr.id, attr.value_name);
+    if (!next || next === attr.value_name.trim()) return attr;
+    changed = true;
+    return { ...attr, value_name: next };
+  });
+  if (!changed) return draft;
+  return revalidateDraftReadiness({
+    ...draft,
+    payload: { ...draft.payload, attributes },
+  });
 }
 
 export function revalidateDraftReadiness(draft: N8nListingDraft): N8nListingDraft {

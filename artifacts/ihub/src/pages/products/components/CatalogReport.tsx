@@ -184,8 +184,8 @@ function listingTypeLabel(id?: string | null): string | null {
 }
 
 function shippingPayerLabel(freeShipping?: boolean | null): string | null {
-  if (freeShipping === true) return "Frete Grátis";
-  if (freeShipping === false) return "Pago pelo Comprador";
+  if (freeShipping === true) return "Pg Vendedor";
+  if (freeShipping === false) return "Pg Comprador";
   return null;
 }
 
@@ -345,11 +345,11 @@ function buildReportHtml(input: {
       const typeLabel = listingTypeLabel(p.listingType);
       const logistic = logisticsLabel(p);
       const sold = p.soldQuantity ?? 0;
+      const freight = shippingPayerLabel(p.freeShipping);
       const situation = [
         statusLabel(p.status),
         typeLabel,
         logistic,
-        shippingPayerLabel(p.freeShipping),
         sold > 0 ? `${sold} vendidos` : null,
       ].filter(Boolean);
       const stockHtml = stockParts(p)
@@ -386,7 +386,9 @@ function buildReportHtml(input: {
         <td>${family ? esc(family) : "—"}</td>
         <td class="num">${stockHtml}</td>
         <td class="num">${esc(formatCurrency(salePrice(p)))}</td>
-        <td class="sit">${situation.map((part) => `<div>${esc(String(part))}</div>`).join("")}</td>
+        <td class="sit">${situation.map((part) => `<div>${esc(String(part))}</div>`).join("")}${
+          freight ? `<div><b>FRETE</b>: ${esc(freight)}</div>` : ""
+        }</td>
       </tr>`;
     })
     .join("");
@@ -506,7 +508,7 @@ function buildReportHtml(input: {
   <footer>
     Cor vem do atributo da variação. Sem atributo, usa a cor citada no título.
     Full é o saldo do centro; Local é o depósito do anúncio (no Full com estoque local, o mandatário do SKU).
-    Frete grátis ou pago pelo comprador vem do anúncio. Sem essa informação na última sincronização, a linha não aparece.
+    FRETE: Pg Vendedor é frete grátis; Pg Comprador é frete pago pelo comprador. Sem essa informação na última sincronização, a linha não aparece.
     Estoque vermelho é menor que 5; âmbar vai até 20. Imprima em A4 retrato ou salve como PDF.
   </footer>
 </body>
