@@ -31,7 +31,7 @@ import { logger } from "./logger";
 import { applyMandateStockFromWebhookOrder } from "./order-mandate-stock";
 import { syncListingTemplatesForAccount } from "./listing-templates";
 
-const ALL_ML_STATUSES = ["active", "paused", "closed", "under_review"];
+const ALL_ML_STATUSES = ["active", "paused", "inactive", "closed", "under_review"];
 
 async function syncProducts(accountId: string, mlUserId: string): Promise<void> {
   const db = getDb();

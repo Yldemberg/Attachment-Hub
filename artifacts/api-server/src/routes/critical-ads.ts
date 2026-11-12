@@ -1,10 +1,11 @@
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { requireAuth } from "../lib/auth";
 import { requireActivePlan } from "../lib/trial";
+import { listCatalogCriticalAds, type CatalogCriticalAd } from "../lib/critical-ads-catalog";
 import { syncCriticalAdsFromMercadoLivre } from "../lib/critical-ads-sync";
 import { ensureDiagnosticoSchema, getDiagnosticoDb } from "../lib/diagnostico-db";
 import { mlDiagnosticoCriticoTable } from "@workspace/db/schema";
-import { desc, ilike, or, sql } from "drizzle-orm";
+import { desc } from "drizzle-orm";
 
 const router = Router();
 const auth = [requireAuth, requireActivePlan];
@@ -33,54 +34,108 @@ function clientErrorDetail(err: unknown): string {
   return detail.replace(/postgres(?:ql)?:\/\/\S+/gi, "[redacted]").slice(0, 300);
 }
 
+function isDiagnosticoUnavailable(err: unknown): boolean {
+  return errorText(err).includes("ML_DIAGNOSTICO_DATABASE_URL");
+}
+
+type ListedCriticalAd = {
+  itemId: string;
+  nomeLoja: string | null;
+  titulo: string | null;
+  problemas: string | null;
+  permalink: string | null;
+  status: string | null;
+  tipoEnvio: string | null;
+  faltasRelevancia: string | null;
+  diasSemVend: string | null;
+  group: number;
+  sortValue: number;
+};
+
+function joinProblemas(first: string | null, second: string | null): string | null {
+  const lines: string[] = [];
+  const seen = new Set<string>();
+  for (const source of [first, second]) {
+    if (!source) continue;
+    for (const line of source.split("\n")) {
+      const text = line.trim();
+      if (!text || seen.has(text)) continue;
+      seen.add(text);
+      lines.push(text);
+    }
+  }
+  return lines.length > 0 ? lines.join("\n") : null;
+}
+
+function matchesSearch(ad: ListedCriticalAd, term: string): boolean {
+  const haystack = [ad.itemId, ad.nomeLoja, ad.titulo, ad.problemas, ad.faltasRelevancia, ad.status]
+    .filter((value): value is string => Boolean(value))
+    .join("\n")
+    .toLowerCase();
+  return haystack.includes(term);
+}
+
+function mergeCatalogAd(target: ListedCriticalAd, extra: CatalogCriticalAd): void {
+  target.problemas = joinProblemas(extra.problemas, target.problemas);
+  target.nomeLoja = target.nomeLoja ?? extra.nomeLoja;
+  target.titulo = target.titulo ?? extra.titulo;
+  target.permalink = target.permalink ?? extra.permalink;
+  target.status = target.status ?? extra.status;
+  target.tipoEnvio = target.tipoEnvio ?? extra.tipoEnvio;
+  target.diasSemVend = extra.diasSemVend ?? target.diasSemVend;
+}
+
+function sendCriticalAdsError(res: Response, err: unknown): void {
+  console.error("GET /critical-ads error:", err);
+  const message = errorText(err);
+  if (message.includes("ML_DIAGNOSTICO_DATABASE_URL")) {
+    res.status(503).json({ error: "Critical ads database not configured" });
+    return;
+  }
+  if (
+    message.includes("Mercado Livre") ||
+    message.includes("conectada") ||
+    message.includes("ML API") ||
+    message.includes("ML token") ||
+    message.includes("ML credentials")
+  ) {
+    const detail = err instanceof Error ? err.message : message;
+    res.status(502).json({ error: detail });
+    return;
+  }
+  res.status(500).json({ error: `Failed to load critical ads: ${clientErrorDetail(err)}` });
+}
+
 router.get("/critical-ads", ...auth, async (req, res) => {
   try {
-    await ensureDiagnosticoSchema();
     const { search, page = "1", limit = "20", refresh } = req.query as Record<string, string>;
     if (refresh === "true") {
       if (!req.user?.id) {
         res.status(401).json({ error: "Unauthorized" });
         return;
       }
-      await syncCriticalAdsFromMercadoLivre(req.user.id);
+      try {
+        await ensureDiagnosticoSchema();
+        await syncCriticalAdsFromMercadoLivre(req.user.id);
+      } catch (err) {
+        sendCriticalAdsError(res, err);
+        return;
+      }
     }
 
-    const db = getDiagnosticoDb();
-    const pageNum = Math.max(1, parseInt(page));
-    const limitNum = Math.min(100, Math.max(1, parseInt(limit)));
-    const offset = (pageNum - 1) * limitNum;
+    const pageNum = Math.max(1, parseInt(page) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 20));
+    const searchTerm = search?.trim().toLowerCase() ?? "";
 
-    const searchTerm = search?.trim();
-    const where = searchTerm
-      ? or(
-          ilike(mlDiagnosticoCriticoTable.nomeLoja, `%${searchTerm}%`),
-          ilike(mlDiagnosticoCriticoTable.titulo, `%${searchTerm}%`),
-          ilike(mlDiagnosticoCriticoTable.faltasRelevancia, `%${searchTerm}%`),
-          sql`${mlDiagnosticoCriticoTable.problemas}::text ILIKE ${`%${searchTerm}%`}`,
-        )
-      : undefined;
-
-    const [countResult, rows] = await Promise.all([
-      db
-        .select({ count: sql<number>`cast(count(*) as int)` })
-        .from(mlDiagnosticoCriticoTable)
-        .where(where),
-      db
+    let diagnostic: ListedCriticalAd[] = [];
+    try {
+      await ensureDiagnosticoSchema();
+      const db = getDiagnosticoDb();
+      const rows = await db
         .select()
         .from(mlDiagnosticoCriticoTable)
-        .where(where)
-        .orderBy(
-          desc(mlDiagnosticoCriticoTable.updatedAt),
-          desc(mlDiagnosticoCriticoTable.itemId),
-        )
-        .limit(limitNum)
-        .offset(offset),
-    ]);
-
-    const total = countResult[0]?.count ?? 0;
-
-    res.json({
-      data: rows.map((row) => ({
+        .orderBy(desc(mlDiagnosticoCriticoTable.updatedAt), desc(mlDiagnosticoCriticoTable.itemId));
+      diagnostic = rows.map((row) => ({
         itemId: row.itemId,
         nomeLoja: row.nomeLoja,
         titulo: row.titulo,
@@ -90,6 +145,62 @@ router.get("/critical-ads", ...auth, async (req, res) => {
         tipoEnvio: row.tipoEnvio,
         faltasRelevancia: row.faltasRelevancia,
         diasSemVend: row.diasSemVenda,
+        group: 0,
+        sortValue: row.updatedAt?.getTime() ?? 0,
+      }));
+    } catch (err) {
+      if (!isDiagnosticoUnavailable(err)) {
+        sendCriticalAdsError(res, err);
+        return;
+      }
+    }
+
+    const catalog = req.user?.id ? await listCatalogCriticalAds(req.user.id) : [];
+    const byItem = new Map(diagnostic.map((ad) => [ad.itemId, ad]));
+    for (const extra of catalog) {
+      const existing = byItem.get(extra.itemId);
+      if (existing) {
+        mergeCatalogAd(existing, extra);
+        continue;
+      }
+      byItem.set(extra.itemId, {
+        itemId: extra.itemId,
+        nomeLoja: extra.nomeLoja,
+        titulo: extra.titulo,
+        problemas: extra.problemas,
+        permalink: extra.permalink,
+        status: extra.status,
+        tipoEnvio: extra.tipoEnvio,
+        faltasRelevancia: null,
+        diasSemVend: extra.diasSemVend,
+        group: extra.group,
+        sortValue: extra.sortValue,
+      });
+    }
+
+    const merged = [...byItem.values()]
+      .filter((ad) => !searchTerm || matchesSearch(ad, searchTerm))
+      .sort((a, b) => {
+        if (a.group !== b.group) return a.group - b.group;
+        if (a.sortValue !== b.sortValue) return b.sortValue - a.sortValue;
+        return a.itemId.localeCompare(b.itemId);
+      });
+
+    const offset = (pageNum - 1) * limitNum;
+    const pageRows = merged.slice(offset, offset + limitNum);
+    const total = merged.length;
+
+    res.json({
+      data: pageRows.map((row) => ({
+        itemId: row.itemId,
+        nomeLoja: row.nomeLoja,
+        titulo: row.titulo,
+        problemas: row.problemas,
+        permalink: row.permalink,
+        status: row.status,
+        tipoEnvio: row.tipoEnvio,
+        faltasRelevancia: row.faltasRelevancia,
+        diasSemVend: row.diasSemVend,
       })),
       pagination: {
         page: pageNum,
@@ -99,24 +210,7 @@ router.get("/critical-ads", ...auth, async (req, res) => {
       },
     });
   } catch (err) {
-    console.error("GET /critical-ads error:", err);
-    const message = errorText(err);
-    if (message.includes("ML_DIAGNOSTICO_DATABASE_URL")) {
-      res.status(503).json({ error: "Critical ads database not configured" });
-      return;
-    }
-    if (
-      message.includes("Mercado Livre") ||
-      message.includes("conectada") ||
-      message.includes("ML API") ||
-      message.includes("ML token") ||
-      message.includes("ML credentials")
-    ) {
-      const detail = err instanceof Error ? err.message : message;
-      res.status(502).json({ error: detail });
-      return;
-    }
-    res.status(500).json({ error: `Failed to load critical ads: ${clientErrorDetail(err)}` });
+    sendCriticalAdsError(res, err);
   }
 });
 

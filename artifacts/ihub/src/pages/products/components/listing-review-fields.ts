@@ -260,6 +260,108 @@ export function buildReviewEditableFields(
   });
 }
 
+export type ReviewFieldIssue = {
+  hint: string;
+};
+
+function foldFieldName(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/["“”']/g, "")
+    .replace(/[_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function fieldIssueKey(field: Pick<ReviewEditableField, "kind" | "id">): string {
+  return `${field.kind}:${field.id}`;
+}
+
+function hintForIncorrectValue(id: string, label: string): string {
+  const blob = foldFieldName(`${id} ${label}`);
+  if (
+    /bottle capacity|cans capacity|can capacity|capacidade de garrafas|capacidade de latas/.test(blob) ||
+    /^(BOTTLE_CAPACITY|CANS_CAPACITY|CAN_CAPACITY)$/.test(id)
+  ) {
+    return "Apague o valor atual e escreva só a quantidade inteira com a unidade un. Ex.: 6 un. Não use litros (L).";
+  }
+  if (/peso/.test(blob) && /embalagem de envio|seller package weight/.test(blob)) {
+    return "Escreva um número inteiro seguido de g. Ex.: 500 g.";
+  }
+  if (/embalagem de envio|seller package/.test(blob)) {
+    return "Escreva um número inteiro seguido de cm. Ex.: 40 cm.";
+  }
+  return "O Mercado Livre não aceitou este valor. Troque por um número inteiro e a unidade do campo. Ex.: 6 un, 40 cm ou 500 g.";
+}
+
+/** Liga cada motivo do aviso ao campo da ficha e ao texto de como corrigir. */
+export function getReviewFieldIssues(
+  draft: N8nListingDraft,
+  fields: ReviewEditableField[],
+  reasons: string[],
+): Map<string, ReviewFieldIssue> {
+  const byName = new Map<string, string>();
+  const register = (name: string | undefined, key: string) => {
+    const folded = foldFieldName(name ?? "");
+    if (!folded) return;
+    byName.set(folded, key);
+  };
+
+  for (const field of fields) {
+    register(field.label, fieldIssueKey(field));
+    register(field.id, fieldIssueKey(field));
+  }
+  for (const item of [
+    ...(draft._attributes_ficticios ?? []),
+    ...(draft._attributes_preenchidos_inteligente ?? []),
+  ]) {
+    if (item?.id && item.name) register(item.name, `attribute:${item.id}`);
+  }
+  for (const secao of draft._ihub_ui?.secoes ?? []) {
+    for (const campo of secao.campos ?? []) {
+      const key = campo.destino_payload === "sale_terms" ? `sale_term:${campo.id}` : `attribute:${campo.id}`;
+      register(campo.label, key);
+    }
+  }
+  register("tipo de garantia", "sale_term:WARRANTY_TYPE");
+  register("tempo de garantia", "sale_term:WARRANTY_TIME");
+  register("sku", "attribute:SELLER_SKU");
+
+  const issues = new Map<string, ReviewFieldIssue>();
+  const add = (key: string | undefined, hint: string) => {
+    if (!key || issues.has(key)) return;
+    issues.set(key, { hint });
+  };
+
+  for (const reason of reasons) {
+    const quoted = /inseriu em\s+["“](.+?)["”]\s+est[aá] incorreto/i.exec(reason);
+    if (quoted) {
+      const key = byName.get(foldFieldName(quoted[1]));
+      const field = fields.find((item) => fieldIssueKey(item) === key);
+      add(key, hintForIncorrectValue(field?.id ?? "", quoted[1]));
+      continue;
+    }
+    if (/tipo de garantia/i.test(reason)) {
+      add(
+        "sale_term:WARRANTY_TYPE",
+        "Abra a lista e escolha Garantia do vendedor, Garantia de fábrica ou Sem garantia.",
+      );
+      continue;
+    }
+    if (/tempo de garantia/i.test(reason)) {
+      add("sale_term:WARRANTY_TIME", "Escreva o prazo com número e unidade. Ex.: 3 meses.");
+      continue;
+    }
+    if (/informe o sku|^sku\b/i.test(reason)) {
+      add("attribute:SELLER_SKU", "Preencha o SKU do produto.");
+    }
+  }
+
+  return issues;
+}
+
 export const REVIEW_GROUP_LABELS: Record<ReviewFieldGroup, string> = {
   essenciais: "Essenciais para publicação",
   caracteristicas: "Características principais e secundárias",

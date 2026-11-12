@@ -303,6 +303,53 @@ let _mockInventoryMovements: MockInventoryMovement[] = [
   },
 ];
 
+const DEMO_CRITICAL_ADS = [
+  {
+    itemId: "MLB6993113104",
+    nomeLoja: "LOJA_DEMO_BR",
+    titulo: "Bolsa Mala Esportiva Academia Viagem Fitness Feminina Bordo Preto Alsa Transversal",
+    problemas: "Foto principal com baixa resolução — envie uma imagem com pelo menos 1200 px.",
+    permalink: "https://www.mercadolivre.com.br/bolsa-bordo",
+    status: "active",
+    tipoEnvio: "Flex",
+    faltasRelevancia: "1",
+    diasSemVend: "6",
+  },
+  {
+    itemId: "MLB5015715957",
+    nomeLoja: "LOJA_DEMO_BR",
+    titulo: "Bolsa Academia Mala Mão Viagem Transversal Blogueira Grande Preto Alsa Transversal",
+    problemas: "Ativo sem vendas há 5 dias",
+    permalink: "https://www.mercadolivre.com.br/bolsa-academia",
+    status: "active",
+    tipoEnvio: "Coleta",
+    faltasRelevancia: null,
+    diasSemVend: "5",
+  },
+  {
+    itemId: "MLB3847291001",
+    nomeLoja: "LOJA_DEMO_BR",
+    titulo: "Tênis Nike Air Max 270 Masculino Preto",
+    problemas: "Pausado com estoque: 12 un. no anúncio",
+    permalink: "https://www.mercadolivre.com.br/tenis-air-max",
+    status: "paused",
+    tipoEnvio: "Padrão",
+    faltasRelevancia: null,
+    diasSemVend: "9",
+  },
+  {
+    itemId: "MLB3847291002",
+    nomeLoja: "LOJA_DEMO_BR",
+    titulo: "Fone de Ouvido Bluetooth JBL Tune 510BT",
+    problemas: "Inativo com estoque: 4 un. no Full",
+    permalink: "https://www.mercadolivre.com.br/fone-jbl",
+    status: "inactive",
+    tipoEnvio: "Full",
+    faltasRelevancia: null,
+    diasSemVend: "15",
+  },
+];
+
 const _originalFetch = globalThis.fetch;
 
 export function installMockFetch(): void {
@@ -380,6 +427,19 @@ export function installMockFetch(): void {
         message: null,
         availablePeriods,
       });
+    }
+
+    if (path === "/critical-ads") {
+      const search = (params.get("search") ?? "").trim().toLowerCase();
+      const rows = DEMO_CRITICAL_ADS.filter((ad) => {
+        if (!search) return true;
+        return [ad.itemId, ad.nomeLoja, ad.titulo, ad.problemas, ad.faltasRelevancia, ad.status]
+          .filter((value): value is string => Boolean(value))
+          .join("\n")
+          .toLowerCase()
+          .includes(search);
+      });
+      return jsonResponse(paginate(rows, page, limit));
     }
 
     if (path === "/dashboard/sales-chart") {

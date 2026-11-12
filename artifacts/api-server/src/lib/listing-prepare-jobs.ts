@@ -376,6 +376,36 @@ function extractAttributeIdsFromMlText(text: string): string[] {
   return [...ids];
 }
 
+function findDraftAttributeByName(
+  draft: N8nListingDraft,
+  name: string,
+): { id: string; value_name?: string } | undefined {
+  const target = name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/["“”']/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const reviews = [
+    ...(draft._attributes_ficticios ?? []),
+    ...(draft._attributes_preenchidos_inteligente ?? []),
+  ];
+  const match = reviews.find((item) => {
+    if (!item?.name) return false;
+    const folded = item.name
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+    return folded === target;
+  });
+  if (!match?.id) return undefined;
+  const attr = draft.payload.attributes.find((row) => row.id.toUpperCase() === match.id.toUpperCase());
+  return { id: match.id, value_name: attr?.value_name };
+}
+
 function isAttributeFilled(
   draft: N8nListingDraft,
   attributeId: string,
@@ -442,6 +472,23 @@ function isMlErrorResolvedByDraft(
   }
 
   const citedIds = extractAttributeIdsFromMlText(blob);
+
+  const incorrectValue = /inseriu em\s+["“](.+?)["”]\s+est[aá] incorreto/i.exec(blob);
+  if (incorrectValue) {
+    const named = findDraftAttributeByName(draft, incorrectValue[1]);
+    if (!named?.value_name?.trim()) return false;
+    const blobName = `${named.id} ${incorrectValue[1]}`
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+    const isCount =
+      /^(BOTTLE_CAPACITY|CANS_CAPACITY|CAN_CAPACITY)$/.test(named.id.toUpperCase()) ||
+      /capacidade de garrafas|capacidade de latas/.test(blobName);
+    if (isCount) return /^\d+\s*(un|unidade|unidades)$/i.test(named.value_name.trim());
+    const normalized = normalizeSellerPackageValue(named.id, named.value_name);
+    return Boolean(normalized && normalized === named.value_name.trim());
+  }
+
   if (
     citedIds.length > 0 &&
     /wrong format|formato incorreto|only integers are accepted/i.test(blob)

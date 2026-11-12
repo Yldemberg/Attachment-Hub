@@ -7,29 +7,67 @@ import {
   type CriticalAd,
 } from "@workspace/api-client-react";
 import { AlertTriangle, ExternalLink, RefreshCw, Search, Store } from "lucide-react";
+import { Link } from "wouter";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 
 const STATUS_COLORS: Record<string, string> = {
   active: "bg-emerald-50 text-emerald-700 border-emerald-200",
   paused: "bg-amber-50 text-amber-700 border-amber-200",
+  inactive: "bg-slate-100 text-slate-600 border-slate-200",
   closed: "bg-slate-100 text-slate-500 border-slate-200",
   under_review: "bg-blue-50 text-blue-700 border-blue-200",
 };
 
+const STATUS_LABELS: Record<string, string> = {
+  active: "Ativo",
+  paused: "Pausado",
+  inactive: "Inativo",
+  closed: "Encerrado",
+  under_review: "Em revisão",
+};
+
+function statusKey(status: string | null | undefined): string {
+  return (status ?? "").toLowerCase().replace(/\s+/g, "_");
+}
+
 function statusBadgeClass(status: string | null | undefined): string {
   if (!status) return "bg-slate-100 text-slate-600 border-slate-200";
-  const key = status.toLowerCase().replace(/\s+/g, "_");
-  return STATUS_COLORS[key] ?? "bg-red-50 text-red-600 border-red-200";
+  return STATUS_COLORS[statusKey(status)] ?? "bg-red-50 text-red-600 border-red-200";
+}
+
+function statusLabel(status: string): string {
+  return STATUS_LABELS[statusKey(status)] ?? status;
+}
+
+function reasonTone(ad: CriticalAd): "diagnostic" | "sales" | "stock" {
+  const lines = (ad.problemas ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const operational = lines.length > 0 && lines.every(
+    (line) => line.startsWith("Ativo sem vendas") || line.includes("com estoque:"),
+  );
+  if (!operational) return "diagnostic";
+  if (lines.some((line) => line.startsWith("Ativo sem vendas"))) return "sales";
+  return "stock";
 }
 
 function CriticalAdCard({ ad }: { ad: CriticalAd }) {
+  const tone = reasonTone(ad);
+  const iconClass =
+    tone === "diagnostic"
+      ? "bg-red-50 border-red-200 text-red-600"
+      : "bg-amber-50 border-amber-200 text-amber-700";
+  const days = ad.diasSemVend != null && ad.diasSemVend !== "" ? Number(ad.diasSemVend) : null;
+  const stale = days != null && Number.isFinite(days) && days > 2;
+
   return (
     <article className="bg-card border border-card-border rounded-xl p-4 hover:border-primary/40 hover:shadow-sm transition-all">
       <div className="flex items-start justify-between gap-3 mb-3">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="size-9 rounded-lg bg-red-50 border border-red-200 flex items-center justify-center flex-shrink-0">
-            <AlertTriangle className="w-4 h-4 text-red-600" />
+          <div className={`size-9 rounded-lg border flex items-center justify-center flex-shrink-0 ${iconClass}`}>
+            <AlertTriangle className="w-4 h-4" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 text-muted-foreground text-xs mb-0.5">
@@ -46,14 +84,26 @@ function CriticalAdCard({ ad }: { ad: CriticalAd }) {
           <span
             className={`text-[10px] font-medium px-1.5 py-0.5 rounded-md border flex-shrink-0 ${statusBadgeClass(ad.status)}`}
           >
-            {ad.status}
+            {statusLabel(ad.status)}
           </span>
         )}
       </div>
 
       {ad.problemas && (
-        <div className="bg-red-50/60 border border-red-100 rounded-lg px-3 py-2 mb-3">
-          <p className="text-[10px] font-medium text-red-700 mb-0.5 uppercase tracking-wide">Problemas</p>
+        <div
+          className={`rounded-lg px-3 py-2 mb-3 border ${
+            tone === "diagnostic"
+              ? "bg-red-50/60 border-red-100"
+              : "bg-amber-50/70 border-amber-100"
+          }`}
+        >
+          <p
+            className={`text-[10px] font-medium mb-0.5 uppercase tracking-wide ${
+              tone === "diagnostic" ? "text-red-700" : "text-amber-800"
+            }`}
+          >
+            {tone === "diagnostic" ? "Problemas" : "Motivo"}
+          </p>
           <p className="text-foreground/80 text-sm leading-relaxed whitespace-pre-wrap">{ad.problemas}</p>
         </div>
       )}
@@ -69,23 +119,31 @@ function CriticalAdCard({ ad }: { ad: CriticalAd }) {
         </div>
         <div className="bg-muted/40 rounded-lg px-2.5 py-2 col-span-2 sm:col-span-1">
           <p className="text-[10px] text-muted-foreground uppercase tracking-wide">Dias sem vender</p>
-          <p className="text-sm font-medium text-foreground">
+          <p className={`text-sm font-medium ${stale ? "text-amber-700" : "text-foreground"}`}>
             {ad.diasSemVend ?? "—"}
           </p>
         </div>
       </div>
 
-      {ad.permalink && (
-        <a
-          href={ad.permalink}
-          target="_blank"
-          rel="noopener noreferrer"
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        <Link
+          href={`/products?q=${encodeURIComponent(ad.itemId)}`}
           className="inline-flex items-center gap-1.5 text-xs text-primary font-medium hover:underline"
         >
-          <ExternalLink className="w-3 h-3 flex-shrink-0" />
-          Ver anúncio no Mercado Livre
-        </a>
-      )}
+          Abrir no catálogo
+        </Link>
+        {ad.permalink && (
+          <a
+            href={ad.permalink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 text-xs text-primary font-medium hover:underline"
+          >
+            <ExternalLink className="w-3 h-3 flex-shrink-0" />
+            Ver anúncio no Mercado Livre
+          </a>
+        )}
+      </div>
     </article>
   );
 }
@@ -149,7 +207,7 @@ export default function CriticalAds() {
           <div>
             <h1 className="text-xl font-semibold text-foreground">Anúncios Críticos</h1>
             <p className="text-muted-foreground text-sm mt-1">
-              Diagnósticos de anúncios com problemas no Mercado Livre
+              Diagnóstico do Mercado Livre, ativos sem venda há mais de 2 dias e pausados ou inativos com estoque
             </p>
           </div>
           <Button
@@ -176,7 +234,7 @@ export default function CriticalAds() {
             <Input
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Buscar por loja, título ou problema..."
+              placeholder="Buscar por loja, título, MLB ou problema..."
               className="pl-9"
             />
           </div>
@@ -214,7 +272,9 @@ export default function CriticalAds() {
             <AlertTriangle className="w-10 h-10 text-muted-foreground/40 mx-auto mb-3" />
             <p className="text-foreground font-medium">Nenhum anúncio crítico encontrado</p>
             <p className="text-muted-foreground text-sm mt-1">
-              {search ? "Tente ajustar os termos da busca." : "Os dados aparecerão aqui quando a tabela estiver conectada."}
+              {search
+                ? "Tente ajustar os termos da busca."
+                : "Quando houver diagnóstico, anúncio ativo sem venda há mais de 2 dias ou pausado/inativo com estoque, ele aparece aqui."}
             </p>
           </div>
         )}

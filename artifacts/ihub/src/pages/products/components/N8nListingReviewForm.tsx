@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { N8nListingDraft } from "@workspace/api-client-react";
 import { AlertTriangle, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -9,6 +9,7 @@ import { MLB_LISTING_TYPES, LISTING_CONDITIONS } from "./listing-constants";
 import {
   REVIEW_GROUP_LABELS,
   buildReviewEditableFields,
+  getReviewFieldIssues,
   type ReviewEditableField,
   type ReviewFieldGroup,
 } from "./listing-review-fields";
@@ -36,13 +37,22 @@ function ReviewFieldInput({
   field,
   draft,
   onDraftChange,
+  invalid = false,
+  hint,
+  inputRef,
 }: {
   field: ReviewEditableField;
   draft: N8nListingDraft;
   onDraftChange: (draft: N8nListingDraft) => void;
+  invalid?: boolean;
+  hint?: string;
+  inputRef?: (node: HTMLElement | null) => void;
 }) {
-  const selectCls =
-    "w-full bg-input border border-border text-sm rounded-lg px-3 h-9 text-foreground focus:outline-none focus:ring-1 focus:ring-primary";
+  const selectCls = `w-full bg-input border text-sm rounded-lg px-3 h-9 text-foreground focus:outline-none focus:ring-1 ${
+    invalid
+      ? "border-2 border-destructive ring-1 ring-destructive focus:ring-destructive"
+      : "border-border focus:ring-primary"
+  }`;
 
   const apply = (next: { value_name?: string; value_id?: string | null }) => {
     try {
@@ -64,14 +74,15 @@ function ReviewFieldInput({
   };
 
   return (
-    <div className="space-y-1.5">
-      <Label className="text-sm">
+    <div className="space-y-1.5" ref={inputRef}>
+      <Label className={`text-sm ${invalid ? "text-destructive" : ""}`}>
         {field.label}
         {field.required ? <span className="text-destructive ml-0.5">*</span> : null}
       </Label>
       {field.inputType === "select" && field.options ? (
         <select
           value={field.valueName || field.valueId || ""}
+          aria-invalid={invalid || undefined}
           onChange={(e) => {
             const selected = field.options?.find(
               (opt) => opt.name === e.target.value || opt.id === e.target.value,
@@ -95,7 +106,10 @@ function ReviewFieldInput({
           type={field.inputType === "number" ? "number" : "text"}
           value={field.valueName ?? ""}
           onChange={(e) => apply({ value_name: e.target.value })}
-          className="h-9 relative z-10"
+          aria-invalid={invalid || undefined}
+          className={`h-9 relative z-10 ${
+            invalid ? "border-2 border-destructive ring-1 ring-destructive focus-visible:ring-destructive" : ""
+          }`}
           autoComplete="off"
           placeholder={
             field.id === "WARRANTY_TIME"
@@ -108,6 +122,7 @@ function ReviewFieldInput({
           }
         />
       )}
+      {invalid && hint ? <p className="text-[11px] text-destructive">{hint}</p> : null}
     </div>
   );
 }
@@ -124,6 +139,17 @@ export function N8nListingReviewForm({
   const reviewFields = buildReviewEditableFields(draft, requiredFromMl);
   const publishBlockReasons = getPublishBlockReasons(draft);
   const readyToPublish = publishBlockReasons.length === 0;
+  const fieldIssues = getReviewFieldIssues(draft, reviewFields, publishBlockReasons);
+  const firstInvalidKey = fieldIssues.keys().next().value as string | undefined;
+  const scrolledIssueKey = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!firstInvalidKey || scrolledIssueKey.current === firstInvalidKey) return;
+    scrolledIssueKey.current = firstInvalidKey;
+    document
+      .querySelector(`[data-review-field="${firstInvalidKey}"]`)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [firstInvalidKey]);
 
   useEffect(() => {
     const next = normalizeMlDraftForReview(draft);
@@ -356,14 +382,23 @@ export function N8nListingReviewForm({
             </p>
           </div>
           <div className="space-y-3">
-            {fields.map((field) => (
-              <ReviewFieldInput
-                key={`${field.kind}-${field.id}`}
-                field={field}
-                draft={draft}
-                onDraftChange={onDraftChange}
-              />
-            ))}
+            {fields.map((field) => {
+              const issueKey = `${field.kind}:${field.id}`;
+              const issue = fieldIssues.get(issueKey);
+              return (
+                <ReviewFieldInput
+                  key={issueKey}
+                  field={field}
+                  draft={draft}
+                  onDraftChange={onDraftChange}
+                  invalid={Boolean(issue)}
+                  hint={issue?.hint}
+                  inputRef={(node) => {
+                    if (node) node.dataset.reviewField = issueKey;
+                  }}
+                />
+              );
+            })}
           </div>
         </div>
       ))}

@@ -1773,6 +1773,48 @@ export function normalizeSellerPackageValue(
   return `${Math.max(1, Math.round(value))} g`;
 }
 
+function foldAttributeName(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/["“”']/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function findDraftAttributeByName(
+  draft: N8nListingDraft,
+  name: string,
+): { id: string; value_name?: string } | undefined {
+  const target = foldAttributeName(name);
+  const reviews = [
+    ...(draft._attributes_ficticios ?? []),
+    ...(draft._attributes_preenchidos_inteligente ?? []),
+  ];
+  const match = reviews.find((item) => item?.name && foldAttributeName(item.name) === target);
+  if (!match?.id) return undefined;
+  const attr = draft.payload.attributes.find((row) => row.id.toUpperCase() === match.id.toUpperCase());
+  return { id: match.id, value_name: attr?.value_name };
+}
+
+function isCountCapacityAttribute(id: string, label: string): boolean {
+  const blob = foldAttributeName(`${id} ${label}`);
+  return (
+    /^(BOTTLE_CAPACITY|CANS_CAPACITY|CAN_CAPACITY)$/.test(id.toUpperCase()) ||
+    /capacidade de garrafas|capacidade de latas/.test(blob)
+  );
+}
+
+/** Capacidade de latas/garrafas só libera quando vira quantidade inteira + un. */
+function isCorrectedMlAttributeValue(id: string, label: string, valueName: string | undefined): boolean {
+  const raw = valueName?.trim() ?? "";
+  if (!raw) return false;
+  if (isCountCapacityAttribute(id, label)) return /^\d+\s*(un|unidade|unidades)$/i.test(raw);
+  const normalized = normalizeSellerPackageValue(id, raw);
+  return Boolean(normalized && normalized === raw);
+}
+
 function sellerPackageAttribute(draft: N8nListingDraft, attributeId: string) {
   const key = attributeId.toUpperCase();
   return draft.payload.attributes.find((attr) => attr.id.toUpperCase() === key);
@@ -1786,6 +1828,14 @@ function isMlErrorResolvedByDraft(item: MlValidationItem, draft: N8nListingDraft
   }
 
   const citedIds = extractAttributeIdsFromMlText(blob);
+
+  // "O valor que você inseriu em \"Capacidade de latas\" está incorreto."
+  const incorrectValue = /inseriu em\s+["“](.+?)["”]\s+est[aá] incorreto/i.exec(blob);
+  if (incorrectValue) {
+    const named = findDraftAttributeByName(draft, incorrectValue[1]);
+    if (!named) return false;
+    return isCorrectedMlAttributeValue(named.id, incorrectValue[1], named.value_name);
+  }
 
   // "seller_package_length ... wrong format" — resolvido quando o valor já está "40 cm" / "500 g"
   if (
