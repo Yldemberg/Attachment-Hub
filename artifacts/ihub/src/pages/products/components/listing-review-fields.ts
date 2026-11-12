@@ -54,6 +54,10 @@ export const ATTR_LABELS: Record<string, string> = {
   SALE_FORMAT: "Formato de venda",
   UNITS_PER_PACK: "Unidades por kit",
   UNIT_VOLUME: "Volume da unidade",
+  BOTTLES_CAPACITY: "Capacidade de garrafas",
+  BOTTLE_CAPACITY: "Capacidade de garrafas",
+  CANS_CAPACITY: "Capacidade de latas",
+  CAN_CAPACITY: "Capacidade de latas",
   COLOR: "Cor",
   SIZE: "Tamanho",
   WARRANTY_TYPE: "Tipo de garantia",
@@ -279,13 +283,24 @@ function fieldIssueKey(field: Pick<ReviewEditableField, "kind" | "id">): string 
   return `${field.kind}:${field.id}`;
 }
 
-function hintForIncorrectValue(id: string, label: string): string {
+const COUNT_CAPACITY_IDS: Record<string, string[]> = {
+  "capacidade de latas": ["CANS_CAPACITY", "CAN_CAPACITY"],
+  "capacidade de garrafas": ["BOTTLES_CAPACITY", "BOTTLE_CAPACITY"],
+};
+
+function isCountCapacityId(id: string, label: string): boolean {
   const blob = foldFieldName(`${id} ${label}`);
-  if (
-    /bottle capacity|cans capacity|can capacity|capacidade de garrafas|capacidade de latas/.test(blob) ||
-    /^(BOTTLE_CAPACITY|CANS_CAPACITY|CAN_CAPACITY)$/.test(id)
-  ) {
-    return "Apague o valor atual e escreva só a quantidade inteira com a unidade un. Ex.: 6 un. Não use litros (L).";
+  return (
+    /^(BOTTLES_CAPACITY|BOTTLE_CAPACITY|CANS_CAPACITY|CAN_CAPACITY)$/.test(id.toUpperCase()) ||
+    /capacidade de garrafas|capacidade de latas|bottles capacity|bottle capacity|cans capacity/.test(blob)
+  );
+}
+
+function hintForIncorrectValue(id: string, label: string, current?: string): string {
+  const blob = foldFieldName(`${id} ${label}`);
+  if (isCountCapacityId(id, label)) {
+    const amount = current?.match(/\d+/)?.[0] ?? "7";
+    return `Troque por ${amount} un. Este campo é quantidade, não volume. Não use litros.`;
   }
   if (/peso/.test(blob) && /embalagem de envio|seller package weight/.test(blob)) {
     return "Escreva um número inteiro seguido de g. Ex.: 500 g.";
@@ -336,11 +351,23 @@ export function getReviewFieldIssues(
   };
 
   for (const reason of reasons) {
-    const quoted = /inseriu em\s+["“](.+?)["”]\s+est[aá] incorreto/i.exec(reason);
+    const quoted = /inseriu em\s+["“'](.+?)["”']\s+est[aá] incorreto/i.exec(reason);
     if (quoted) {
-      const key = byName.get(foldFieldName(quoted[1]));
+      const folded = foldFieldName(quoted[1]);
+      let key = byName.get(folded);
+      if (!key) {
+        const aliasId = (COUNT_CAPACITY_IDS[folded] ?? []).find((id) =>
+          fields.some((field) => field.kind === "attribute" && field.id.toUpperCase() === id),
+        );
+        if (aliasId) {
+          const field = fields.find(
+            (item) => item.kind === "attribute" && item.id.toUpperCase() === aliasId,
+          );
+          key = field ? fieldIssueKey(field) : undefined;
+        }
+      }
       const field = fields.find((item) => fieldIssueKey(item) === key);
-      add(key, hintForIncorrectValue(field?.id ?? "", quoted[1]));
+      add(key, hintForIncorrectValue(field?.id ?? "", quoted[1], field?.valueName));
       continue;
     }
     if (/tipo de garantia/i.test(reason)) {

@@ -376,6 +376,11 @@ function extractAttributeIdsFromMlText(text: string): string[] {
   return [...ids];
 }
 
+const COUNT_CAPACITY_IDS_BY_LABEL: Record<string, string[]> = {
+  "capacidade de latas": ["CANS_CAPACITY", "CAN_CAPACITY"],
+  "capacidade de garrafas": ["BOTTLES_CAPACITY", "BOTTLE_CAPACITY"],
+};
+
 function findDraftAttributeByName(
   draft: N8nListingDraft,
   name: string,
@@ -401,9 +406,13 @@ function findDraftAttributeByName(
       .trim();
     return folded === target;
   });
-  if (!match?.id) return undefined;
-  const attr = draft.payload.attributes.find((row) => row.id.toUpperCase() === match.id.toUpperCase());
-  return { id: match.id, value_name: attr?.value_name };
+  const aliasId = (COUNT_CAPACITY_IDS_BY_LABEL[target] ?? []).find((id) =>
+    draft.payload.attributes.some((row) => row.id.toUpperCase() === id),
+  );
+  const attributeId = match?.id ?? aliasId;
+  if (!attributeId) return undefined;
+  const attr = draft.payload.attributes.find((row) => row.id.toUpperCase() === attributeId.toUpperCase());
+  return { id: attributeId, value_name: attr?.value_name };
 }
 
 function isAttributeFilled(
@@ -482,7 +491,7 @@ function isMlErrorResolvedByDraft(
       .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase();
     const isCount =
-      /^(BOTTLE_CAPACITY|CANS_CAPACITY|CAN_CAPACITY)$/.test(named.id.toUpperCase()) ||
+      /^(BOTTLES_CAPACITY|BOTTLE_CAPACITY|CANS_CAPACITY|CAN_CAPACITY)$/.test(named.id.toUpperCase()) ||
       /capacidade de garrafas|capacidade de latas/.test(blobName);
     if (isCount) return /^\d+\s*(un|unidade|unidades)$/i.test(named.value_name.trim());
     const normalized = normalizeSellerPackageValue(named.id, named.value_name);

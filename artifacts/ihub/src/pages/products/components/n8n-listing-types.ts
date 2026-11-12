@@ -1783,6 +1783,11 @@ function foldAttributeName(value: string): string {
     .trim();
 }
 
+const COUNT_CAPACITY_IDS_BY_LABEL: Record<string, string[]> = {
+  "capacidade de latas": ["CANS_CAPACITY", "CAN_CAPACITY"],
+  "capacidade de garrafas": ["BOTTLES_CAPACITY", "BOTTLE_CAPACITY"],
+};
+
 function findDraftAttributeByName(
   draft: N8nListingDraft,
   name: string,
@@ -1793,15 +1798,19 @@ function findDraftAttributeByName(
     ...(draft._attributes_preenchidos_inteligente ?? []),
   ];
   const match = reviews.find((item) => item?.name && foldAttributeName(item.name) === target);
-  if (!match?.id) return undefined;
-  const attr = draft.payload.attributes.find((row) => row.id.toUpperCase() === match.id.toUpperCase());
-  return { id: match.id, value_name: attr?.value_name };
+  const aliasId = (COUNT_CAPACITY_IDS_BY_LABEL[target] ?? []).find((id) =>
+    draft.payload.attributes.some((row) => row.id.toUpperCase() === id),
+  );
+  const attributeId = match?.id ?? aliasId;
+  if (!attributeId) return undefined;
+  const attr = draft.payload.attributes.find((row) => row.id.toUpperCase() === attributeId.toUpperCase());
+  return { id: attributeId, value_name: attr?.value_name };
 }
 
 function isCountCapacityAttribute(id: string, label: string): boolean {
   const blob = foldAttributeName(`${id} ${label}`);
   return (
-    /^(BOTTLE_CAPACITY|CANS_CAPACITY|CAN_CAPACITY)$/.test(id.toUpperCase()) ||
+    /^(BOTTLES_CAPACITY|BOTTLE_CAPACITY|CANS_CAPACITY|CAN_CAPACITY)$/.test(id.toUpperCase()) ||
     /capacidade de garrafas|capacidade de latas/.test(blob)
   );
 }
