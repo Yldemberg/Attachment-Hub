@@ -395,7 +395,7 @@ function defaultUnitForAttributeId(id: string, categoryAttr?: MlCategoryAttribut
   if (fromCat) return canonicalUnit(fromCat);
   if (/HEIGHT|WIDTH|LENGTH|DEPTH/i.test(id)) return "cm";
   if (/WEIGHT/i.test(id)) return "g";
-  if (/VOLUME|CAPACITY/i.test(id)) return "L";
+  if (/^VOLUME_CAPACITY$|^VOLUME$|UNIT_VOLUME/i.test(id)) return "L";
   return undefined;
 }
 
@@ -414,7 +414,14 @@ function applyNumberUnitStruct(
   categoryAttr?: MlCategoryAttribute,
 ): MlListingAttributeInput {
   const valueType = categoryAttr?.valueType;
-  if (valueType === "number" || valueType === "boolean" || valueType === "list") return attr;
+  if (valueType === "boolean" || valueType === "list") return attr;
+  if (valueType === "number") {
+    const parsedNumber = parseNumberAndUnit(attr.value_name ?? "");
+    if (!parsedNumber) return attr;
+    const digits = String(parsedNumber.number);
+    if (!parsedNumber.unit && attr.value_name?.trim() === digits) return attr;
+    return { ...attr, value_name: digits };
+  }
   const shouldStruct =
     valueType === "number_unit" ||
     Boolean(defaultUnitForAttributeId(attr.id, categoryAttr) && parseNumberAndUnit(attr.value_name ?? ""));
@@ -422,7 +429,14 @@ function applyNumberUnitStruct(
 
   const parsed = parseNumberAndUnit(attr.value_name);
   if (!parsed) return attr;
-  const unit = parsed.unit || defaultUnitForAttributeId(attr.id, categoryAttr);
+  let unit = parsed.unit || defaultUnitForAttributeId(attr.id, categoryAttr);
+  const allowed = categoryAttr?.allowedUnits ?? [];
+  if (unit && allowed.length > 0) {
+    const known = allowed.find(
+      (item) => item.id.toLowerCase() === unit!.toLowerCase() || item.name.toLowerCase() === unit!.toLowerCase(),
+    );
+    unit = known?.id ?? categoryAttr?.defaultUnit?.trim() ?? allowed[0]?.id;
+  }
   if (!unit) return attr;
 
   return {

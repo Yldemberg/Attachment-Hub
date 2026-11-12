@@ -113,7 +113,7 @@ function ReviewFieldInput({
           autoComplete="off"
           placeholder={
             invalid && /BOTTLES_CAPACITY|BOTTLE_CAPACITY|CANS_CAPACITY|CAN_CAPACITY/.test(field.id)
-              ? "Ex.: 7 un"
+              ? "Ex.: 7"
               : field.id === "WARRANTY_TIME"
               ? "Ex.: 3 meses"
               : field.id === "SELLER_SKU"

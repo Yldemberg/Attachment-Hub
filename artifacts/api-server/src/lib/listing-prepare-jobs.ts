@@ -457,11 +457,40 @@ function normalizeSellerPackageValue(id: string, raw: string | null | undefined)
   return `${Math.max(1, Math.round(value))} g`;
 }
 
+function normalizeCountCapacityValue(value: string): string | null {
+  const match = value.trim().match(/^(\d+(?:[.,]\d+)?)/);
+  if (!match) return null;
+  const amount = Math.round(Number(match[1].replace(",", ".")));
+  if (!Number.isFinite(amount) || amount < 0) return null;
+  return String(amount);
+}
+
+function normalizeVolumeCapacityValue(value: string): string | null {
+  const match = value.trim().replace(",", ".").match(/^(\d+(?:\.\d+)?)\s*([a-zA-Zµμ]*)/);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount) || amount < 0) return null;
+  const unit = (match[2] ?? "").toLowerCase();
+  if (unit === "ml" || unit === "mililitro" || unit === "mililitros" || unit === "millilitro") {
+    return `${amount} mL`;
+  }
+  return `${amount} L`;
+}
+
+function normalizeReviewAttributeValue(id: string, value: string): string | null {
+  const key = id.trim().toUpperCase();
+  if (/^(BOTTLES_CAPACITY|BOTTLE_CAPACITY|CANS_CAPACITY|CAN_CAPACITY)$/.test(key)) {
+    return normalizeCountCapacityValue(value);
+  }
+  if (key === "VOLUME_CAPACITY") return normalizeVolumeCapacityValue(value);
+  return normalizeSellerPackageValue(id, value);
+}
+
 function withNormalizedSellerPackages(draft: N8nListingDraft): N8nListingDraft {
   let changed = false;
   const attributes = draft.payload.attributes.map((attr) => {
     if (!attr.value_name) return attr;
-    const next = normalizeSellerPackageValue(attr.id, attr.value_name);
+    const next = normalizeReviewAttributeValue(attr.id, attr.value_name);
     if (!next || next === attr.value_name.trim()) return attr;
     changed = true;
     return { ...attr, value_name: next };
@@ -493,7 +522,7 @@ function isMlErrorResolvedByDraft(
     const isCount =
       /^(BOTTLES_CAPACITY|BOTTLE_CAPACITY|CANS_CAPACITY|CAN_CAPACITY)$/.test(named.id.toUpperCase()) ||
       /capacidade de garrafas|capacidade de latas/.test(blobName);
-    if (isCount) return /^\d+\s*(un|unidade|unidades)$/i.test(named.value_name.trim());
+    if (isCount) return /^\d+$/.test(named.value_name.trim());
     const normalized = normalizeSellerPackageValue(named.id, named.value_name);
     return Boolean(normalized && normalized === named.value_name.trim());
   }

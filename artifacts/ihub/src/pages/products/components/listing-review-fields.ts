@@ -300,7 +300,7 @@ function hintForIncorrectValue(id: string, label: string, current?: string): str
   const blob = foldFieldName(`${id} ${label}`);
   if (isCountCapacityId(id, label)) {
     const amount = current?.match(/\d+/)?.[0] ?? "7";
-    return `Troque por ${amount} un. Este campo é quantidade, não volume. Não use litros.`;
+    return `Escreva só o número ${amount}, sem unidade. Não use "un" nem litros.`;
   }
   if (/peso/.test(blob) && /embalagem de envio|seller package weight/.test(blob)) {
     return "Escreva um número inteiro seguido de g. Ex.: 500 g.";

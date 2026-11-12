@@ -1815,11 +1815,39 @@ function isCountCapacityAttribute(id: string, label: string): boolean {
   );
 }
 
-/** Capacidade de latas/garrafas só libera quando vira quantidade inteira + un. */
+/** Capacidade de latas/garrafas é number: só o inteiro, sem unidade. */
+function normalizeCountCapacityValue(value: string): string | null {
+  const match = value.trim().match(/^(\d+(?:[.,]\d+)?)/);
+  if (!match) return null;
+  const amount = Math.round(Number(match[1].replace(",", ".")));
+  if (!Number.isFinite(amount) || amount < 0) return null;
+  return String(amount);
+}
+
+/** VOLUME_CAPACITY aceita L ou mL. "7 un" não é unidade dessa ficha. */
+function normalizeVolumeCapacityValue(value: string): string | null {
+  const match = value.trim().replace(",", ".").match(/^(\d+(?:\.\d+)?)\s*([a-zA-Zµμ]*)/);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  if (!Number.isFinite(amount) || amount < 0) return null;
+  const unit = (match[2] ?? "").toLowerCase();
+  if (unit === "ml" || unit === "mililitro" || unit === "mililitros" || unit === "millilitro") {
+    return `${amount} mL`;
+  }
+  return `${amount} L`;
+}
+
+function normalizeReviewAttributeValue(id: string, value: string): string | null {
+  if (isCountCapacityAttribute(id, "")) return normalizeCountCapacityValue(value);
+  if (id.toUpperCase() === "VOLUME_CAPACITY") return normalizeVolumeCapacityValue(value);
+  return normalizeSellerPackageValue(id, value);
+}
+
+/** Capacidade de latas/garrafas só libera quando fica um inteiro, sem unidade. */
 function isCorrectedMlAttributeValue(id: string, label: string, valueName: string | undefined): boolean {
   const raw = valueName?.trim() ?? "";
   if (!raw) return false;
-  if (isCountCapacityAttribute(id, label)) return /^\d+\s*(un|unidade|unidades)$/i.test(raw);
+  if (isCountCapacityAttribute(id, label)) return /^\d+$/.test(raw);
   const normalized = normalizeSellerPackageValue(id, raw);
   return Boolean(normalized && normalized === raw);
 }
@@ -1930,7 +1958,7 @@ export function normalizeMlDraftForReview(draft: N8nListingDraft): N8nListingDra
   let changed = false;
   const attributes = draft.payload.attributes.map((attr) => {
     if (!attr.value_name) return attr;
-    const next = normalizeSellerPackageValue(attr.id, attr.value_name);
+    const next = normalizeReviewAttributeValue(attr.id, attr.value_name);
     if (!next || next === attr.value_name.trim()) return attr;
     changed = true;
     return { ...attr, value_name: next };
