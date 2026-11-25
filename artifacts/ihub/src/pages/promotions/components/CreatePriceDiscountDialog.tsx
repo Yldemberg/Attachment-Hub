@@ -3,13 +3,14 @@ import {
   useCreatePriceDiscount,
   useListProducts,
   useListAccounts,
+  listPriceDiscountCandidates,
   getListProductsQueryKey,
   getListPromotionInboxQueryKey,
   getListPromotionsQueryKey,
   getGetPromotionsSummaryQueryKey,
 } from "@workspace/api-client-react";
 import type { Product } from "@workspace/api-client-react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Dialog,
   DialogContent,
@@ -204,14 +205,52 @@ export function CreatePriceDiscountDialog({
     },
   );
 
+  const eligibleProducts = useMemo(
+    () =>
+      (productsData?.data ?? []).filter((product) => {
+        if (!product.mlItemId || !product.accountId || hiddenIds.has(product.mlItemId)) return false;
+        if (!hasSellableStock(product)) return false;
+        if (resolveOriginalPrice(product) == null) return false;
+        if (!canRequestPriceDiscount(product)) return false;
+        if (hasActivePricePromotion(product)) return false;
+        return true;
+      }),
+    [productsData?.data, hiddenIds],
+  );
+
+  const candidateProbes = useMemo(
+    () =>
+      eligibleProducts.flatMap((product) =>
+        product.mlItemId && product.accountId
+          ? [{ accountId: product.accountId, itemId: product.mlItemId }]
+          : [],
+      ),
+    [eligibleProducts],
+  );
+
+  const {
+    data: candidateIds,
+    isLoading: candidatesLoading,
+    isError: candidatesError,
+  } = useQuery({
+    queryKey: ["price-discount-candidates", "picker", candidateProbes],
+    enabled: open && step === "pick" && !productsLoading && candidateProbes.length > 0,
+    queryFn: async () => {
+      const ids = new Set<string>();
+      for (let i = 0; i < candidateProbes.length; i += 100) {
+        const batch = candidateProbes.slice(i, i + 100);
+        const res = await listPriceDiscountCandidates({ items: batch });
+        for (const itemId of res.itemIds ?? []) ids.add(itemId);
+      }
+      return ids;
+    },
+  });
+
   const products = useMemo(() => {
+    if (!candidateIds) return [];
     const q = search.trim().toLowerCase();
-    return (productsData?.data ?? []).filter((product) => {
-      if (!product.mlItemId || hiddenIds.has(product.mlItemId)) return false;
-      if (!hasSellableStock(product)) return false;
-      if (resolveOriginalPrice(product) == null) return false;
-      if (!canRequestPriceDiscount(product)) return false;
-      if (hasActivePricePromotion(product)) return false;
+    return eligibleProducts.filter((product) => {
+      if (!product.mlItemId || !candidateIds.has(product.mlItemId)) return false;
       if (!q) return true;
       return (
         (product.title ?? "").toLowerCase().includes(q) ||
@@ -219,7 +258,7 @@ export function CreatePriceDiscountDialog({
         product.mlItemId.toLowerCase().includes(q)
       );
     });
-  }, [productsData?.data, search, hiddenIds]);
+  }, [eligibleProducts, candidateIds, search]);
 
   const pageCount = products.length === 0 ? 0 : Math.ceil(products.length / PICK_PAGE_SIZE);
   const pageSafe = pageCount === 0 ? 1 : Math.min(page, pageCount);
@@ -546,11 +585,18 @@ export function CreatePriceDiscountDialog({
               <div className="flex justify-center py-10">
                 <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
               </div>
+            ) : candidateProbes.length > 0 && candidatesLoading && !candidateIds ? (
+              <div className="flex flex-col items-center gap-2 py-10">
+                <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+                <p className="text-xs text-muted-foreground">Verificando candidatos ao desconto…</p>
+              </div>
             ) : products.length === 0 ? (
               <p className="text-sm text-muted-foreground py-6 text-center">
-                {search.trim()
-                  ? `Nenhum anúncio ativo para "${search.trim()}".`
-                  : "Nenhum anúncio ativo sem promoção de preço."}
+                {candidatesError
+                  ? "Não foi possível confirmar os candidatos ao desconto por porcentagem."
+                  : search.trim()
+                    ? `Nenhum candidato ao desconto para "${search.trim()}".`
+                    : "Nenhum anúncio candidato ao desconto por porcentagem."}
               </p>
             ) : (
               <div className="space-y-1.5">

@@ -1198,26 +1198,6 @@ export default function Promotions() {
       };
     }),
   });
-  const sellerCandidateCampaigns = useMemo(
-    () => [...manualCampaigns, ...otherSellerCampaigns],
-    [manualCampaigns, otherSellerCampaigns],
-  );
-  const sellerCandidateQueries = useQueries({
-    queries: sellerCandidateCampaigns.map((promo) => ({
-      queryKey: ["promotion-seller-candidates", promo.accountId, promo.id, promo.type, refreshing],
-      queryFn: () =>
-        listPromotionItems(promo.id, {
-          account_id: promo.accountId,
-          promotion_type: promo.type,
-          status: "candidate",
-          page: 1,
-          limit: 200,
-        }),
-      enabled: !!promo.id && !!promo.accountId && !!promo.type,
-    })),
-  });
-  const sellerCandidatesLoading =
-    needsParticipatingLookup && sellerCandidateQueries.some((query) => query.isLoading);
   const mlCandidateQueries = useQueries({
     queries: mlCampaigns.map((promo) => ({
       queryKey: ["promotion-ml-candidates", promo.accountId, promo.id, promo.type, refreshing],
@@ -1428,13 +1408,7 @@ export default function Promotions() {
   }, [inboxAll?.data, mlCampaigns, mlCandidateQueries, mlItemQueries]);
 
   const candidateUnofferedProducts = useMemo(() => {
-    const ids = new Set<string>();
-    if (priceDiscountCandidateIds) {
-      for (const itemId of priceDiscountCandidateIds) ids.add(itemId);
-    }
-    manualCampaigns.forEach((_, index) => {
-      for (const item of sellerCandidateQueries[index]?.data?.data ?? []) ids.add(item.itemId);
-    });
+    const ids = priceDiscountCandidateIds ?? new Set<string>();
     if (ids.size === 0) return [];
     const q = skuQuery.toLowerCase();
     return (catalogData?.data ?? []).filter((product) => {
@@ -1453,8 +1427,6 @@ export default function Promotions() {
     });
   }, [
     priceDiscountCandidateIds,
-    manualCampaigns,
-    sellerCandidateQueries,
     catalogData?.data,
     manualDiscountIds,
     skuQuery,
@@ -2154,7 +2126,6 @@ export default function Promotions() {
             )}
             {catalogLoading ||
             inboxLoading ||
-            sellerCandidatesLoading ||
             participatingLoading ||
             (priceDiscountProbes.length > 0 && priceDiscountCandidatesLoading) ? (
               <div className="flex flex-col items-center gap-2 py-6">

@@ -122,12 +122,19 @@ function dealFor(original: number, draft: Draft): { deal: number; percent: numbe
 }
 
 function errorMessage(err: unknown): string {
-  if (err && typeof err === "object" && "message" in err) return String((err as { message: string }).message);
-  return "Não foi possível criar o desconto.";
+  const raw =
+    err && typeof err === "object" && "message" in err
+      ? String((err as { message: string }).message)
+      : "Não foi possível criar o desconto.";
+  return raw.replace(/^HTTP \d+\s*[^:]*:\s*/i, "");
 }
 
 function isRateLimitMessage(message: string): boolean {
   return /limite de requisições|rate limited|429/i.test(message);
+}
+
+function isSiblingInProcess(message: string): boolean {
+  return /oferta desta família|OFFER_SIBLING_CREATION_IN_PROCESS|sibling offer/i.test(message);
 }
 
 function wait(ms: number): Promise<void> {
@@ -582,11 +589,10 @@ export function BulkPriceDiscountDialog({
     const created: string[] = [];
     const failed: Array<{ itemId: string; label: string; message: string }> = [];
 
-    for (const row of ready) {
-      if (cancelRef.current) break;
-      let createdThis = false;
+    const publishRow = async (row: (typeof ready)[number]) => {
       let message = "Não foi possível criar o desconto.";
       for (let attempt = 0; attempt < 5; attempt++) {
+        if (cancelRef.current) return { ok: false as const, message, sibling: false };
         if (attempt > 0) await wait(1500 * attempt);
         try {
           await createPriceDiscount({
@@ -597,23 +603,42 @@ export function BulkPriceDiscountDialog({
             startDate,
             finishDate,
           });
-          created.push(row.listing.itemId);
-          createdThis = true;
-          break;
+          return { ok: true as const, message: "", sibling: false };
         } catch (err) {
           message = errorMessage(err);
           if (!isRateLimitMessage(message)) break;
         }
       }
-      if (!createdThis && !cancelRef.current) {
-        failed.push({
-          itemId: row.listing.itemId,
-          label: row.listing.sku?.trim() || row.listing.title || row.listing.itemId,
-          message,
+      return { ok: false as const, message, sibling: isSiblingInProcess(message) };
+    };
+
+    let queue = ready;
+    const siblingPauses = [0, 20000, 40000];
+    for (let pass = 0; pass < siblingPauses.length && queue.length > 0; pass++) {
+      if (cancelRef.current) break;
+      if (siblingPauses[pass] > 0) await wait(siblingPauses[pass]);
+      const retry: typeof ready = [];
+      for (const row of queue) {
+        if (cancelRef.current) break;
+        const result = await publishRow(row);
+        if (result.ok) {
+          created.push(row.listing.itemId);
+        } else if (result.sibling && pass < siblingPauses.length - 1) {
+          retry.push(row);
+        } else if (!cancelRef.current) {
+          failed.push({
+            itemId: row.listing.itemId,
+            label: row.listing.sku?.trim() || row.listing.title || row.listing.itemId,
+            message: result.message,
+          });
+        }
+        setProgress({
+          done: created.length + failed.length,
+          total: ready.length,
         });
+        if (!cancelRef.current) await wait(result.sibling ? 8000 : 400);
       }
-      setProgress({ done: created.length + failed.length, total: ready.length });
-      if (!cancelRef.current) await wait(400);
+      queue = retry;
     }
 
     setPending(false);

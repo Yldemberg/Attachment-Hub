@@ -1173,6 +1173,12 @@ export function mapMlPromotionError(err: unknown): string {
       if (parsed.message === "Offer id is required") {
         return "Esta campanha exige o identificador da oferta. Atualize a página e tente novamente.";
       }
+      if (/no candidates found for item/i.test(parsed.message)) {
+        return "Este anúncio não está elegível para desconto por porcentagem no Mercado Livre.";
+      }
+      if (/OFFER_SIBLING_CREATION_IN_PROCESS|sibling offer/i.test(parsed.message)) {
+        return "O Mercado Livre ainda está criando outra oferta desta família. Aguarde alguns minutos e tente de novo.";
+      }
       const stockPt = translateMlStockMessage(parsed.message);
       if (stockPt) return stockPt;
       return parsed.message;
@@ -1195,11 +1201,15 @@ export function mapMlPromotionError(err: unknown): string {
     return "O desconto exclusivo para meli+/níveis 3–6 precisa ser maior que o desconto geral (diferença mínima de 5% até 35%, ou 10% acima disso).";
   }
   if (/no candidates found for item/i.test(msg) || /no candidates found for item/i.test(mlBody)) {
-    return (
-      "Este anúncio não está elegível para desconto por porcentagem no Mercado Livre. " +
-      "Confira: anúncio ativo, condição novo, exposição paga (não grátis), reputação verde da conta " +
-      "e se já não existe um desconto individual ativo/agendado neste MLB."
-    );
+    return "Este anúncio não está elegível para desconto por porcentagem no Mercado Livre.";
+  }
+  if (
+    /OFFER_SIBLING_CREATION_IN_PROCESS/i.test(msg) ||
+    /OFFER_SIBLING_CREATION_IN_PROCESS/i.test(mlBody) ||
+    /sibling offer/i.test(msg) ||
+    /sibling offer/i.test(mlBody)
+  ) {
+    return "O Mercado Livre ainda está criando outra oferta desta família. Aguarde alguns minutos e tente de novo.";
   }
   if (msg.includes("Preço promocional credível não disponível")) {
     return msg.replace(/^ML API \d+: /, "");
@@ -2251,9 +2261,11 @@ export async function createPriceDiscount(
   }
 
   let priceDiscountContexts: MlItemPromotionContext[] = [];
+  let promotionsLoaded = false;
   try {
     const contexts = await fetchMlItemPromotions(accountId, itemId);
     priceDiscountContexts = contexts.filter((c) => c.type === "PRICE_DISCOUNT");
+    promotionsLoaded = true;
   } catch {
     // segue para o POST — o ML ainda é a fonte da verdade
   }
@@ -2308,12 +2320,9 @@ export async function createPriceDiscount(
   }
 
   const candidate = priceDiscountContexts.find((c) => c.status === "candidate");
-  if (priceDiscountContexts.length > 0 && !candidate) {
-    const statuses = priceDiscountContexts.map((c) => c.status).filter(Boolean).join(", ");
+  if (promotionsLoaded && !candidate) {
     throw new Error(
-      `Este anúncio não está como candidato a desconto individual no ML` +
-        (statuses ? ` (status: ${statuses})` : "") +
-        ". Tente pelo Central de Promoções do ML ou escolha outro anúncio.",
+      "Este anúncio não está elegível para desconto por porcentagem no Mercado Livre.",
     );
   }
 
