@@ -70,6 +70,14 @@ export const fullStockSnapshotTable = pgTable(
     inventoryId: text("inventory_id").notNull(),
     availableQuantity: integer("available_quantity").notNull().default(0),
     notAvailableQuantity: integer("not_available_quantity").notNull().default(0),
+    /**
+     * Depois que o disponível no Full zera e o mandatário é positivo:
+     * selling = anúncio ativo vendendo o depósito; refused = Mercado Livre não passou a vender só o local.
+     */
+    localSaleStatus: text("local_sale_status"),
+    localSaleQuantity: integer("local_sale_quantity"),
+    localSaleReason: text("local_sale_reason"),
+    localSaleAt: timestamp("local_sale_at", { withTimezone: true }),
     syncedAt: timestamp("synced_at", { withTimezone: true }).defaultNow().notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),

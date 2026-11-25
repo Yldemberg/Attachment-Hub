@@ -14,6 +14,7 @@ import {
 } from "./mercadolivre";
 import { logger } from "./logger";
 import type { StoredMlOrderItemsJsonRow } from "./ml-order-payload";
+import { applyFullLocalSaleFallback } from "./full-local-fallback";
 
 function trimSku(v: string | null | undefined): string | null {
   if (!v) return null;
@@ -105,6 +106,70 @@ type ProductStockRow = {
   availableQuantity: number | null;
 };
 
+async function saveFullStockSnapshot(row: {
+  accountId: string;
+  productId: string;
+  mlItemId: string;
+  sku: string;
+  inventoryId: string;
+  availableQuantity: number;
+  notAvailableQuantity: number;
+  syncedAt: Date;
+}): Promise<void> {
+  const db = getDb();
+  const clearLocalSale = row.availableQuantity > 0;
+  const localSaleClear = clearLocalSale
+    ? {
+        localSaleStatus: null,
+        localSaleQuantity: null,
+        localSaleReason: null,
+        localSaleAt: null,
+      }
+    : {};
+  await db
+    .insert(fullStockSnapshotTable)
+    .values({
+      accountId: row.accountId,
+      productId: row.productId,
+      mlItemId: row.mlItemId,
+      sku: row.sku,
+      inventoryId: row.inventoryId,
+      availableQuantity: row.availableQuantity,
+      notAvailableQuantity: row.notAvailableQuantity,
+      syncedAt: row.syncedAt,
+      updatedAt: row.syncedAt,
+      ...localSaleClear,
+    })
+    .onConflictDoUpdate({
+      target: [fullStockSnapshotTable.accountId, fullStockSnapshotTable.inventoryId],
+      set: {
+        productId: row.productId,
+        mlItemId: row.mlItemId,
+        sku: row.sku,
+        availableQuantity: row.availableQuantity,
+        notAvailableQuantity: row.notAvailableQuantity,
+        syncedAt: row.syncedAt,
+        updatedAt: row.syncedAt,
+        ...localSaleClear,
+      },
+    });
+
+  if (row.availableQuantity > 0 || row.inventoryId.startsWith("local:")) return;
+  try {
+    await applyFullLocalSaleFallback({
+      accountId: row.accountId,
+      mlItemId: row.mlItemId,
+      sku: row.sku,
+      inventoryId: row.inventoryId,
+    });
+  } catch (err) {
+    logger.warn(
+      { err, accountId: row.accountId, mlItemId: row.mlItemId, sku: row.sku },
+      "Full local sale fallback failed",
+    );
+  }
+}
+
 /**
  * Atualiza full_stock_snapshot para um anúncio Full via API ML fulfillment.
  */
@@ -143,31 +208,16 @@ export async function syncFullStockForMlItem(
 
     if (targets.length === 0) {
       const sku = trimSku(product.sku) ?? product.mlItemId;
-      await db
-        .insert(fullStockSnapshotTable)
-        .values({
-          accountId,
-          productId: product.id,
-          mlItemId: product.mlItemId,
-          sku,
-          inventoryId: `local:${product.mlItemId}`,
-          availableQuantity: product.availableQuantity ?? 0,
-          notAvailableQuantity: 0,
-          syncedAt: now,
-          updatedAt: now,
-        })
-        .onConflictDoUpdate({
-          target: [fullStockSnapshotTable.accountId, fullStockSnapshotTable.inventoryId],
-          set: {
-            productId: product.id,
-            mlItemId: product.mlItemId,
-            sku,
-            availableQuantity: product.availableQuantity ?? 0,
-            notAvailableQuantity: 0,
-            syncedAt: now,
-            updatedAt: now,
-          },
-        });
+      await saveFullStockSnapshot({
+        accountId,
+        productId: product.id,
+        mlItemId: product.mlItemId,
+        sku,
+        inventoryId: `local:${product.mlItemId}`,
+        availableQuantity: product.availableQuantity ?? 0,
+        notAvailableQuantity: 0,
+        syncedAt: now,
+      });
       result.synced += 1;
       return result;
     }
@@ -184,31 +234,16 @@ export async function syncFullStockForMlItem(
           notAvailable = Number(stock.not_available_quantity ?? 0);
         }
 
-        await db
-          .insert(fullStockSnapshotTable)
-          .values({
-            accountId,
-            productId: t.productId,
-            mlItemId: t.mlItemId,
-            sku: t.sku,
-            inventoryId: t.inventoryId,
-            availableQuantity: available,
-            notAvailableQuantity: notAvailable,
-            syncedAt: now,
-            updatedAt: now,
-          })
-          .onConflictDoUpdate({
-            target: [fullStockSnapshotTable.accountId, fullStockSnapshotTable.inventoryId],
-            set: {
-              productId: t.productId,
-              mlItemId: t.mlItemId,
-              sku: t.sku,
-              availableQuantity: available,
-              notAvailableQuantity: notAvailable,
-              syncedAt: now,
-              updatedAt: now,
-            },
-          });
+        await saveFullStockSnapshot({
+          accountId,
+          productId: t.productId,
+          mlItemId: t.mlItemId,
+          sku: t.sku,
+          inventoryId: t.inventoryId,
+          availableQuantity: available,
+          notAvailableQuantity: notAvailable,
+          syncedAt: now,
+        });
         result.synced += 1;
       } catch (err) {
         result.failed += 1;

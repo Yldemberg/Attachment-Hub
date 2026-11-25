@@ -1263,8 +1263,8 @@ export const BulkUpdateProductFlexResponse = zod.object({
 });
 
 /**
- * Updates available_quantity for a single product by its ID. Returns 400 for FULL (Fulfillment) items.
- * @summary Update stock for a single product
+ * When the product has a SKU, sets that quantity on every non-Full listing with the same SKU across all accounts, and on the seller-warehouse stock of Full listings that also sell local stock. The Full warehouse balance is never changed. Returns 400 for Full items that have no local stock. Listings without a SKU are updated individually.
+ * @summary Update stock for a product SKU
  */
 export const UpdateProductStockParams = zod.object({
   id: zod.coerce.string(),
@@ -1283,7 +1283,7 @@ export const UpdateProductStockResponse = zod.object({
 });
 
 /**
- * Updates available_quantity for all non-FULL products sharing the same SKU. Optionally scoped to a single account via account_id query param.
+ * Sets available_quantity for every listing sharing the same SKU across all of the user's accounts, including variation SKUs. Full warehouse stock is not changed. The account_id query param is ignored so one account cannot diverge from the others.
  * @summary Update stock for all products with matching SKU
  */
 export const UpdateStockBySkuParams = zod.object({
@@ -1294,7 +1294,9 @@ export const UpdateStockBySkuQueryParams = zod.object({
   account_id: zod.coerce
     .string()
     .optional()
-    .describe("Restrict update to products belonging to this account"),
+    .describe(
+      "Ignored. Stock is always aligned across every account that shares the SKU.",
+    ),
 });
 
 export const updateStockBySkuBodyQuantityMin = 0;
@@ -2310,6 +2312,24 @@ export const GetFullOverviewResponse = zod.object({
         .number()
         .describe(
           "Quantidade de anúncios Full que compartilham este SKU\/estoque (clássico + catálogo contam juntos). Sempre >= 1.\n",
+        ),
+      localSaleStatus: zod
+        .enum(["selling", "refused"])
+        .nullish()
+        .describe(
+          "Depois que o disponível no Full chega a 0. selling = anúncio ativo vendendo o depósito. refused = há estoque no depósito, mas o Mercado Livre não passou a vender só esse saldo.\n",
+        ),
+      localSaleQuantity: zod
+        .number()
+        .nullish()
+        .describe(
+          "Quantidade do mandatário usada na tentativa de venda local.",
+        ),
+      localSaleReason: zod
+        .string()
+        .nullish()
+        .describe(
+          "Motivo curto quando o Mercado Livre recusou a venda só do depósito.",
         ),
     }),
   ),

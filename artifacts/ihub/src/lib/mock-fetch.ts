@@ -1403,6 +1403,120 @@ export function installMockFetch(): void {
       return jsonResponse(paginate(rows, getNum(params, "page", 1), getNum(params, "limit", 200)));
     }
 
+    if (path === "/full/overview" && method === "GET") {
+      const settings = {
+        coverageTargetDays: 25,
+        leadTimeDays: 12,
+        salesPeriodDays: 15,
+        stuckMultiplier: 2,
+        whatsappPhone: null,
+        alertsEnabled: false,
+        alertRuptura: true,
+        alertCritico: true,
+        alertParado: false,
+        alertQuestions: true,
+        alertCooldownHours: 24,
+      };
+      const items = [
+        {
+          sku: "SKU-FULL-ZERO",
+          title: "Camiseta demo Full zerado",
+          thumbnail: null,
+          mlItemId: "MLB1000000001",
+          productId: "demo-full-1",
+          permalink: null,
+          stockFull: 0,
+          notAvailable: 2,
+          unitsSoldPeriod: 6,
+          salesPerDay: 0.4,
+          daysWithoutSales: 1,
+          coverageDays: 0,
+          suggestedQty: 10,
+          sendBy: null,
+          status: "ruptura",
+          lastSyncedAt: new Date().toISOString(),
+          inTransitQty: 0,
+          inboundScheduledDate: null,
+          listingCount: 1,
+          localSaleStatus: "refused",
+          localSaleQuantity: 5,
+          localSaleReason: "Anúncio sem estoque local habilitado.",
+        },
+        {
+          sku: "SKU-FULL-LOCAL",
+          title: "Tênis demo vendendo depósito",
+          thumbnail: null,
+          mlItemId: "MLB1000000002",
+          productId: "demo-full-2",
+          permalink: null,
+          stockFull: 0,
+          notAvailable: 0,
+          unitsSoldPeriod: 3,
+          salesPerDay: 0.2,
+          daysWithoutSales: 2,
+          coverageDays: 0,
+          suggestedQty: 5,
+          sendBy: null,
+          status: "ruptura",
+          lastSyncedAt: new Date().toISOString(),
+          inTransitQty: 0,
+          inboundScheduledDate: null,
+          listingCount: 1,
+          localSaleStatus: "selling",
+          localSaleQuantity: 4,
+          localSaleReason: null,
+        },
+        {
+          sku: "SKU-FULL-OK",
+          title: "Fone demo com estoque no Full",
+          thumbnail: null,
+          mlItemId: "MLB1000000003",
+          productId: "demo-full-3",
+          permalink: null,
+          stockFull: 8,
+          notAvailable: 0,
+          unitsSoldPeriod: 4,
+          salesPerDay: 0.27,
+          daysWithoutSales: 0,
+          coverageDays: 30,
+          suggestedQty: 0,
+          sendBy: null,
+          status: "saudavel",
+          lastSyncedAt: new Date().toISOString(),
+          inTransitQty: 0,
+          inboundScheduledDate: null,
+          listingCount: 1,
+          localSaleStatus: null,
+          localSaleQuantity: null,
+          localSaleReason: null,
+        },
+      ];
+      const statusFilter = params.get("status");
+      const search = (params.get("search") ?? "").trim().toLowerCase();
+      const visible = items.filter((item) => {
+        if (statusFilter && statusFilter !== "all" && item.status !== statusFilter) return false;
+        if (!search) return true;
+        return (
+          item.sku.toLowerCase().includes(search) ||
+          item.title.toLowerCase().includes(search) ||
+          item.mlItemId.toLowerCase().includes(search)
+        );
+      });
+      return jsonResponse({
+        accountId: params.get("account_id") ?? DEMO_ACCOUNT.id,
+        settings,
+        kpis: {
+          rupturaCount: visible.filter((item) => item.status === "ruptura").length,
+          criticoCount: visible.filter((item) => item.status === "critico").length,
+          saudavelCount: visible.filter((item) => item.status === "saudavel").length,
+          paradoCount: visible.filter((item) => item.status === "parado").length,
+          avgCoverageDays: 30,
+        },
+        items: visible,
+        totalFullListings: items.length,
+      });
+    }
+
     if (path === "/promotions/inbox" && method === "GET") {
       const page = getNum(params, "page", 1);
       const limit = Math.min(100, Math.max(1, getNum(params, "limit", 20)));

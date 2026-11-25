@@ -141,10 +141,6 @@ export interface Product {
   createdAt: string;
   updatedAt: string;
   account?: AccountSummary | null;
-  /** Full = centro de distribuição; Local = depósito do anúncio ou mandatário do SKU. */
-  stockLines?: Array<{ channel: "full" | "local"; quantity: number | null }> | null;
-  /** Saldo físico do SKU, contado uma vez. */
-  skuStock?: { full: number | null; local: number | null } | null;
 }
 
 export interface ProductListResponse {
@@ -601,10 +597,8 @@ export interface InventorySearchItem {
   titleShort: string;
   /** Cor / tamanho etc. quando há variações */
   variationLabel?: string | null;
-  /** Local do SKU: mandatário, ou o menor saldo dos anúncios não Full. */
+  /** Estoque no anúncio representativo (banco) */
   currentStock: number;
-  /** Full do SKU: soma dos inventários de fulfillment distintos. Null se ainda não há snapshot. */
-  stockFull?: number | null;
   representativeProductId: string;
   /** Quantidade total de anúncios (Full e não Full) com este SKU */
   listingCount: number;
@@ -1495,6 +1489,19 @@ export interface FullSettingsUpdateRequest {
   alertCooldownHours?: number;
 }
 
+/**
+ * Depois que o disponível no Full chega a 0. selling = anúncio ativo vendendo o depósito. refused = há estoque no depósito, mas o Mercado Livre não passou a vender só esse saldo.
+
+ */
+export type FullOverviewItemLocalSaleStatus =
+  | (typeof FullOverviewItemLocalSaleStatus)[keyof typeof FullOverviewItemLocalSaleStatus]
+  | null;
+
+export const FullOverviewItemLocalSaleStatus = {
+  selling: "selling",
+  refused: "refused",
+} as const;
+
 export interface FullOverviewItem {
   sku: string;
   title: string;
@@ -1502,7 +1509,7 @@ export interface FullOverviewItem {
   mlItemId?: string | null;
   productId?: string | null;
   permalink?: string | null;
-  stockFull: number | null;
+  stockFull: number;
   notAvailable: number;
   unitsSoldPeriod: number;
   salesPerDay: number;
@@ -1520,6 +1527,13 @@ export interface FullOverviewItem {
   /** Quantidade de anúncios Full que compartilham este SKU/estoque (clássico + catálogo contam juntos). Sempre >= 1.
    */
   listingCount: number;
+  /** Depois que o disponível no Full chega a 0. selling = anúncio ativo vendendo o depósito. refused = há estoque no depósito, mas o Mercado Livre não passou a vender só esse saldo.
+   */
+  localSaleStatus?: FullOverviewItemLocalSaleStatus;
+  /** Quantidade do mandatário usada na tentativa de venda local. */
+  localSaleQuantity?: number | null;
+  /** Motivo curto quando o Mercado Livre recusou a venda só do depósito. */
+  localSaleReason?: string | null;
 }
 
 export interface FullOverviewKpis {
@@ -1577,7 +1591,7 @@ export interface FullFamilyVariation {
   unitsSold: number;
   salesSharePct?: number | null;
   salesSource: FullFamilyVariationSalesSource;
-  stockFull: number | null;
+  stockFull: number;
   coverageDays?: number | null;
   suggestedQty: number;
   sendBy?: string | null;
@@ -1931,7 +1945,7 @@ export type UpdateProductStock200 = {
 
 export type UpdateStockBySkuParams = {
   /**
-   * Restrict update to products belonging to this account
+   * Ignored. Stock is always aligned across every account that shares the SKU.
    */
   account_id?: string;
 };

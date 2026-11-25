@@ -1078,7 +1078,7 @@ function FullListingCard({
         </button>
 
         <div className="min-w-0 flex-1 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-4">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-0 flex-1 sm:min-w-[9rem]">
             <p className="text-[10px] font-mono text-muted-foreground truncate">{item.sku}</p>
             <p className="text-sm font-medium text-foreground line-clamp-1 leading-tight">{item.title}</p>
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
@@ -1093,7 +1093,7 @@ function FullListingCard({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs sm:shrink-0">
+          <div className="flex max-w-full flex-wrap items-center gap-2 text-xs sm:max-w-sm">
             <span
               className={cn(
                 "font-bold tabular-nums",
@@ -1116,6 +1116,23 @@ function FullListingCard({
                 {item.inboundScheduledDate
                   ? ` · ${formatSendBy(item.inboundScheduledDate)}`
                   : ""}
+              </span>
+            ) : null}
+            {item.stockFull === 0 && item.localSaleStatus === "selling" ? (
+              <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800">
+                Vendendo só o depósito · {item.localSaleQuantity ?? 0} un.
+              </span>
+            ) : null}
+            {item.stockFull === 0 && item.localSaleStatus === "refused" ? (
+              <span className="flex max-w-[18rem] flex-col gap-0.5">
+                <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-900">
+                  Full zerou · {item.localSaleQuantity ?? 0} no depósito · anúncio segue sem venda
+                </span>
+                {item.localSaleReason ? (
+                  <span className="text-[10px] text-muted-foreground line-clamp-2">
+                    {item.localSaleReason}
+                  </span>
+                ) : null}
               </span>
             ) : null}
             <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground">

@@ -41,6 +41,10 @@ export type FullOverviewItem = {
    * (ex.: clássico + catálogo). Sempre >= 1.
    */
   listingCount: number;
+  /** selling = depósito à venda depois que o Full zerou; refused = Mercado Livre não aceitou. */
+  localSaleStatus: "selling" | "refused" | null;
+  localSaleQuantity: number | null;
+  localSaleReason: string | null;
 };
 
 export type FullOverviewResult = {
@@ -212,34 +216,65 @@ export async function buildFullOverviewForAccount(opts: {
     .from(fullStockSnapshotTable)
     .where(eq(fullStockSnapshotTable.accountId, opts.accountId));
 
-  type SnapAgg = { available: number; notAvailable: number; syncedAt: Date | null };
+  type LocalSaleStatus = "selling" | "refused" | null;
+  type SnapAgg = {
+    available: number;
+    notAvailable: number;
+    syncedAt: Date | null;
+    localSaleStatus: LocalSaleStatus;
+    localSaleQuantity: number | null;
+    localSaleReason: string | null;
+  };
+
+  const localSaleOf = (
+    status: string | null,
+    quantity: number | null,
+    reason: string | null,
+  ): Pick<SnapAgg, "localSaleStatus" | "localSaleQuantity" | "localSaleReason"> => {
+    if (status !== "selling" && status !== "refused") {
+      return { localSaleStatus: null, localSaleQuantity: null, localSaleReason: null };
+    }
+    return { localSaleStatus: status, localSaleQuantity: quantity, localSaleReason: reason };
+  };
+
+  const absorbLocalSale = (prev: SnapAgg, next: SnapAgg) => {
+    if (next.localSaleStatus == null) return;
+    if (prev.localSaleStatus === "refused" && next.localSaleStatus !== "refused") return;
+    if (next.localSaleStatus === "refused" || prev.localSaleStatus == null) {
+      prev.localSaleStatus = next.localSaleStatus;
+      prev.localSaleQuantity = next.localSaleQuantity;
+      prev.localSaleReason = next.localSaleReason;
+    }
+  };
+
   const snapByProductId = new Map<string, SnapAgg>();
   const snapByMlItemId = new Map<string, SnapAgg>();
   const snapBySku = new Map<string, SnapAgg>();
 
-  const mergeSnap = (map: Map<string, SnapAgg>, key: string, available: number, notAvailable: number, syncedAt: Date) => {
+  const mergeSnap = (map: Map<string, SnapAgg>, key: string, row: SnapAgg) => {
     const prev = map.get(key);
     if (!prev) {
-      map.set(key, { available, notAvailable, syncedAt });
+      map.set(key, { ...row });
       return;
     }
-    prev.available += available;
-    prev.notAvailable += notAvailable;
-    if (!prev.syncedAt || syncedAt > prev.syncedAt) prev.syncedAt = syncedAt;
+    prev.available += row.available;
+    prev.notAvailable += row.notAvailable;
+    if (!prev.syncedAt || (row.syncedAt && row.syncedAt > prev.syncedAt)) prev.syncedAt = row.syncedAt;
+    absorbLocalSale(prev, row);
   };
 
   for (const snap of snapshots) {
     if (snap.inventoryId.startsWith("local:")) continue;
-    if (snap.productId) {
-      mergeSnap(snapByProductId, snap.productId, snap.availableQuantity, snap.notAvailableQuantity, snap.syncedAt);
-    }
-    if (snap.mlItemId) {
-      mergeSnap(snapByMlItemId, snap.mlItemId, snap.availableQuantity, snap.notAvailableQuantity, snap.syncedAt);
-    }
+    const row: SnapAgg = {
+      available: snap.availableQuantity,
+      notAvailable: snap.notAvailableQuantity,
+      syncedAt: snap.syncedAt,
+      ...localSaleOf(snap.localSaleStatus, snap.localSaleQuantity, snap.localSaleReason),
+    };
+    if (snap.productId) mergeSnap(snapByProductId, snap.productId, row);
+    if (snap.mlItemId) mergeSnap(snapByMlItemId, snap.mlItemId, row);
     const sku = snap.sku.trim().toLowerCase();
-    if (sku) {
-      mergeSnap(snapBySku, sku, snap.availableQuantity, snap.notAvailableQuantity, snap.syncedAt);
-    }
+    if (sku) mergeSnap(snapBySku, sku, row);
   }
 
   const {
@@ -366,6 +401,9 @@ export async function buildFullOverviewForAccount(opts: {
       inTransitQty,
       inboundScheduledDate,
       listingCount,
+      localSaleStatus: stockFull === 0 ? (snap?.localSaleStatus ?? null) : null,
+      localSaleQuantity: stockFull === 0 ? (snap?.localSaleQuantity ?? null) : null,
+      localSaleReason: stockFull === 0 ? (snap?.localSaleReason ?? null) : null,
     });
   }
 

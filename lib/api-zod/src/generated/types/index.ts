@@ -64,6 +64,7 @@ export * from "./fullInboundShipment";
 export * from "./fullInboundShipmentItem";
 export * from "./fullInboundStatus";
 export * from "./fullOverviewItem";
+export * from "./fullOverviewItemLocalSaleStatus";
 export * from "./fullOverviewKpis";
 export * from "./fullOverviewResponse";
 export * from "./fullOverviewResponseSettings";

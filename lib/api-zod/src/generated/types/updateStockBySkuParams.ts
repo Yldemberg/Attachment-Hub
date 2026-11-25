@@ -8,7 +8,7 @@
 
 export type UpdateStockBySkuParams = {
   /**
-   * Restrict update to products belonging to this account
+   * Ignored. Stock is always aligned across every account that shares the SKU.
    */
   account_id?: string;
 };

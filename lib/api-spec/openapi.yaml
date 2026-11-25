@@ -5684,6 +5684,22 @@ components:
           description: >
             Quantidade de anúncios Full que compartilham este SKU/estoque
             (clássico + catálogo contam juntos). Sempre >= 1.
+        localSaleStatus:
+          type: string
+          nullable: true
+          enum: [selling, refused]
+          description: >
+            Depois que o disponível no Full chega a 0. selling = anúncio ativo
+            vendendo o depósito. refused = há estoque no depósito, mas o Mercado
+            Livre não passou a vender só esse saldo.
+        localSaleQuantity:
+          type: integer
+          nullable: true
+          description: Quantidade do mandatário usada na tentativa de venda local.
+        localSaleReason:
+          type: string
+          nullable: true
+          description: Motivo curto quando o Mercado Livre recusou a venda só do depósito.
       required:
         - sku
         - title

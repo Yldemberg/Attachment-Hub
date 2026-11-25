@@ -5,6 +5,7 @@
  * iHub - Marketplace Management Hub API
  * OpenAPI spec version: 1.0.0
  */
+import type { FullOverviewItemLocalSaleStatus } from "./fullOverviewItemLocalSaleStatus";
 import type { FullSkuStatus } from "./fullSkuStatus";
 
 export interface FullOverviewItem {
@@ -32,4 +33,11 @@ export interface FullOverviewItem {
   /** Quantidade de anúncios Full que compartilham este SKU/estoque (clássico + catálogo contam juntos). Sempre >= 1.
    */
   listingCount: number;
+  /** Depois que o disponível no Full chega a 0. selling = anúncio ativo vendendo o depósito. refused = há estoque no depósito, mas o Mercado Livre não passou a vender só esse saldo.
+   */
+  localSaleStatus?: FullOverviewItemLocalSaleStatus;
+  /** Quantidade do mandatário usada na tentativa de venda local. */
+  localSaleQuantity?: number | null;
+  /** Motivo curto quando o Mercado Livre recusou a venda só do depósito. */
+  localSaleReason?: string | null;
 }

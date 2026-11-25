@@ -3004,8 +3004,8 @@ export const useBulkUpdateProductFlex = <
 };
 
 /**
- * Updates available_quantity for a single product by its ID. Returns 400 for FULL (Fulfillment) items.
- * @summary Update stock for a single product
+ * When the product has a SKU, sets that quantity on every non-Full listing with the same SKU across all accounts, and on the seller-warehouse stock of Full listings that also sell local stock. The Full warehouse balance is never changed. Returns 400 for Full items that have no local stock. Listings without a SKU are updated individually.
+ * @summary Update stock for a product SKU
  */
 export const getUpdateProductStockUrl = (id: string) => {
   return `/api/products/${id}/stock`;
@@ -3073,7 +3073,7 @@ export type UpdateProductStockMutationError = ErrorType<
 >;
 
 /**
- * @summary Update stock for a single product
+ * @summary Update stock for a product SKU
  */
 export const useUpdateProductStock = <
   TError = ErrorType<
@@ -3098,7 +3098,7 @@ export const useUpdateProductStock = <
 };
 
 /**
- * Updates available_quantity for all non-FULL products sharing the same SKU. Optionally scoped to a single account via account_id query param.
+ * Sets available_quantity for every listing sharing the same SKU across all of the user's accounts, including variation SKUs. Full warehouse stock is not changed. The account_id query param is ignored so one account cannot diverge from the others.
  * @summary Update stock for all products with matching SKU
  */
 export const getUpdateStockBySkuUrl = (

@@ -30,17 +30,20 @@ import {
 import { cn, formatCurrency } from "@/lib/utils";
 import { hasSellableStock, stockLinesOf, StockLines } from "@/components/StockLines";
 import { useToast } from "@/hooks/use-toast";
-import { ArrowLeft, Loader2, Package, Search } from "lucide-react";
+import { ArrowLeft, CheckSquare, ChevronLeft, ChevronRight, Loader2, MinusSquare, Package, Search, Square } from "lucide-react";
 import {
   calcDiscountAmount,
   calcDiscountPercent,
   calcFinalFromDiscount,
   formatPriceInput,
 } from "./promotionActivationConfig";
+import { BulkPriceDiscountDialog, type BulkDiscountListing } from "./BulkPriceDiscountDialog";
 
 const MIN_DISCOUNT_PERCENT = 5;
 const MAX_DISCOUNT_PERCENT = 80;
 const MAX_DURATION_DAYS = 14;
+const PICK_PAGE_SIZE = 20;
+const CATALOG_LIMIT = 5000;
 
 function todayIsoDate(): string {
   const d = new Date();
@@ -81,6 +84,37 @@ function resolveOriginalPrice(product: Product): number | null {
   return null;
 }
 
+function canRequestPriceDiscount(product: Product): boolean {
+  const type = (product.listingType ?? "").toLowerCase();
+  return type !== "free" && type !== "bronze";
+}
+
+function priceAbove(listPrice: number | null | undefined, salePrice: number | null | undefined): boolean {
+  return listPrice != null && salePrice != null && listPrice > salePrice;
+}
+
+function hasActivePricePromotion(product: Product): boolean {
+  return (
+    priceAbove(product.regularAmount, product.amount) ||
+    priceAbove(product.regularAmount, product.price) ||
+    priceAbove(product.originalPrice, product.amount) ||
+    priceAbove(product.originalPrice, product.price)
+  );
+}
+
+function toBulkListing(product: Product): BulkDiscountListing | null {
+  const price = resolveOriginalPrice(product);
+  if (!product.mlItemId || !product.accountId || price == null) return null;
+  return {
+    itemId: product.mlItemId,
+    accountId: product.accountId,
+    title: product.title ?? null,
+    sku: product.sku ?? null,
+    thumbnail: product.thumbnail ?? null,
+    originalPrice: price,
+  };
+}
+
 export function CreatePriceDiscountDialog({
   open,
   onOpenChange,
@@ -98,13 +132,17 @@ export function CreatePriceDiscountDialog({
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const { data: accountsData } = useListAccounts();
+  const { data: accountsData, isLoading: accountsLoading } = useListAccounts();
   const accounts = accountsData?.data ?? [];
 
   const [step, setStep] = useState<"pick" | "confirm">("pick");
-  const [accountId, setAccountId] = useState("");
+  const [accountId, setAccountId] = useState("all");
   const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [checked, setChecked] = useState<Set<string>>(() => new Set());
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set());
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkListings, setBulkListings] = useState<BulkDiscountListing[]>([]);
   const [selected, setSelected] = useState<Product | null>(null);
 
   const [startDate, setStartDate] = useState(todayIsoDate());
@@ -115,14 +153,13 @@ export function CreatePriceDiscountDialog({
   const [lastEdited, setLastEdited] = useState<"percent" | "price">("percent");
 
   useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(search.trim()), 300);
-    return () => clearTimeout(t);
-  }, [search]);
-
-  useEffect(() => {
     if (!open) return;
     setSearch("");
-    setDebouncedSearch("");
+    setPage(1);
+    setChecked(new Set());
+    setHiddenIds(new Set());
+    setBulkOpen(false);
+    setBulkListings([]);
     setTopDealPrice("");
     const start = todayIsoDate();
     setStartDate(start);
@@ -134,6 +171,7 @@ export function CreatePriceDiscountDialog({
     if (presetProduct?.mlItemId && presetPrice != null) {
       setAccountId(presetProduct.accountId);
       setSelected(presetProduct);
+      setChecked(new Set([presetProduct.mlItemId]));
       setFinalPrice(formatPriceInput(calcFinalFromDiscount(presetPrice, 10)));
       setStep("confirm");
       return;
@@ -143,18 +181,17 @@ export function CreatePriceDiscountDialog({
     setSelected(null);
     setFinalPrice("");
     const preferred =
-      defaultAccountId && defaultAccountId !== "all"
-        ? defaultAccountId
-        : accounts[0]?.id ?? "";
+      defaultAccountId && defaultAccountId !== "all" ? defaultAccountId : "all";
     setAccountId(preferred);
-  }, [open, defaultAccountId, accounts, presetProduct]);
+  }, [open, defaultAccountId, presetProduct]);
 
+  const accountFilter = accountId === "all" ? undefined : accountId || undefined;
   const productsParams = {
-    account_id: accountId || undefined,
+    account_id: accountFilter,
     listing_filter: "active" as const,
-    search: debouncedSearch || undefined,
+    picker: true as const,
     page: 1,
-    limit: 20,
+    limit: CATALOG_LIMIT,
   };
 
   const { data: productsData, isLoading: productsLoading, isFetching } = useListProducts(
@@ -167,13 +204,30 @@ export function CreatePriceDiscountDialog({
     },
   );
 
-  const products = useMemo(
-    () =>
-      (productsData?.data ?? []).filter(
-        (p) => !!p.mlItemId && hasSellableStock(p),
-      ),
-    [productsData?.data],
-  );
+  const products = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (productsData?.data ?? []).filter((product) => {
+      if (!product.mlItemId || hiddenIds.has(product.mlItemId)) return false;
+      if (!hasSellableStock(product)) return false;
+      if (resolveOriginalPrice(product) == null) return false;
+      if (!canRequestPriceDiscount(product)) return false;
+      if (hasActivePricePromotion(product)) return false;
+      if (!q) return true;
+      return (
+        (product.title ?? "").toLowerCase().includes(q) ||
+        (product.sku ?? "").toLowerCase().includes(q) ||
+        product.mlItemId.toLowerCase().includes(q)
+      );
+    });
+  }, [productsData?.data, search, hiddenIds]);
+
+  const pageCount = products.length === 0 ? 0 : Math.ceil(products.length / PICK_PAGE_SIZE);
+  const pageSafe = pageCount === 0 ? 1 : Math.min(page, pageCount);
+  const pageSlice = products.slice((pageSafe - 1) * PICK_PAGE_SIZE, pageSafe * PICK_PAGE_SIZE);
+  const catalogTruncated = (productsData?.pagination?.total ?? 0) > (productsData?.data?.length ?? 0);
+  const checkedProducts = products.filter((product) => product.mlItemId && checked.has(product.mlItemId));
+  const allSelected = products.length > 0 && checkedProducts.length === products.length;
+  const someSelected = checkedProducts.length > 0 && !allSelected;
 
   const original = selected ? resolveOriginalPrice(selected) : null;
 
@@ -203,6 +257,60 @@ export function CreatePriceDiscountDialog({
     setStep("confirm");
   }
 
+  function toggleChecked(itemId: string) {
+    setChecked((current) => {
+      const next = new Set(current);
+      if (next.has(itemId)) next.delete(itemId);
+      else next.add(itemId);
+      return next;
+    });
+  }
+
+  function toggleAll() {
+    setChecked((current) => {
+      if (allSelected) return new Set();
+      const next = new Set(current);
+      for (const product of products) {
+        if (product.mlItemId) next.add(product.mlItemId);
+      }
+      return next;
+    });
+  }
+
+  function handleContinue() {
+    if (checkedProducts.length === 1) {
+      handleSelectProduct(checkedProducts[0]);
+      return;
+    }
+    if (checkedProducts.length < 2) return;
+    const listings: BulkDiscountListing[] = [];
+    const seen = new Set<string>();
+    for (const product of checkedProducts) {
+      const listing = toBulkListing(product);
+      if (!listing || seen.has(listing.itemId)) continue;
+      seen.add(listing.itemId);
+      listings.push(listing);
+    }
+    if (listings.length < 2) return;
+    setBulkListings(listings);
+    setBulkOpen(true);
+  }
+
+  function rememberCreated(itemIds: string[]) {
+    if (itemIds.length === 0) return;
+    setHiddenIds((current) => {
+      const next = new Set(current);
+      for (const itemId of itemIds) next.add(itemId);
+      return next;
+    });
+    setChecked((current) => {
+      const next = new Set(current);
+      for (const itemId of itemIds) next.delete(itemId);
+      return next;
+    });
+    for (const itemId of itemIds) onCreated?.(itemId);
+  }
+
   const { mutate: createDiscount, isPending } = useCreatePriceDiscount({
     mutation: {
       onSuccess: (data) => {
@@ -218,7 +326,7 @@ export function CreatePriceDiscountDialog({
         queryClient.invalidateQueries({ queryKey: getListPromotionsQueryKey() });
         queryClient.invalidateQueries({ queryKey: getGetPromotionsSummaryQueryKey() });
         queryClient.invalidateQueries({ queryKey: ["promotion-active-items"] });
-        if (selected?.mlItemId) onCreated?.(selected.mlItemId);
+        if (selected?.mlItemId) rememberCreated([selected.mlItemId]);
         onOpenChange(false);
       },
       onError: (err: unknown) => {
@@ -366,7 +474,14 @@ export function CreatePriceDiscountDialog({
   const maxFinish = addDaysIso(startDate || todayIsoDate(), MAX_DURATION_DAYS - 1);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && (bulkOpen || isPending)) return;
+        onOpenChange(next);
+      }}
+    >
       <DialogContent className="max-w-lg gap-0 p-0 overflow-hidden">
         <DialogHeader className="px-5 pt-5 pb-3 border-b border-border">
           <DialogTitle className="text-base font-semibold">
@@ -380,11 +495,19 @@ export function CreatePriceDiscountDialog({
           <div className="px-5 py-4 space-y-3 max-h-[70vh] overflow-y-auto">
             <div>
               <Label className="text-sm font-medium">Conta</Label>
-              <Select value={accountId} onValueChange={setAccountId}>
+              <Select
+                value={accountId}
+                onValueChange={(value) => {
+                  setAccountId(value);
+                  setPage(1);
+                  setChecked(new Set());
+                }}
+              >
                 <SelectTrigger className="mt-1.5 h-9 text-sm">
                   <SelectValue placeholder="Selecione a conta" />
                 </SelectTrigger>
                 <SelectContent>
+                  <SelectItem value="all">Todas as contas</SelectItem>
                   {accounts.map((a) => (
                     <SelectItem key={a.id} value={a.id!}>
                       {a.mlNickname ?? a.id}
@@ -395,43 +518,84 @@ export function CreatePriceDiscountDialog({
             </div>
 
             <div>
-              <Label className="text-sm font-medium">Anúncio</Label>
+              <Label className="text-sm font-medium">Anúncios</Label>
               <div className="relative mt-1.5">
                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
                 <Input
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                    setChecked(new Set());
+                  }}
                   placeholder="Buscar por SKU, MLB ou título..."
                   className="pl-8 h-9 text-sm"
                 />
               </div>
             </div>
 
-            {!accountId ? (
+            {accountsLoading && accounts.length === 0 ? (
+              <div className="flex justify-center py-10">
+                <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+              </div>
+            ) : accounts.length === 0 ? (
               <p className="text-sm text-muted-foreground py-6 text-center">
-                Selecione uma conta para listar anúncios.
+                Conecte uma conta do Mercado Livre em Integrações para listar anúncios.
               </p>
-            ) : productsLoading || isFetching ? (
+            ) : (productsLoading || isFetching) && (productsData?.data?.length ?? 0) === 0 ? (
               <div className="flex justify-center py-10">
                 <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
               </div>
             ) : products.length === 0 ? (
               <p className="text-sm text-muted-foreground py-6 text-center">
-                {debouncedSearch
-                  ? `Nenhum anúncio ativo para "${debouncedSearch}".`
-                  : "Nenhum anúncio ativo encontrado."}
+                {search.trim()
+                  ? `Nenhum anúncio ativo para "${search.trim()}".`
+                  : "Nenhum anúncio ativo sem promoção de preço."}
               </p>
             ) : (
               <div className="space-y-1.5">
-                {products.map((p) => {
+                <div className="flex flex-wrap items-center gap-2 bg-muted/40 border border-border rounded-lg px-3 py-2 sticky top-0 z-10">
+                  <button
+                    type="button"
+                    onClick={toggleAll}
+                    className="flex items-center gap-1.5 text-xs font-medium text-foreground hover:text-primary"
+                  >
+                    {allSelected ? (
+                      <CheckSquare className="w-4 h-4 text-primary" />
+                    ) : someSelected ? (
+                      <MinusSquare className="w-4 h-4 text-primary" />
+                    ) : (
+                      <Square className="w-4 h-4 text-muted-foreground" />
+                    )}
+                    {allSelected ? "Desmarcar todos" : `Selecionar todos (${products.length})`}
+                  </button>
+                  <span className="text-xs text-muted-foreground">
+                    {checkedProducts.length > 0
+                      ? `${checkedProducts.length} selecionado(s)`
+                      : "Marque os anúncios"}
+                  </span>
+                </div>
+                {pageSlice.map((p) => {
                   const price = resolveOriginalPrice(p);
+                  const itemId = p.mlItemId!;
+                  const isChecked = checked.has(itemId);
                   return (
                     <button
                       key={p.id}
                       type="button"
-                      onClick={() => handleSelectProduct(p)}
-                      className="w-full flex items-center gap-3 p-2.5 rounded-lg border border-border hover:border-primary/40 hover:bg-muted/40 text-left transition-colors"
+                      onClick={() => toggleChecked(itemId)}
+                      className={cn(
+                        "w-full flex items-center gap-3 p-2.5 rounded-lg border text-left transition-colors",
+                        isChecked
+                          ? "border-primary/50 bg-muted/40"
+                          : "border-border hover:border-primary/40 hover:bg-muted/40",
+                      )}
                     >
+                      {isChecked ? (
+                        <CheckSquare className="w-4 h-4 text-primary flex-shrink-0" />
+                      ) : (
+                        <Square className="w-4 h-4 text-muted-foreground flex-shrink-0" />
+                      )}
                       {p.thumbnail ? (
                         <img
                           src={p.thumbnail}
@@ -445,10 +609,12 @@ export function CreatePriceDiscountDialog({
                       )}
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-medium text-foreground line-clamp-2 leading-snug">
-                          {p.title ?? p.mlItemId}
+                          {p.title ?? itemId}
                         </p>
                         <p className="text-[11px] text-muted-foreground mt-0.5 truncate">
-                          {[p.sku, p.mlItemId].filter(Boolean).join(" · ")}
+                          {[p.sku, itemId, accountId === "all" ? p.account?.mlNickname : null]
+                            .filter(Boolean)
+                            .join(" · ")}
                         </p>
                       </div>
                       {price != null && (
@@ -459,6 +625,39 @@ export function CreatePriceDiscountDialog({
                     </button>
                   );
                 })}
+                {catalogTruncated && (
+                  <p className="text-xs text-muted-foreground">
+                    A lista considera os primeiros 5.000 anúncios ativos.
+                  </p>
+                )}
+                {pageCount > 1 && (
+                  <div className="flex items-center justify-center gap-2 pt-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7"
+                      disabled={pageSafe <= 1}
+                      onClick={() => setPage(pageSafe - 1)}
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </Button>
+                    <span className="text-xs text-muted-foreground">
+                      {(pageSafe - 1) * PICK_PAGE_SIZE + 1}–
+                      {Math.min(pageSafe * PICK_PAGE_SIZE, products.length)} de {products.length}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7"
+                      disabled={pageSafe >= pageCount}
+                      onClick={() => setPage(pageSafe + 1)}
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -630,6 +829,21 @@ export function CreatePriceDiscountDialog({
         ) : null}
 
         <DialogFooter className="px-5 py-4 border-t border-border flex-col sm:flex-col gap-2">
+          {step === "pick" && (
+            <Button
+              type="button"
+              onClick={handleContinue}
+              disabled={checkedProducts.length === 0}
+              className={cn(
+                "w-full h-11 text-sm font-semibold",
+                checkedProducts.length === 0 && "opacity-60",
+              )}
+            >
+              {checkedProducts.length >= 2
+                ? `Vigência e desconto (${checkedProducts.length})`
+                : "Continuar"}
+            </Button>
+          )}
           {step === "confirm" && (
             <Button
               onClick={handleConfirm}
@@ -650,5 +864,12 @@ export function CreatePriceDiscountDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    <BulkPriceDiscountDialog
+      open={bulkOpen}
+      onOpenChange={setBulkOpen}
+      listings={bulkListings}
+      onCreated={rememberCreated}
+    />
+    </>
   );
 }

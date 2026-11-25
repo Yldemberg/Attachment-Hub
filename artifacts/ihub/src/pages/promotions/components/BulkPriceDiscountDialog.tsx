@@ -279,6 +279,8 @@ export function BulkPriceDiscountDialog({
   const [pending, setPending] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [failures, setFailures] = useState<Array<{ itemId: string; label: string; message: string }>>([]);
+  const [sharedPercent, setSharedPercent] = useState(DEFAULT_PERCENT);
+  const [sharedPrice, setSharedPrice] = useState("");
   const cancelRef = useRef(false);
   const listingsRef = useRef(listings);
   listingsRef.current = listings;
@@ -299,6 +301,8 @@ export function BulkPriceDiscountDialog({
     setPending(false);
     setProgress(null);
     setFailures([]);
+    setSharedPercent(DEFAULT_PERCENT);
+    setSharedPrice("");
     cancelRef.current = false;
     profitCacheRef.current.clear();
     lastProfitRef.current.clear();
@@ -461,6 +465,78 @@ export function BulkPriceDiscountDialog({
         if (!Number.isNaN(price)) next.percent = String(calcDiscountPercent(sampleOriginal, price));
       }
       return { ...current, [key]: next };
+    });
+  }
+
+  function applySharedPercent() {
+    const normalized = sharedPercent.replace(",", ".").trim();
+    const pct = parseDecimal(normalized);
+    if (Number.isNaN(pct) || pct < MIN_DISCOUNT_PERCENT || pct > MAX_DISCOUNT_PERCENT) {
+      toast({
+        title: "Desconto fora da faixa",
+        description: `Use entre ${MIN_DISCOUNT_PERCENT}% e ${MAX_DISCOUNT_PERCENT}%.`,
+        variant: "destructive",
+      });
+      return;
+    }
+    setEachDrafts((current) => {
+      const next = { ...current };
+      for (const listing of snapshot) {
+        next[listing.itemId] = {
+          percent: normalized,
+          finalPrice: formatPriceInput(calcFinalFromDiscount(listing.originalPrice, pct)),
+          lastEdited: "percent",
+        };
+      }
+      return next;
+    });
+    setSkuDrafts((current) => {
+      const next = { ...current };
+      for (const group of groups) {
+        const minOriginal = Math.min(...group.items.map((item) => item.originalPrice));
+        next[group.key] = {
+          percent: normalized,
+          finalPrice: formatPriceInput(calcFinalFromDiscount(minOriginal, pct)),
+          lastEdited: "percent",
+        };
+      }
+      return next;
+    });
+  }
+
+  function applySharedPrice() {
+    const normalized = sharedPrice.replace(",", ".").trim();
+    const price = parseDecimal(normalized);
+    if (!normalized || Number.isNaN(price) || price <= 0) {
+      toast({
+        title: "Preço final inválido",
+        description: "Informe o preço com desconto.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setEachDrafts((current) => {
+      const next = { ...current };
+      for (const listing of snapshot) {
+        next[listing.itemId] = {
+          percent: String(calcDiscountPercent(listing.originalPrice, price)),
+          finalPrice: normalized,
+          lastEdited: "price",
+        };
+      }
+      return next;
+    });
+    setSkuDrafts((current) => {
+      const next = { ...current };
+      for (const group of groups) {
+        const minOriginal = Math.min(...group.items.map((item) => item.originalPrice));
+        next[group.key] = {
+          percent: String(calcDiscountPercent(minOriginal, price)),
+          finalPrice: normalized,
+          lastEdited: "price",
+        };
+      }
+      return next;
     });
   }
 
@@ -628,6 +704,72 @@ export function BulkPriceDiscountDialog({
             <p className="text-[11px] text-muted-foreground mt-1">
               Até {MAX_DURATION_DAYS} dias
               {durationOk ? ` · ${span} dia(s)` : " · ajuste as datas"}
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-sm font-medium text-foreground">Desconto para todos</p>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label htmlFor="bulk-all-pct" className="text-xs">
+                  Desconto
+                </Label>
+                <div className="relative mt-1">
+                  <Input
+                    id="bulk-all-pct"
+                    inputMode="decimal"
+                    value={sharedPercent}
+                    disabled={pending}
+                    onChange={(e) => setSharedPercent(e.target.value)}
+                    className="h-9 pr-8 bg-background"
+                  />
+                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+                    %
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-2 h-7 text-xs"
+                  disabled={pending}
+                  onClick={applySharedPercent}
+                >
+                  Aplicar %
+                </Button>
+              </div>
+              <div>
+                <Label htmlFor="bulk-all-price" className="text-xs">
+                  Preço final
+                </Label>
+                <div className="relative mt-1">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+                    R$
+                  </span>
+                  <Input
+                    id="bulk-all-price"
+                    inputMode="decimal"
+                    value={sharedPrice}
+                    disabled={pending}
+                    placeholder="Opcional"
+                    onChange={(e) => setSharedPrice(e.target.value)}
+                    className="h-9 pl-9 bg-background"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-2 h-7 text-xs"
+                  disabled={pending || !sharedPrice.trim()}
+                  onClick={applySharedPrice}
+                >
+                  Aplicar preço
+                </Button>
+              </div>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              O mesmo valor entra em todos os anúncios. Fora de {MIN_DISCOUNT_PERCENT}%–{MAX_DISCOUNT_PERCENT}% o anúncio fica marcado antes de publicar.
             </p>
           </div>
 
