@@ -8,6 +8,7 @@ import {
   ml,
   type MlItem,
 } from "./mercadolivre";
+import { formatProblemText, joinProblemLines, listingQualityLines } from "./critical-ads-problems";
 import { labelLogisticType } from "./sales-report-row-build";
 
 const MAX_ITEMS_PER_ACCOUNT = 120;
@@ -21,6 +22,8 @@ const BAD_PERFORMANCE_LEVELS = new Set([
   "basic",
   "unhealthy",
 ]);
+
+const RECOMPUTED_LABELS = new Set(["sem promoção", "sem clips", "thumbnail sem qualidade"]);
 
 type MlInfraction = {
   related_item_id?: string;
@@ -312,7 +315,30 @@ async function syncAccount(
     if (!item) continue;
     const infractionLines = infractions.get(itemId) ?? [];
     const quality = pendingPerformance(performanceById.get(itemId) ?? null);
-    const problemas = unique([...infractionLines, ...quality.lines]).slice(0, 30);
+    const previousText = formatProblemText(previousById.get(itemId)?.problemas);
+    const previousKept = (previousText ?? "")
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line && !RECOMPUTED_LABELS.has(line.toLowerCase()));
+    const snapshot = item as ItemSnapshot & {
+      deal_ids?: string[] | null;
+      pictures?: Array<{ size?: string | null; max_size?: string | null }>;
+    };
+    const checklist = listingQualityLines({
+      videoId: item.video_id,
+      sale: item.price,
+      listPrice: item.original_price ?? item.base_price ?? null,
+      dealIds: snapshot.deal_ids,
+      pictures: snapshot.pictures,
+      keepThumbnailWhenUnknown: previousKept.some((line) => line.toLowerCase() === "thumbnail sem qualidade")
+        || (previousText ?? "").toLowerCase().includes("thumbnail sem qualidade"),
+    });
+    const problemas = (joinProblemLines(
+      checklist.join("\n"),
+      infractionLines.join("\n"),
+      quality.lines.join("\n"),
+      previousKept.join("\n"),
+    ) ?? "").split("\n").filter(Boolean).slice(0, 30);
     const lastSale = sales.get(itemId);
     const diasSemVenda = lastSale
       ? daysSince(lastSale)

@@ -2,6 +2,7 @@ import { Router, type Response } from "express";
 import { requireAuth } from "../lib/auth";
 import { requireActivePlan } from "../lib/trial";
 import { listCatalogCriticalAds, type CatalogCriticalAd } from "../lib/critical-ads-catalog";
+import { formatProblemText } from "../lib/critical-ads-problems";
 import { syncCriticalAdsFromMercadoLivre } from "../lib/critical-ads-sync";
 import { ensureDiagnosticoSchema, getDiagnosticoDb } from "../lib/diagnostico-db";
 import { mlDiagnosticoCriticoTable } from "@workspace/db/schema";
@@ -11,15 +12,7 @@ const router = Router();
 const auth = [requireAuth, requireActivePlan];
 
 function formatProblemas(value: unknown): string | null {
-  if (value == null) return null;
-  if (typeof value === "string") return value;
-  if (Array.isArray(value)) return value.map(String).join("\n");
-  if (typeof value === "object") {
-    return Object.entries(value as Record<string, unknown>)
-      .map(([key, v]) => `${key}: ${String(v)}`)
-      .join("\n");
-  }
-  return String(value);
+  return formatProblemText(value);
 }
 
 function errorText(err: unknown): string {

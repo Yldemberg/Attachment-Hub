@@ -64,6 +64,10 @@ function CriticalAdCard({ ad }: { ad: CriticalAd }) {
       : "bg-amber-50 border-amber-200 text-amber-700";
   const days = ad.diasSemVend != null && ad.diasSemVend !== "" ? Number(ad.diasSemVend) : null;
   const stale = days != null && Number.isFinite(days) && days > 2;
+  const problemLines = (ad.problemas ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
 
   return (
     <article className="bg-card border border-card-border rounded-xl p-4 hover:border-primary/40 hover:shadow-sm transition-all">
@@ -92,7 +96,7 @@ function CriticalAdCard({ ad }: { ad: CriticalAd }) {
         )}
       </div>
 
-      {ad.problemas && (
+      {problemLines.length > 0 && (
         <div
           className={`rounded-lg px-3 py-2 mb-3 border ${
             tone === "diagnostic"
@@ -101,13 +105,19 @@ function CriticalAdCard({ ad }: { ad: CriticalAd }) {
           }`}
         >
           <p
-            className={`text-[10px] font-medium mb-0.5 uppercase tracking-wide ${
+            className={`text-[10px] font-medium mb-1 uppercase tracking-wide ${
               tone === "diagnostic" ? "text-red-700" : "text-amber-800"
             }`}
           >
             {tone === "diagnostic" ? "Problemas" : "Motivo"}
           </p>
-          <p className="text-foreground/80 text-sm leading-relaxed whitespace-pre-wrap">{ad.problemas}</p>
+          <ul className="space-y-1">
+            {problemLines.map((line) => (
+              <li key={line} className="text-foreground/80 text-sm leading-relaxed">
+                {line}
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 

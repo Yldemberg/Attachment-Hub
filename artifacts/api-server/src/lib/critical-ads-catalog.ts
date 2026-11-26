@@ -7,6 +7,7 @@ import {
   loadListingStock,
   type ListingStockLine,
 } from "./listing-stock";
+import { joinProblemLines, missingPromotion, moneyAmount, SEM_PROMOCAO } from "./critical-ads-problems";
 import { labelLogisticType } from "./sales-report-row-build";
 
 /** Mais de 2 dias sem venda: estritamente acima de 48 horas. */
@@ -47,6 +48,19 @@ function tipoEnvioLabel(raw: string | null): string | null {
 
 function daysLabel(days: number): string {
   return days === 1 ? "1 dia" : `${days} dias`;
+}
+
+function withListingProblems(reason: string, product: {
+  price: string | null;
+  amount: string | null;
+  originalPrice: string | null;
+  regularAmount: string | null;
+}): string {
+  const sale = moneyAmount(product.amount) ?? moneyAmount(product.price);
+  const extra = missingPromotion(sale, moneyAmount(product.originalPrice), moneyAmount(product.regularAmount))
+    ? [SEM_PROMOCAO]
+    : [];
+  return joinProblemLines(reason, extra.join("\n")) ?? reason;
 }
 
 function variationUnits(raw: unknown): number {
@@ -162,6 +176,10 @@ export async function listCatalogCriticalAds(userId: string): Promise<CatalogCri
       status: productsTable.status,
       availableQuantity: productsTable.availableQuantity,
       soldQuantity: productsTable.soldQuantity,
+      price: productsTable.price,
+      amount: productsTable.amount,
+      originalPrice: productsTable.originalPrice,
+      regularAmount: productsTable.regularAmount,
       logisticType: productsTable.logisticType,
       isFull: productsTable.isFull,
       isFlex: productsTable.isFlex,
@@ -229,7 +247,7 @@ export async function listCatalogCriticalAds(userId: string): Promise<CatalogCri
       const days = wholeDaysSince(anchor, now);
       byItem.set(itemId, {
         ...base,
-        problemas: `Ativo sem vendas há ${daysLabel(days)}`,
+        problemas: withListingProblems(`Ativo sem vendas há ${daysLabel(days)}`, product),
         diasSemVend: String(days),
         group: 1,
         sortValue: days,
@@ -248,7 +266,7 @@ export async function listCatalogCriticalAds(userId: string): Promise<CatalogCri
     const statusLabel = status === "paused" ? "Pausado" : "Inativo";
     byItem.set(itemId, {
       ...base,
-      problemas: `${statusLabel} com estoque: ${stock.label}`,
+      problemas: withListingProblems(`${statusLabel} com estoque: ${stock.label}`, product),
       diasSemVend: days == null ? null : String(days),
       group: 2,
       sortValue: stock.qty,
