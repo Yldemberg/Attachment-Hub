@@ -75,6 +75,34 @@ function matchesSearch(ad: ListedCriticalAd, term: string): boolean {
   return haystack.includes(term);
 }
 
+type DaysWithoutSales = "2_5" | "6_10" | "over_11";
+
+function daysWithoutSales(value: string | null): number | null {
+  if (!value) return null;
+  const match = value.trim().match(/\d+/);
+  if (!match) return null;
+  const days = Number(match[0]);
+  return Number.isFinite(days) ? days : null;
+}
+
+/** 2–5, 6–10 e a partir de 11, para a faixa seguinte começar onde a anterior termina. */
+function matchesDaysWithoutSales(value: string | null, bucket: DaysWithoutSales): boolean {
+  const days = daysWithoutSales(value);
+  if (days == null) return false;
+  if (bucket === "2_5") return days >= 2 && days <= 5;
+  if (bucket === "6_10") return days >= 6 && days <= 10;
+  return days >= 11;
+}
+
+function matchesStore(ad: ListedCriticalAd, store: string): boolean {
+  return (ad.nomeLoja ?? "").trim().toLowerCase() === store;
+}
+
+function daysBucket(value: string | undefined): DaysWithoutSales | null {
+  if (value === "2_5" || value === "6_10" || value === "over_11") return value;
+  return null;
+}
+
 function mergeCatalogAd(target: ListedCriticalAd, extra: CatalogCriticalAd): void {
   target.problemas = joinProblemas(extra.problemas, target.problemas);
   target.nomeLoja = target.nomeLoja ?? extra.nomeLoja;
@@ -108,7 +136,10 @@ function sendCriticalAdsError(res: Response, err: unknown): void {
 
 router.get("/critical-ads", ...auth, async (req, res) => {
   try {
-    const { search, page = "1", limit = "20", refresh } = req.query as Record<string, string>;
+    const { search, page = "1", limit = "20", refresh, store, days_without_sales } = req.query as Record<
+      string,
+      string | undefined
+    >;
     if (refresh === "true") {
       if (!req.user?.id) {
         res.status(401).json({ error: "Unauthorized" });
@@ -123,9 +154,11 @@ router.get("/critical-ads", ...auth, async (req, res) => {
       }
     }
 
-    const pageNum = Math.max(1, parseInt(page) || 1);
-    const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 20));
+    const pageNum = Math.max(1, parseInt(page ?? "1") || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit ?? "20") || 20));
     const searchTerm = search?.trim().toLowerCase() ?? "";
+    const storeTerm = store?.trim().toLowerCase() ?? "";
+    const daysFilter = daysBucket(days_without_sales);
 
     let diagnostic: ListedCriticalAd[] = [];
     try {
@@ -180,6 +213,8 @@ router.get("/critical-ads", ...auth, async (req, res) => {
 
     const merged = [...byItem.values()]
       .filter((ad) => !searchTerm || matchesSearch(ad, searchTerm))
+      .filter((ad) => !storeTerm || matchesStore(ad, storeTerm))
+      .filter((ad) => !daysFilter || matchesDaysWithoutSales(ad.diasSemVend, daysFilter))
       .sort((a, b) => {
         if (a.group !== b.group) return a.group - b.group;
         if (a.sortValue !== b.sortValue) return b.sortValue - a.sortValue;

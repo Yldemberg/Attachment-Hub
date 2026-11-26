@@ -8,7 +8,7 @@ Rotas em `artifacts/ihub/src/App.tsx`. Navegação em `navItems` de `artifacts/i
 | --- | --- | --- |
 | `/questions` | Perguntas | Responder perguntas abertas. Sem resposta, o anúncio perde conversão. O dashboard lista as 3 mais recentes com resposta rápida e o KPI aponta para cá. |
 | `/orders`, `/orders/:id` | Pedidos | Tratar pedidos pendentes. O id visível é o do Mercado Livre (`mlOrderId`). |
-| `/critical-ads` | Anúncios Críticos | Corrigir diagnóstico do Mercado Livre, anúncio ativo sem venda há mais de 2 dias e pausado ou inativo com estoque. Busca por loja, título, MLB ou problema. |
+| `/critical-ads` | Anúncios Críticos | Corrigir diagnóstico do Mercado Livre, anúncio ativo sem venda há mais de 2 dias e pausado ou inativo com estoque. Busca por loja, título, MLB ou problema. Filtros: loja e dias sem venda (2 a 5, 6 a 10, a partir de 11). |
 | `/products` | Produtos | Achar anúncio por MLB, SKU ou título. Estoque `< 5` é crítico; `<= 20` é baixo. O KPI de baixo estoque do dashboard aponta para cá. O atalho Relatório A4 abre o submenu Relatórios → Anúncios. |
 
 ## Dinheiro

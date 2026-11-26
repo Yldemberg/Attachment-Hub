@@ -1527,6 +1527,19 @@ paths:
           description: Filter by store name, title or problems
           schema:
             type: string
+        - name: store
+          in: query
+          description: Nome da loja (apelido da conta Mercado Livre). Sem o parâmetro, lista todas as lojas.
+          schema:
+            type: string
+        - name: days_without_sales
+          in: query
+          description: >
+            Faixa de dias sem venda. 2_5 cobre de 2 a 5 dias, 6_10 de 6 a 10 dias
+            e over_11 a partir de 11 dias. Sem o parâmetro, não filtra por dias.
+          schema:
+            type: string
+            enum: ["2_5", "6_10", "over_11"]
         - name: page
           in: query
           schema:

@@ -2038,6 +2038,14 @@ export type ListCriticalAdsParams = {
    * Filter by store name, title or problems
    */
   search?: string;
+  /**
+   * Nome da loja (apelido da conta Mercado Livre). Sem o parâmetro, lista todas as lojas.
+   */
+  store?: string;
+  /**
+   * Faixa de dias sem venda. 2_5 cobre de 2 a 5 dias, 6_10 de 6 a 10 dias e over_11 a partir de 11 dias. Sem o parâmetro, não filtra por dias.
+   */
+  days_without_sales?: ListCriticalAdsDaysWithoutSales;
   page?: number;
   limit?: number;
   /**
@@ -2045,6 +2053,15 @@ export type ListCriticalAdsParams = {
    */
   refresh?: boolean;
 };
+
+export type ListCriticalAdsDaysWithoutSales =
+  (typeof ListCriticalAdsDaysWithoutSales)[keyof typeof ListCriticalAdsDaysWithoutSales];
+
+export const ListCriticalAdsDaysWithoutSales = {
+  "2_5": "2_5",
+  "6_10": "6_10",
+  over_11: "over_11",
+} as const;
 
 export type ListListingTemplatesParams = {
   account_id?: string;

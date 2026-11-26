@@ -1923,6 +1923,18 @@ export const ListCriticalAdsQueryParams = zod.object({
     .string()
     .optional()
     .describe("Filter by store name, title or problems"),
+  store: zod.coerce
+    .string()
+    .optional()
+    .describe(
+      "Nome da loja (apelido da conta Mercado Livre). Sem o parâmetro, lista todas as lojas.",
+    ),
+  days_without_sales: zod
+    .enum(["2_5", "6_10", "over_11"])
+    .optional()
+    .describe(
+      "Faixa de dias sem venda. 2_5 cobre de 2 a 5 dias, 6_10 de 6 a 10 dias e over_11 a partir de 11 dias. Sem o parâmetro, não filtra por dias.",
+    ),
   page: zod.coerce.number().default(listCriticalAdsQueryPageDefault),
   limit: zod.coerce.number().default(listCriticalAdsQueryLimitDefault),
   refresh: zod.coerce

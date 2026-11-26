@@ -120,6 +120,7 @@ export * from "./inventorySearchResponse";
 export * from "./inventorySkuFinancialsPatchRequest";
 export * from "./inventorySkuFinancialsResponse";
 export * from "./listAccounts200";
+export * from "./listCriticalAdsDaysWithoutSales";
 export * from "./listCriticalAdsParams";
 export * from "./listFullInboundsParams";
 export * from "./listingPrepareJobResponse";

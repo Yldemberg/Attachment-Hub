@@ -1,15 +1,18 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   getListCriticalAdsQueryKey,
   listCriticalAds,
+  useListAccounts,
   useListCriticalAds,
   type CriticalAd,
+  type ListCriticalAdsDaysWithoutSales,
 } from "@workspace/api-client-react";
 import { AlertTriangle, ExternalLink, RefreshCw, Search, Store } from "lucide-react";
 import { Link } from "wouter";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const STATUS_COLORS: Record<string, string> = {
   active: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -148,6 +151,23 @@ function CriticalAdCard({ ad }: { ad: CriticalAd }) {
   );
 }
 
+type DaysFilter = "all" | ListCriticalAdsDaysWithoutSales;
+
+const DAYS_FILTERS: { value: DaysFilter; label: string }[] = [
+  { value: "all", label: "Todos" },
+  { value: "2_5", label: "De 2 a 5 dias sem vendas" },
+  { value: "6_10", label: "De 6 a 10 dias sem vendas" },
+  { value: "over_11", label: "Acima de 11 dias" },
+];
+
+function storeLabel(account: {
+  mlNickname?: string | null;
+  mlEmail?: string | null;
+  mlUserId?: string | null;
+}): string {
+  return (account.mlNickname ?? account.mlEmail ?? account.mlUserId ?? "").trim();
+}
+
 function SkeletonCard() {
   return (
     <div className="bg-card border border-card-border rounded-xl p-4 animate-pulse">
@@ -171,13 +191,32 @@ function SkeletonCard() {
 export default function CriticalAds() {
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
+  const [storeId, setStoreId] = useState("all");
+  const [daysFilter, setDaysFilter] = useState<DaysFilter>("all");
   const [page, setPage] = useState(1);
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const queryClient = useQueryClient();
+  const { data: accountsData } = useListAccounts();
+
+  const stores = useMemo(() => {
+    const seen = new Set<string>();
+    return (accountsData?.data ?? []).flatMap((account) => {
+      if ((account.platform ?? "mercadolivre") !== "mercadolivre" || account.isActive === false) return [];
+      const label = storeLabel(account);
+      const key = label.toLowerCase();
+      if (!label || seen.has(key)) return [];
+      seen.add(key);
+      return [{ id: account.id, label }];
+    });
+  }, [accountsData]);
+
+  const selectedStore = storeId === "all" ? undefined : stores.find((store) => store.id === storeId)?.label;
 
   const params = {
     search: search || undefined,
+    store: selectedStore,
+    days_without_sales: daysFilter === "all" ? undefined : daysFilter,
     page,
     limit: 20,
   };
@@ -243,6 +282,51 @@ export default function CriticalAds() {
           </Button>
         </form>
 
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+          <div className="space-y-1 w-full sm:w-56">
+            <p className="text-xs text-muted-foreground">Loja</p>
+            <Select
+              value={stores.some((store) => store.id === storeId) ? storeId : "all"}
+              onValueChange={(value) => {
+                setStoreId(value);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="h-9 w-full">
+                <SelectValue placeholder="Todas as lojas" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">Todas as lojas</SelectItem>
+                {stores.map((store) => (
+                  <SelectItem key={store.id} value={store.id}>
+                    {store.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <p className="text-xs text-muted-foreground">Dias sem venda</p>
+            <div className="flex flex-wrap gap-2">
+              {DAYS_FILTERS.map((filter) => (
+                <Button
+                  key={filter.value}
+                  type="button"
+                  size="sm"
+                  variant={daysFilter === filter.value ? "default" : "outline"}
+                  className="h-9"
+                  onClick={() => {
+                    setDaysFilter(filter.value);
+                    setPage(1);
+                  }}
+                >
+                  {filter.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+        </div>
+
         {isLoading && (
           <div className="space-y-3">
             {Array.from({ length: 4 }).map((_, i) => (
@@ -272,8 +356,8 @@ export default function CriticalAds() {
             <AlertTriangle className="w-10 h-10 text-muted-foreground/40 mx-auto mb-3" />
             <p className="text-foreground font-medium">Nenhum anúncio crítico encontrado</p>
             <p className="text-muted-foreground text-sm mt-1">
-              {search
-                ? "Tente ajustar os termos da busca."
+              {search || selectedStore || daysFilter !== "all"
+                ? "Nenhum anúncio crítico com esses filtros. Ajuste a loja, os dias sem venda ou a busca."
                 : "Quando houver diagnóstico, anúncio ativo sem venda há mais de 2 dias ou pausado/inativo com estoque, ele aparece aqui."}
             </p>
           </div>

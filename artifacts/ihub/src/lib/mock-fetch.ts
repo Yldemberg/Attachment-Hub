@@ -55,6 +55,23 @@ function getNum(params: URLSearchParams, key: string, def: number): number {
   return v !== null && !isNaN(Number(v)) ? Number(v) : def;
 }
 
+function demoDaysWithoutSales(value: string | null): number | null {
+  if (!value) return null;
+  const match = value.trim().match(/\d+/);
+  if (!match) return null;
+  const days = Number(match[0]);
+  return Number.isFinite(days) ? days : null;
+}
+
+function demoMatchesDays(value: string | null, bucket: string): boolean {
+  const days = demoDaysWithoutSales(value);
+  if (days == null) return false;
+  if (bucket === "2_5") return days >= 2 && days <= 5;
+  if (bucket === "6_10") return days >= 6 && days <= 10;
+  if (bucket === "over_11") return days >= 11;
+  return true;
+}
+
 function demoMlOffer(
   itemId: string,
   title: string,
@@ -431,7 +448,11 @@ export function installMockFetch(): void {
 
     if (path === "/critical-ads") {
       const search = (params.get("search") ?? "").trim().toLowerCase();
+      const store = (params.get("store") ?? "").trim().toLowerCase();
+      const days = params.get("days_without_sales") ?? "";
       const rows = DEMO_CRITICAL_ADS.filter((ad) => {
+        if (store && (ad.nomeLoja ?? "").trim().toLowerCase() !== store) return false;
+        if (days && !demoMatchesDays(ad.diasSemVend, days)) return false;
         if (!search) return true;
         return [ad.itemId, ad.nomeLoja, ad.titulo, ad.problemas, ad.faltasRelevancia, ad.status]
           .filter((value): value is string => Boolean(value))

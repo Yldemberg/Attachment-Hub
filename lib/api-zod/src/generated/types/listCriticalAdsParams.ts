@@ -5,12 +5,21 @@
  * iHub - Marketplace Management Hub API
  * OpenAPI spec version: 1.0.0
  */
+import type { ListCriticalAdsDaysWithoutSales } from "./listCriticalAdsDaysWithoutSales";
 
 export type ListCriticalAdsParams = {
   /**
    * Filter by store name, title or problems
    */
   search?: string;
+  /**
+   * Nome da loja (apelido da conta Mercado Livre). Sem o parâmetro, lista todas as lojas.
+   */
+  store?: string;
+  /**
+   * Faixa de dias sem venda. 2_5 cobre de 2 a 5 dias, 6_10 de 6 a 10 dias e over_11 a partir de 11 dias. Sem o parâmetro, não filtra por dias.
+   */
+  days_without_sales?: ListCriticalAdsDaysWithoutSales;
   page?: number;
   limit?: number;
   /**
