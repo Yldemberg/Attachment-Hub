@@ -447,8 +447,16 @@ function MpCredentialsPanel({ account, onUpdated }: MpCredentialsPanelProps) {
         queryClient.invalidateQueries({ queryKey: getListAccountsQueryKey() });
         onUpdated();
       },
-      onError: () => {
-        toast({ variant: "destructive", title: "Erro ao salvar", description: "Não foi possível salvar as credenciais. Tente novamente." });
+      onError: (err) => {
+        let description = "Não foi possível salvar as credenciais. Tente novamente.";
+        if (err instanceof ApiError && err.status === 422) {
+          const errorBody = err.data as { error?: { code?: string; message?: string } } | null;
+          const code = errorBody?.error?.code;
+          if (code === "INVALID_TOKEN") {
+            description = errorBody?.error?.message ?? "Access Token inválido ou expirado";
+          }
+        }
+        toast({ variant: "destructive", title: "Erro ao salvar", description });
       },
     },
   });

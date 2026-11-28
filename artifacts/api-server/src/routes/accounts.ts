@@ -18,6 +18,7 @@ import {
 } from "../lib/amazon";
 import { syncAccount } from "../lib/sync";
 import { createOAuthState, consumeOAuthState } from "../lib/oauth-state";
+import { validateMpAccessToken, MercadoPagoApiError } from "../lib/mercadopago";
 const router = Router();
 const auth = [requireAuth, requireActivePlan];
 
@@ -488,6 +489,19 @@ router.put("/accounts/:id/mp-credentials", ...auth, async (req, res) => {
   }
 
   try {
+    let tokenValid: boolean;
+    try {
+      tokenValid = await validateMpAccessToken(mpAccessToken);
+    } catch (validationErr) {
+      req.log.warn({ validationErr }, "MP token validation call failed (network/timeout) — proceeding to save");
+      tokenValid = true;
+    }
+
+    if (!tokenValid) {
+      res.status(422).json({ error: { code: "INVALID_TOKEN", message: "Access Token inválido ou expirado" } });
+      return;
+    }
+
     const db = getDb();
     const [updated] = await db
       .update(accountsTable)

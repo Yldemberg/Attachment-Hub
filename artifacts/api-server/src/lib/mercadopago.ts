@@ -50,6 +50,43 @@ async function getMpToken(accountId: string): Promise<string> {
 }
 
 /**
+ * Validates an MP access token by making a lightweight call to GET /v1/payment_methods.
+ * Returns true if the token is valid, false if it is unauthorized (401).
+ * Throws on network/timeout errors so callers can decide whether to block the operation.
+ */
+export async function validateMpAccessToken(accessToken: string): Promise<boolean> {
+  const url = `${MP_BASE_URL}/v1/payment_methods`;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), MP_TIMEOUT_MS);
+
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: "application/json",
+      },
+      signal: controller.signal,
+    });
+
+    clearTimeout(timeoutId);
+
+    if (res.status === 401) {
+      return false;
+    }
+
+    return true;
+  } catch (err) {
+    clearTimeout(timeoutId);
+    if ((err as Error).name === "AbortError") {
+      throw new MercadoPagoApiError("Mercado Pago API request timed out", 504);
+    }
+    throw err;
+  }
+}
+
+/**
  * GET https://api.mercadopago.com/v1/payments/{id}
  * Uses the dedicated MP app token when configured, falls back to ML OAuth token.
  */
