@@ -1,0 +1,28 @@
+kind = "data-app"
+previewPath = "/marketplace-health/"
+title = "Saúde do Marketplace"
+description = "Dashboard interativo em português para acompanhar catálogo, logística e vendas de contas do Mercado Livre, comparar períodos e gerar diagnósticos somente leitura para prospects."
+version = "1.0.0"
+id = "artifacts/marketplace-health"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/marketplace-health/" ]
+localPort = 18629
+
+[services.development]
+run = "pnpm --filter @workspace/marketplace-health run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/marketplace-health", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/marketplace-health/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "18629"
+BASE_PATH = "/marketplace-health/"

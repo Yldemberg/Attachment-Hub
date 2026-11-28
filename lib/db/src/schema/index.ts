@@ -4,6 +4,7 @@ export * from "./inventory-sku-financials";
 export * from "./sku-mandate-inventory";
 export * from "./sku-inventory-movements";
 export * from "./products";
+export * from "./marketplace-catalog-snapshots";
 export * from "./orders";
 export * from "./questions";
 export * from "./notifications";

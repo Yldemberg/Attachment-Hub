@@ -52,6 +52,8 @@ function serializeAccount(row: typeof accountsTable.$inferSelect) {
     amazonMarketplaceId: row.amazonMarketplaceId,
     amazonStoreName: row.amazonStoreName,
     isActive: row.isActive,
+    accountType: row.accountType,
+    diagnosticConsentAt: row.diagnosticConsentAt,
     lastSyncAt: row.lastSyncAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -546,6 +548,67 @@ router.delete("/accounts/:id", ...auth, async (req, res) => {
     res.status(204).send();
   } catch (err) {
     req.log.error({ err }, "Failed to delete account");
+    res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
+  }
+});
+
+router.post("/accounts/:id/diagnostic-consent", ...auth, async (req, res) => {
+  if ((req.body as { consented?: unknown } | undefined)?.consented !== true) {
+    res.status(400).json({
+      error: { code: "CONSENT_REQUIRED", message: "Confirme o consentimento explícito para continuar." },
+    });
+    return;
+  }
+
+  try {
+    const db = getDb();
+    const [updated] = await db
+      .update(accountsTable)
+      .set({
+        accountType: "prospect",
+        diagnosticConsentAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(and(
+        eq(accountsTable.id, req.params.id as string),
+        eq(accountsTable.userId, req.user!.id),
+        eq(accountsTable.platform, "mercadolivre"),
+        eq(accountsTable.isActive, true),
+      ))
+      .returning();
+
+    if (!updated) {
+      res.status(404).json({ error: { code: "NOT_FOUND", message: "Conta do Mercado Livre não encontrada." } });
+      return;
+    }
+
+    res.json(serializeAccount(updated));
+  } catch (err) {
+    req.log.error({ err }, "Failed to record marketplace diagnostic consent");
+    res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
+  }
+});
+
+router.delete("/accounts/:id/diagnostic", ...auth, async (req, res) => {
+  try {
+    const db = getDb();
+    const deleted = await db
+      .delete(accountsTable)
+      .where(and(
+        eq(accountsTable.id, req.params.id as string),
+        eq(accountsTable.userId, req.user!.id),
+        eq(accountsTable.accountType, "prospect"),
+      ))
+      .returning({ id: accountsTable.id });
+
+    if (deleted.length === 0) {
+      res.status(404).json({ error: { code: "NOT_FOUND", message: "Diagnóstico de prospect não encontrado." } });
+      return;
+    }
+
+    res.status(204).send();
+  } catch (err) {
+    req.log.error({ err }, "Failed to revoke and delete prospect diagnostic");
     res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
   }
 });

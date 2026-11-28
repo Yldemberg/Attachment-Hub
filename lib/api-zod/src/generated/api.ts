@@ -50,6 +50,12 @@ export const ListAccountsResponse = zod.object({
       amazonStoreName: zod.string().nullish(),
       isActive: zod.boolean(),
       lastSyncAt: zod.coerce.date().nullish(),
+      accountType: zod
+        .enum(["owner", "prospect"])
+        .describe(
+          "Classifies an account as the user's own account or an explicitly consented prospect diagnostic.",
+        ),
+      diagnosticConsentAt: zod.coerce.date().nullable(),
       hasMpCredentials: zod
         .boolean()
         .describe(
@@ -160,6 +166,12 @@ export const GetAccountResponse = zod.object({
   amazonStoreName: zod.string().nullish(),
   isActive: zod.boolean(),
   lastSyncAt: zod.coerce.date().nullish(),
+  accountType: zod
+    .enum(["owner", "prospect"])
+    .describe(
+      "Classifies an account as the user's own account or an explicitly consented prospect diagnostic.",
+    ),
+  diagnosticConsentAt: zod.coerce.date().nullable(),
   hasMpCredentials: zod
     .boolean()
     .describe(
@@ -181,6 +193,63 @@ export const GetAccountResponse = zod.object({
  * @summary Remove ML account integration
  */
 export const DeleteAccountParams = zod.object({
+  id: zod.coerce.string(),
+});
+
+/**
+ * Records explicit consent for a diagnostic account owned by the authenticated user.
+ * @summary Mark a connected Mercado Livre account as a read-only prospect diagnostic
+ */
+export const ConsentToMarketplaceDiagnosticParams = zod.object({
+  id: zod.coerce.string(),
+});
+
+export const ConsentToMarketplaceDiagnosticBody = zod.object({
+  consented: zod.literal(true),
+});
+
+export const ConsentToMarketplaceDiagnosticResponse = zod.object({
+  id: zod.string(),
+  userId: zod.string(),
+  platform: zod
+    .enum(["mercadolivre", "amazon"])
+    .describe("mercadolivre | amazon"),
+  mlUserId: zod.string().nullish(),
+  mlNickname: zod.string().nullish(),
+  mlEmail: zod.string().nullish(),
+  amazonSellerId: zod.string().nullish(),
+  amazonMarketplaceId: zod.string().nullish(),
+  amazonStoreName: zod.string().nullish(),
+  isActive: zod.boolean(),
+  lastSyncAt: zod.coerce.date().nullish(),
+  accountType: zod
+    .enum(["owner", "prospect"])
+    .describe(
+      "Classifies an account as the user's own account or an explicitly consented prospect diagnostic.",
+    ),
+  diagnosticConsentAt: zod.coerce.date().nullable(),
+  hasMpCredentials: zod
+    .boolean()
+    .describe(
+      "Indica se a conta tem credenciais MP configuradas (client_id + access_token)",
+    ),
+  mpClientIdMasked: zod
+    .string()
+    .nullish()
+    .describe("Últimos 4 chars do Client ID (ou null se não configurado)"),
+  mpClientSecretMasked: zod
+    .string()
+    .nullish()
+    .describe("Últimos 4 chars do Client Secret (ou null se não configurado)"),
+  createdAt: zod.coerce.date(),
+  updatedAt: zod.coerce.date(),
+});
+
+/**
+ * Removes a diagnostic account and its associated locally stored listings and orders.
+ * @summary Revoke a prospect diagnostic and delete its locally stored data
+ */
+export const RevokeMarketplaceDiagnosticParams = zod.object({
   id: zod.coerce.string(),
 });
 
@@ -3471,6 +3540,134 @@ export const GetSalesChartResponse = zod.object({
       orders: zod.number(),
     }),
   ),
+});
+
+/**
+ * Read-only aggregate data from the user's existing iHub account connections. Sales exclude cancelled orders and use America/Sao_Paulo dates.
+ * @summary Get account-scoped marketplace health and sales aggregates
+ */
+export const getMarketplaceHealthSummaryQueryDateFromRegExp = new RegExp(
+  "^\\d{4}-\\d{2}-\\d{2}$",
+);
+export const getMarketplaceHealthSummaryQueryDateToRegExp = new RegExp(
+  "^\\d{4}-\\d{2}-\\d{2}$",
+);
+export const getMarketplaceHealthSummaryQueryListingStatusDefault = `all`;
+export const getMarketplaceHealthSummaryQueryLogisticTypeDefault = `all`;
+export const getMarketplaceHealthSummaryQueryAccountTypeDefault = `all`;
+export const getMarketplaceHealthSummaryQueryComparisonPeriodDefault = `previous`;
+export const getMarketplaceHealthSummaryQueryComparisonFromRegExp = new RegExp(
+  "^\\d{4}-\\d{2}-\\d{2}$",
+);
+export const getMarketplaceHealthSummaryQueryComparisonToRegExp = new RegExp(
+  "^\\d{4}-\\d{2}-\\d{2}$",
+);
+
+export const GetMarketplaceHealthSummaryQueryParams = zod.object({
+  account_id: zod.coerce.string().optional(),
+  date_from: zod.coerce
+    .string()
+    .regex(getMarketplaceHealthSummaryQueryDateFromRegExp),
+  date_to: zod.coerce
+    .string()
+    .regex(getMarketplaceHealthSummaryQueryDateToRegExp),
+  listing_status: zod
+    .enum(["all", "active", "paused"])
+    .default(getMarketplaceHealthSummaryQueryListingStatusDefault),
+  logistic_type: zod
+    .enum(["all", "full", "flex", "other"])
+    .default(getMarketplaceHealthSummaryQueryLogisticTypeDefault),
+  account_type: zod
+    .enum(["all", "owner", "prospect"])
+    .default(getMarketplaceHealthSummaryQueryAccountTypeDefault),
+  comparison_period: zod
+    .enum(["none", "previous", "previous_month", "previous_year", "custom"])
+    .default(getMarketplaceHealthSummaryQueryComparisonPeriodDefault),
+  comparison_from: zod.coerce
+    .string()
+    .regex(getMarketplaceHealthSummaryQueryComparisonFromRegExp)
+    .optional(),
+  comparison_to: zod.coerce
+    .string()
+    .regex(getMarketplaceHealthSummaryQueryComparisonToRegExp)
+    .optional(),
+});
+
+export const GetMarketplaceHealthSummaryResponse = zod.object({
+  period: zod.object({
+    dateFrom: zod.coerce.date(),
+    dateTo: zod.coerce.date(),
+  }),
+  accounts: zod.array(
+    zod.object({
+      id: zod.string(),
+      name: zod.string(),
+      accountType: zod.enum(["owner", "prospect"]),
+      lastSyncAt: zod.coerce.date().nullish(),
+    }),
+  ),
+  sales: zod.object({
+    gmv: zod.number(),
+    orders: zod.number(),
+    units: zod.number(),
+    averageOrderValue: zod.number(),
+  }),
+  previousSales: zod.object({
+    gmv: zod.number(),
+    orders: zod.number(),
+    units: zod.number(),
+    averageOrderValue: zod.number(),
+  }),
+  catalog: zod.object({
+    activeListings: zod.number(),
+    pausedListings: zod.number(),
+    fullListings: zod.number(),
+    flexListings: zod.number(),
+    totalListings: zod.number(),
+    uniqueSkus: zod.number(),
+    averageListingsPerSku: zod.number(),
+    missingSkuListings: zod.number(),
+    snapshots: zod.array(
+      zod.object({
+        date: zod.coerce.date(),
+        activeListings: zod.number(),
+        pausedListings: zod.number(),
+        fullListings: zod.number(),
+        flexListings: zod.number(),
+      }),
+    ),
+  }),
+  dailySales: zod.array(
+    zod.object({
+      date: zod.coerce.date(),
+      gmv: zod.number(),
+      orders: zod.number(),
+      units: zod.number(),
+    }),
+  ),
+  comparisonDailySales: zod.array(
+    zod.object({
+      date: zod.coerce.date(),
+      gmv: zod.number(),
+      orders: zod.number(),
+      units: zod.number(),
+    }),
+  ),
+  salesByAccount: zod.array(
+    zod.object({
+      accountId: zod.string(),
+      accountName: zod.string(),
+      gmv: zod.number(),
+      orders: zod.number(),
+      units: zod.number(),
+    }),
+  ),
+  availability: zod.object({
+    visits: zod.boolean(),
+    conversionRate: zod.boolean(),
+    listingQuality: zod.boolean(),
+    snapshotHistory: zod.boolean(),
+  }),
 });
 
 /**

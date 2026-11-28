@@ -20,6 +20,9 @@ export const accountsTable = pgTable("accounts", {
   refreshToken: text("refresh_token"),
   tokenExpiresAt: timestamp("token_expires_at", { withTimezone: true }),
   isActive: boolean("is_active").default(true).notNull(),
+  /** User-owned account or account explicitly shared for a read-only prospect diagnostic. */
+  accountType: text("account_type").default("owner").notNull(),
+  diagnosticConsentAt: timestamp("diagnostic_consent_at", { withTimezone: true }),
   lastSyncAt: timestamp("last_sync_at", { withTimezone: true }),
   mpClientId: text("mp_client_id"),
   mpClientSecret: text("mp_client_secret"),

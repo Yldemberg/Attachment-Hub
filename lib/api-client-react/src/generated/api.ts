@@ -30,6 +30,7 @@ import type {
   BulkUpdateProductListingStatusRequest,
   BulkUpdateProductListingStatusResponse,
   ConnectAmazonAccountBody,
+  ConsentToMarketplaceDiagnosticBody,
   CreateFullInboundBody,
   CreatePriceDiscount200,
   CreatePriceDiscountRequest,
@@ -57,6 +58,7 @@ import type {
   GetListingTemplate200,
   GetLowStockProducts200,
   GetLowStockProductsParams,
+  GetMarketplaceHealthSummaryParams,
   GetMercadoPagoPaymentParams,
   GetMlExtraCostsParams,
   GetProductCategoryAttributes200,
@@ -95,6 +97,7 @@ import type {
   MandateAdjustRequest,
   MandateAdjustResponse,
   MarkAllNotificationsRead200,
+  MarketplaceHealthSummary,
   MercadoLivreWebhookPayload,
   MercadoPagoPayment,
   MlExtraCostsBreakdown,
@@ -1012,6 +1015,188 @@ export const useDeleteAccount = <
   TContext
 > => {
   return useMutation(getDeleteAccountMutationOptions(options));
+};
+
+/**
+ * Records explicit consent for a diagnostic account owned by the authenticated user.
+ * @summary Mark a connected Mercado Livre account as a read-only prospect diagnostic
+ */
+export const getConsentToMarketplaceDiagnosticUrl = (id: string) => {
+  return `/api/accounts/${id}/diagnostic-consent`;
+};
+
+export const consentToMarketplaceDiagnostic = async (
+  id: string,
+  consentToMarketplaceDiagnosticBody: ConsentToMarketplaceDiagnosticBody,
+  options?: RequestInit,
+): Promise<Account> => {
+  return customFetch<Account>(getConsentToMarketplaceDiagnosticUrl(id), {
+    ...options,
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...options?.headers },
+    body: JSON.stringify(consentToMarketplaceDiagnosticBody),
+  });
+};
+
+export const getConsentToMarketplaceDiagnosticMutationOptions = <
+  TError = ErrorType<
+    BadRequestResponse | UnauthorizedResponse | NotFoundResponse
+  >,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof consentToMarketplaceDiagnostic>>,
+    TError,
+    { id: string; data: BodyType<ConsentToMarketplaceDiagnosticBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof consentToMarketplaceDiagnostic>>,
+  TError,
+  { id: string; data: BodyType<ConsentToMarketplaceDiagnosticBody> },
+  TContext
+> => {
+  const mutationKey = ["consentToMarketplaceDiagnostic"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof consentToMarketplaceDiagnostic>>,
+    { id: string; data: BodyType<ConsentToMarketplaceDiagnosticBody> }
+  > = (props) => {
+    const { id, data } = props ?? {};
+
+    return consentToMarketplaceDiagnostic(id, data, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type ConsentToMarketplaceDiagnosticMutationResult = NonNullable<
+  Awaited<ReturnType<typeof consentToMarketplaceDiagnostic>>
+>;
+export type ConsentToMarketplaceDiagnosticMutationBody =
+  BodyType<ConsentToMarketplaceDiagnosticBody>;
+export type ConsentToMarketplaceDiagnosticMutationError = ErrorType<
+  BadRequestResponse | UnauthorizedResponse | NotFoundResponse
+>;
+
+/**
+ * @summary Mark a connected Mercado Livre account as a read-only prospect diagnostic
+ */
+export const useConsentToMarketplaceDiagnostic = <
+  TError = ErrorType<
+    BadRequestResponse | UnauthorizedResponse | NotFoundResponse
+  >,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof consentToMarketplaceDiagnostic>>,
+    TError,
+    { id: string; data: BodyType<ConsentToMarketplaceDiagnosticBody> },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof consentToMarketplaceDiagnostic>>,
+  TError,
+  { id: string; data: BodyType<ConsentToMarketplaceDiagnosticBody> },
+  TContext
+> => {
+  return useMutation(getConsentToMarketplaceDiagnosticMutationOptions(options));
+};
+
+/**
+ * Removes a diagnostic account and its associated locally stored listings and orders.
+ * @summary Revoke a prospect diagnostic and delete its locally stored data
+ */
+export const getRevokeMarketplaceDiagnosticUrl = (id: string) => {
+  return `/api/accounts/${id}/diagnostic`;
+};
+
+export const revokeMarketplaceDiagnostic = async (
+  id: string,
+  options?: RequestInit,
+): Promise<void> => {
+  return customFetch<void>(getRevokeMarketplaceDiagnosticUrl(id), {
+    ...options,
+    method: "DELETE",
+  });
+};
+
+export const getRevokeMarketplaceDiagnosticMutationOptions = <
+  TError = ErrorType<UnauthorizedResponse | NotFoundResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof revokeMarketplaceDiagnostic>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationOptions<
+  Awaited<ReturnType<typeof revokeMarketplaceDiagnostic>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  const mutationKey = ["revokeMarketplaceDiagnostic"];
+  const { mutation: mutationOptions, request: requestOptions } = options
+    ? options.mutation &&
+      "mutationKey" in options.mutation &&
+      options.mutation.mutationKey
+      ? options
+      : { ...options, mutation: { ...options.mutation, mutationKey } }
+    : { mutation: { mutationKey }, request: undefined };
+
+  const mutationFn: MutationFunction<
+    Awaited<ReturnType<typeof revokeMarketplaceDiagnostic>>,
+    { id: string }
+  > = (props) => {
+    const { id } = props ?? {};
+
+    return revokeMarketplaceDiagnostic(id, requestOptions);
+  };
+
+  return { mutationFn, ...mutationOptions };
+};
+
+export type RevokeMarketplaceDiagnosticMutationResult = NonNullable<
+  Awaited<ReturnType<typeof revokeMarketplaceDiagnostic>>
+>;
+
+export type RevokeMarketplaceDiagnosticMutationError = ErrorType<
+  UnauthorizedResponse | NotFoundResponse
+>;
+
+/**
+ * @summary Revoke a prospect diagnostic and delete its locally stored data
+ */
+export const useRevokeMarketplaceDiagnostic = <
+  TError = ErrorType<UnauthorizedResponse | NotFoundResponse>,
+  TContext = unknown,
+>(options?: {
+  mutation?: UseMutationOptions<
+    Awaited<ReturnType<typeof revokeMarketplaceDiagnostic>>,
+    TError,
+    { id: string },
+    TContext
+  >;
+  request?: SecondParameter<typeof customFetch>;
+}): UseMutationResult<
+  Awaited<ReturnType<typeof revokeMarketplaceDiagnostic>>,
+  TError,
+  { id: string },
+  TContext
+> => {
+  return useMutation(getRevokeMarketplaceDiagnosticMutationOptions(options));
 };
 
 /**
@@ -8071,6 +8256,118 @@ export function useGetSalesChart<
   },
 ): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
   const queryOptions = getGetSalesChartQueryOptions(params, options);
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * Read-only aggregate data from the user's existing iHub account connections. Sales exclude cancelled orders and use America/Sao_Paulo dates.
+ * @summary Get account-scoped marketplace health and sales aggregates
+ */
+export const getGetMarketplaceHealthSummaryUrl = (
+  params: GetMarketplaceHealthSummaryParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/marketplace-health/summary?${stringifiedParams}`
+    : `/api/marketplace-health/summary`;
+};
+
+export const getMarketplaceHealthSummary = async (
+  params: GetMarketplaceHealthSummaryParams,
+  options?: RequestInit,
+): Promise<MarketplaceHealthSummary> => {
+  return customFetch<MarketplaceHealthSummary>(
+    getGetMarketplaceHealthSummaryUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getGetMarketplaceHealthSummaryQueryKey = (
+  params?: GetMarketplaceHealthSummaryParams,
+) => {
+  return [
+    `/api/marketplace-health/summary`,
+    ...(params ? [params] : []),
+  ] as const;
+};
+
+export const getGetMarketplaceHealthSummaryQueryOptions = <
+  TData = Awaited<ReturnType<typeof getMarketplaceHealthSummary>>,
+  TError = ErrorType<BadRequestResponse | UnauthorizedResponse>,
+>(
+  params: GetMarketplaceHealthSummaryParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getMarketplaceHealthSummary>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getGetMarketplaceHealthSummaryQueryKey(params);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getMarketplaceHealthSummary>>
+  > = ({ signal }) =>
+    getMarketplaceHealthSummary(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getMarketplaceHealthSummary>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetMarketplaceHealthSummaryQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getMarketplaceHealthSummary>>
+>;
+export type GetMarketplaceHealthSummaryQueryError = ErrorType<
+  BadRequestResponse | UnauthorizedResponse
+>;
+
+/**
+ * @summary Get account-scoped marketplace health and sales aggregates
+ */
+
+export function useGetMarketplaceHealthSummary<
+  TData = Awaited<ReturnType<typeof getMarketplaceHealthSummary>>,
+  TError = ErrorType<BadRequestResponse | UnauthorizedResponse>,
+>(
+  params: GetMarketplaceHealthSummaryParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getMarketplaceHealthSummary>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetMarketplaceHealthSummaryQueryOptions(
+    params,
+    options,
+  );
 
   const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
     queryKey: QueryKey;

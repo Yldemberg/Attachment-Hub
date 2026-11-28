@@ -57,6 +57,17 @@ export const AccountPlatform = {
   amazon: "amazon",
 } as const;
 
+/**
+ * Classifies an account as the user's own account or an explicitly consented prospect diagnostic.
+ */
+export type AccountAccountType =
+  (typeof AccountAccountType)[keyof typeof AccountAccountType];
+
+export const AccountAccountType = {
+  owner: "owner",
+  prospect: "prospect",
+} as const;
+
 export interface Account {
   id: string;
   userId: string;
@@ -70,6 +81,9 @@ export interface Account {
   amazonStoreName?: string | null;
   isActive: boolean;
   lastSyncAt?: string | null;
+  /** Classifies an account as the user's own account or an explicitly consented prospect diagnostic. */
+  accountType: AccountAccountType;
+  diagnosticConsentAt: string | null;
   /** Indica se a conta tem credenciais MP configuradas (client_id + access_token) */
   hasMpCredentials: boolean;
   /** Últimos 4 chars do Client ID (ou null se não configurado) */
@@ -1196,9 +1210,92 @@ export interface SalesChartResponse {
   data: SalesChartDataPoint[];
 }
 
+export type MarketplaceHealthSummaryAccountsItemAccountType =
+  (typeof MarketplaceHealthSummaryAccountsItemAccountType)[keyof typeof MarketplaceHealthSummaryAccountsItemAccountType];
+
+export const MarketplaceHealthSummaryAccountsItemAccountType = {
+  owner: "owner",
+  prospect: "prospect",
+} as const;
+
+export type MarketplaceHealthSummaryAccountsItem = {
+  id: string;
+  name: string;
+  accountType: MarketplaceHealthSummaryAccountsItemAccountType;
+  lastSyncAt?: string | null;
+};
+
+export type MarketplaceHealthSummaryCatalogSnapshotsItem = {
+  date: string;
+  activeListings: number;
+  pausedListings: number;
+  fullListings: number;
+  flexListings: number;
+};
+
+export type MarketplaceHealthSummaryCatalog = {
+  activeListings: number;
+  pausedListings: number;
+  fullListings: number;
+  flexListings: number;
+  totalListings: number;
+  uniqueSkus: number;
+  averageListingsPerSku: number;
+  missingSkuListings: number;
+  snapshots: MarketplaceHealthSummaryCatalogSnapshotsItem[];
+};
+
+export type MarketplaceHealthSummaryDailySalesItem = {
+  date: string;
+  gmv: number;
+  orders: number;
+  units: number;
+};
+
+export type MarketplaceHealthSummaryComparisonDailySalesItem = {
+  date: string;
+  gmv: number;
+  orders: number;
+  units: number;
+};
+
+export type MarketplaceHealthSummarySalesByAccountItem = {
+  accountId: string;
+  accountName: string;
+  gmv: number;
+  orders: number;
+  units: number;
+};
+
+export type MarketplaceHealthSummaryAvailability = {
+  visits: boolean;
+  conversionRate: boolean;
+  listingQuality: boolean;
+  snapshotHistory: boolean;
+};
+
 export interface SalesReportPeriod {
   dateFrom: string;
   dateTo: string;
+}
+
+export interface MarketplaceHealthMetrics {
+  gmv: number;
+  orders: number;
+  units: number;
+  averageOrderValue: number;
+}
+
+export interface MarketplaceHealthSummary {
+  period: SalesReportPeriod;
+  accounts: MarketplaceHealthSummaryAccountsItem[];
+  sales: MarketplaceHealthMetrics;
+  previousSales: MarketplaceHealthMetrics;
+  catalog: MarketplaceHealthSummaryCatalog;
+  dailySales: MarketplaceHealthSummaryDailySalesItem[];
+  comparisonDailySales: MarketplaceHealthSummaryComparisonDailySalesItem[];
+  salesByAccount: MarketplaceHealthSummarySalesByAccountItem[];
+  availability: MarketplaceHealthSummaryAvailability;
 }
 
 export interface SalesReportSummary {
@@ -1849,6 +1946,10 @@ export type HandleConnectCallbackParams = {
   state: string;
 };
 
+export type ConsentToMarketplaceDiagnosticBody = {
+  consented: boolean;
+};
+
 export type SyncAccount202 = {
   message: string;
 };
@@ -2304,6 +2405,73 @@ export const GetSalesChartPeriod = {
   "7d": "7d",
   "30d": "30d",
   "90d": "90d",
+} as const;
+
+export type GetMarketplaceHealthSummaryParams = {
+  account_id?: string;
+  /**
+   * Data inicial inclusiva em formato YYYY-MM-DD.
+   * @pattern ^\d{4}-\d{2}-\d{2}$
+   */
+  date_from: string;
+  /**
+   * Data final inclusiva em formato YYYY-MM-DD.
+   * @pattern ^\d{4}-\d{2}-\d{2}$
+   */
+  date_to: string;
+  listing_status?: GetMarketplaceHealthSummaryListingStatus;
+  logistic_type?: GetMarketplaceHealthSummaryLogisticType;
+  account_type?: GetMarketplaceHealthSummaryAccountType;
+  comparison_period?: GetMarketplaceHealthSummaryComparisonPeriod;
+  /**
+   * Data inicial do período personalizado de comparação.
+   * @pattern ^\d{4}-\d{2}-\d{2}$
+   */
+  comparison_from?: string;
+  /**
+   * Data final do período personalizado de comparação.
+   * @pattern ^\d{4}-\d{2}-\d{2}$
+   */
+  comparison_to?: string;
+};
+
+export type GetMarketplaceHealthSummaryListingStatus =
+  (typeof GetMarketplaceHealthSummaryListingStatus)[keyof typeof GetMarketplaceHealthSummaryListingStatus];
+
+export const GetMarketplaceHealthSummaryListingStatus = {
+  all: "all",
+  active: "active",
+  paused: "paused",
+} as const;
+
+export type GetMarketplaceHealthSummaryLogisticType =
+  (typeof GetMarketplaceHealthSummaryLogisticType)[keyof typeof GetMarketplaceHealthSummaryLogisticType];
+
+export const GetMarketplaceHealthSummaryLogisticType = {
+  all: "all",
+  full: "full",
+  flex: "flex",
+  other: "other",
+} as const;
+
+export type GetMarketplaceHealthSummaryAccountType =
+  (typeof GetMarketplaceHealthSummaryAccountType)[keyof typeof GetMarketplaceHealthSummaryAccountType];
+
+export const GetMarketplaceHealthSummaryAccountType = {
+  all: "all",
+  owner: "owner",
+  prospect: "prospect",
+} as const;
+
+export type GetMarketplaceHealthSummaryComparisonPeriod =
+  (typeof GetMarketplaceHealthSummaryComparisonPeriod)[keyof typeof GetMarketplaceHealthSummaryComparisonPeriod];
+
+export const GetMarketplaceHealthSummaryComparisonPeriod = {
+  none: "none",
+  previous: "previous",
+  previous_month: "previous_month",
+  previous_year: "previous_year",
+  custom: "custom",
 } as const;
 
 export type GetSalesReportParams = {

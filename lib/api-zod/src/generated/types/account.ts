@@ -5,6 +5,7 @@
  * iHub - Marketplace Management Hub API
  * OpenAPI spec version: 1.0.0
  */
+import type { AccountAccountType } from "./accountAccountType";
 import type { AccountPlatform } from "./accountPlatform";
 
 export interface Account {
@@ -20,6 +21,9 @@ export interface Account {
   amazonStoreName?: string | null;
   isActive: boolean;
   lastSyncAt?: Date | null;
+  /** Classifies an account as the user's own account or an explicitly consented prospect diagnostic. */
+  accountType: AccountAccountType;
+  diagnosticConsentAt: Date | null;
   /** Indica se a conta tem credenciais MP configuradas (client_id + access_token) */
   hasMpCredentials: boolean;
   /** Últimos 4 chars do Client ID (ou null se não configurado) */
