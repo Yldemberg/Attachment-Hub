@@ -2,7 +2,7 @@ import { Router } from "express";
 import { requireAuth } from "../lib/auth";
 import { requireActivePlan } from "../lib/trial";
 import { getDb } from "../lib/db";
-import { productsTable, accountsTable, skuMandateInventoryTable, inventorySkuFinancialsTable, skuInventoryMovementsTable, SKU_INVENTORY_MOVEMENT_SOURCES } from "@workspace/db/schema";
+import { productsTable, accountsTable, skuMandateInventoryTable, inventorySkuFinancialsTable, skuInventoryMovementsTable, skuInventoryMovementListingsTable, SKU_INVENTORY_MOVEMENT_SOURCES } from "@workspace/db/schema";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import {
   ml,
@@ -13,7 +13,7 @@ import {
   MlItem,
 } from "../lib/mercadolivre";
 import { patchAmazonListingQuantity } from "../lib/amazon-listings";
-import { recordSkuInventoryMovement, upsertSkuMandateQuantity } from "../lib/sku-mandate";
+import { recordSkuInventoryMovement, replaceMovementListings, upsertSkuMandateQuantity } from "../lib/sku-mandate";
 import { propagateStockBySku, withSkuStockLock } from "../lib/order-mandate-stock";
 import { getUserAccountIds } from "../lib/account-scope";
 import { loadListingStock, skuKey } from "../lib/listing-stock";
@@ -22,6 +22,7 @@ import {
   productHasFullLocalStock,
   productsMatchSellerSkuIncludingVariations,
   sellerSkusEqual,
+  patchVariationJsonQuantity,
   variationQuantityForSku,
 } from "../lib/product-sku";
 
@@ -37,6 +38,16 @@ function isIsoDateOnly(s: string | undefined): s is string {
 }
 
 const MOVEMENT_TZ = "America/Sao_Paulo";
+
+function postgresErrorCode(err: unknown): string | undefined {
+  let current: unknown = err;
+  for (let depth = 0; depth < 5 && current && typeof current === "object"; depth++) {
+    const code = (current as { code?: unknown }).code;
+    if (typeof code === "string") return code;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
 const MOVEMENT_SOURCES = new Set<string>(SKU_INVENTORY_MOVEMENT_SOURCES);
 
 type VariationJsonRow = {
@@ -451,6 +462,42 @@ router.get("/inventory/movements", ...auth, async (req, res) => {
     ]);
 
     const total = countResult[0]?.count ?? 0;
+    const movementIds = rows.map((row) => row.id);
+    let listingRows: Array<{
+      movementId: string;
+      storeName: string | null;
+      mlItemId: string | null;
+      quantity: number;
+      success: boolean;
+      reason: string | null;
+    }> = [];
+    if (movementIds.length > 0) {
+      try {
+        listingRows = await db
+          .select({
+            movementId: skuInventoryMovementListingsTable.movementId,
+            storeName: skuInventoryMovementListingsTable.storeName,
+            mlItemId: skuInventoryMovementListingsTable.mlItemId,
+            quantity: skuInventoryMovementListingsTable.quantity,
+            success: skuInventoryMovementListingsTable.success,
+            reason: skuInventoryMovementListingsTable.reason,
+          })
+          .from(skuInventoryMovementListingsTable)
+          .where(inArray(skuInventoryMovementListingsTable.movementId, movementIds));
+      } catch (err) {
+        const code = postgresErrorCode(err);
+        // #region agent log
+        fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112",{method:"POST",headers:{"Content-Type":"application/json","X-Debug-Session-Id":"755d80"},body:JSON.stringify({sessionId:"755d80",runId:"post-fix",hypothesisId:"H",location:"inventory.ts:movement-listings",message:"listing history query failed",data:{code:code??null,topLevelCode:(err as {code?:string})?.code??null},timestamp:Date.now()})}).catch(()=>{});
+        // #endregion
+        if (code !== "42P01") throw err;
+      }
+    }
+    const listingsByMovement = new Map<string, typeof listingRows>();
+    for (const listing of listingRows) {
+      const list = listingsByMovement.get(listing.movementId) ?? [];
+      list.push(listing);
+      listingsByMovement.set(listing.movementId, list);
+    }
     res.json({
       data: rows.map((row) => ({
         id: row.id,
@@ -464,11 +511,21 @@ router.get("/inventory/movements", ...auth, async (req, res) => {
         relatedOrderId: row.relatedOrderId,
         relatedProductId: row.relatedProductId,
         createdAt: row.createdAt.toISOString(),
+        listings: (listingsByMovement.get(row.id) ?? []).map((listing) => ({
+          storeName: listing.storeName,
+          mlItemId: listing.mlItemId,
+          quantity: listing.quantity,
+          success: listing.success,
+          reason: listing.reason,
+        })),
       })),
       total,
     });
   } catch (err) {
-    const code = (err as { code?: string } | undefined)?.code;
+    const code = postgresErrorCode(err);
+    // #region agent log
+    fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112",{method:"POST",headers:{"Content-Type":"application/json","X-Debug-Session-Id":"755d80"},body:JSON.stringify({sessionId:"755d80",runId:"post-fix",hypothesisId:"H",location:"inventory.ts:movements",message:"movement history query failed",data:{code:code??null,topLevelCode:(err as {code?:string})?.code??null},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
     if (code === "42P01") {
       req.log.warn(
         "sku_inventory_movements indisponível — aplique scripts/migrations/020_sku_inventory_movements.sql",
@@ -600,7 +657,7 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
     }
 
     await upsertSkuMandateQuantity(req.user!.id, sku, mandateQty);
-    await recordSkuInventoryMovement({
+    const movementId = await recordSkuInventoryMovement({
       userId: req.user!.id,
       sku,
       source: "manual",
@@ -608,6 +665,7 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
       quantityBefore: baseline,
       quantityAfter: mandateQty,
       actorUserId: req.user!.id,
+      recordEvenIfUnchanged: true,
     });
 
     const results: Array<{ productId: string; mlItemId: string; success: boolean; reason: string | null }> = [];
@@ -668,11 +726,27 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
         continue;
       }
       try {
-        await putMlItemStockForSellerSku(product.accountId, product.mlItemId, sku, mandateQty);
-        const after = await ml.get<MlItem>(product.accountId, `/items/${encodeURIComponent(product.mlItemId)}`);
+        const channel = await putMlItemStockForSellerSku(
+          product.accountId,
+          product.mlItemId,
+          sku,
+          mandateQty,
+        );
+        let quantity = mandateQty;
+        if (channel === "item") {
+          const after = await ml.get<MlItem>(
+            product.accountId,
+            `/items/${encodeURIComponent(product.mlItemId)}`,
+          );
+          quantity = after.variations?.length ? mandateQty : after.available_quantity;
+        }
         await db
           .update(productsTable)
-          .set({ availableQuantity: after.available_quantity })
+          .set({
+            availableQuantity: quantity,
+            variationsJson: patchVariationJsonQuantity(product.variationsJson, sku, mandateQty),
+            updatedAt: new Date(),
+          })
           .where(eq(productsTable.id, product.id));
         updated++;
         results.push({ productId: product.id, mlItemId: product.mlItemId, success: true, reason: null });
@@ -769,6 +843,26 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
       }
     }
 
+    if (movementId) {
+      const storeByProduct = new Map(
+        rows.map((row) => [row.product.id, accountLabel(row.nickname, row.platform)]),
+      );
+      const codeByProduct = new Map(
+        rows.map((row) => [row.product.id, row.product.mlItemId || row.product.amazonSku || null]),
+      );
+      await replaceMovementListings(
+        movementId,
+        results.map((row) => ({
+          productId: row.productId || null,
+          mlItemId: row.mlItemId.trim() || codeByProduct.get(row.productId) || null,
+          storeName: storeByProduct.get(row.productId) ?? null,
+          quantity: mandateQty,
+          success: row.success,
+          reason: row.reason,
+        })),
+      );
+    }
+
     res.json({
       sku,
       mandateQuantity: mandateQty,
@@ -846,16 +940,16 @@ router.post("/inventory/sync-sku", ...auth, async (req, res) => {
       })
     ) {
       newStock = sourceProduct.availableQuantity;
-      const { synced, skipped } = await propagateStockBySku({
+      const propagated = await propagateStockBySku({
         userId: req.user!.id,
         effectiveSku: sku,
         sourceListingStock: newStock,
       });
 
-      if (skipped === 0) {
+      if (propagated.skipped === 0) {
         await upsertSkuMandateQuantity(req.user!.id, sku, newStock);
       }
-      await recordSkuInventoryMovement({
+      const movementId = await recordSkuInventoryMovement({
         userId: req.user!.id,
         sku,
         source: "sync",
@@ -864,9 +958,11 @@ router.post("/inventory/sync-sku", ...auth, async (req, res) => {
         quantityAfter: newStock,
         actorUserId: req.user!.id,
         relatedProductId: sourceProduct.id,
+        recordEvenIfUnchanged: true,
       });
+      if (movementId) await replaceMovementListings(movementId, propagated.results);
 
-      res.json({ synced, skipped, sku, newStock });
+      res.json({ synced: propagated.synced, skipped: propagated.skipped, sku, newStock });
       return;
     }
 
@@ -883,16 +979,16 @@ router.post("/inventory/sync-sku", ...auth, async (req, res) => {
       sku,
     );
 
-    const { synced, skipped } = await propagateStockBySku({
+    const propagated = await propagateStockBySku({
       userId: req.user!.id,
       effectiveSku: sku,
       sourceListingStock: newStock,
     });
 
-    if (skipped === 0) {
+    if (propagated.skipped === 0) {
       await upsertSkuMandateQuantity(req.user!.id, sku, newStock);
     }
-    await recordSkuInventoryMovement({
+    const movementId = await recordSkuInventoryMovement({
       userId: req.user!.id,
       sku,
       source: "sync",
@@ -901,9 +997,11 @@ router.post("/inventory/sync-sku", ...auth, async (req, res) => {
       quantityAfter: newStock,
       actorUserId: req.user!.id,
       relatedProductId: sourceProduct.id,
+      recordEvenIfUnchanged: true,
     });
+    if (movementId) await replaceMovementListings(movementId, propagated.results);
 
-    res.json({ synced, skipped, sku, newStock });
+    res.json({ synced: propagated.synced, skipped: propagated.skipped, sku, newStock });
     });
   } catch (err) {
     req.log.error({ err }, "sync-sku failed");

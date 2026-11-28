@@ -171,6 +171,18 @@ async function syncProducts(accountId: string, mlUserId: string): Promise<void> 
             lastSyncedAt: values.lastSyncedAt,
           },
         });
+      // #region agent log
+      const variationQty = Array.isArray(variationsJson)
+        ? variationsJson.find(
+            (row) =>
+              typeof row.sku === "string" &&
+              row.sku.trim().toLowerCase() === (sku ?? "").trim().toLowerCase(),
+          )?.available_quantity
+        : null;
+      if (typeof variationQty === "number" && variationQty !== item.available_quantity) {
+        fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112",{method:"POST",headers:{"Content-Type":"application/json","X-Debug-Session-Id":"755d80"},body:JSON.stringify({sessionId:"755d80",runId:"pre-fix",hypothesisId:"S",location:"sync.ts:syncItems",message:"catalog sync stored root quantity different from the SKU variation",data:{mlItemId:item.id,sku,rootQuantity:item.available_quantity,variationQty,isFull},timestamp:Date.now()})}).catch(()=>{});
+      }
+      // #endregion
     }
   }
 }

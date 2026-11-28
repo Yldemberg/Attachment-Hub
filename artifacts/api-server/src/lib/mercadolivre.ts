@@ -1003,12 +1003,18 @@ export async function putMlItemStockForSellerSku(
   mlItemId: string,
   sellerSku: string,
   quantity: number,
-): Promise<void> {
+): Promise<"user_product" | "item"> {
+  const local = await putMlFullLocalStockForSellerSku(accountId, mlItemId, sellerSku, quantity);
+  if (local.status === "updated") return "user_product";
+  if (local.code === "ambiguous") {
+    throw new Error(local.reason);
+  }
+
   const item = await ml.get<MlItem>(accountId, `/items/${encodeURIComponent(mlItemId)}`);
   const hasVars = Array.isArray(item.variations) && item.variations.length > 0;
   if (!hasVars) {
     await ml.put(accountId, `/items/${encodeURIComponent(mlItemId)}`, { available_quantity: quantity });
-    return;
+    return "item";
   }
 
   const detailed = await fetchMlItemVariations(accountId, mlItemId);
@@ -1024,6 +1030,7 @@ export async function putMlItemStockForSellerSku(
     available_quantity: sellerSkusEqual(getMlVariationSku(v), sellerSku) ? quantity : v.available_quantity,
   }));
   await ml.put(accountId, `/items/${encodeURIComponent(mlItemId)}`, { variations: payloadVars });
+  return "item";
 }
 
 /** Saldo do SKU no anúncio: quantidade da variação quando há variações, senão a raiz. Nunca a soma. */

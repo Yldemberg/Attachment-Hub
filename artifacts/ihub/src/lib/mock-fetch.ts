@@ -247,6 +247,14 @@ let _mockMandateQty: Record<string, number> = {};
 /** Imposto / preço de compra demo por SKU */
 let _mockSkuFinancials: Record<string, { taxPercent: number | null; purchasePrice: number | null }> = {};
 
+type MockMovementListing = {
+  storeName: string | null;
+  mlItemId: string | null;
+  quantity: number;
+  success: boolean;
+  reason: string | null;
+};
+
 type MockInventoryMovement = {
   id: string;
   sku: string;
@@ -259,6 +267,7 @@ type MockInventoryMovement = {
   relatedOrderId: string | null;
   relatedProductId: string | null;
   createdAt: string;
+  listings: MockMovementListing[];
 };
 
 function hoursAgoIso(hours: number): string {
@@ -278,6 +287,7 @@ let _mockInventoryMovements: MockInventoryMovement[] = [
     relatedOrderId: null,
     relatedProductId: null,
     createdAt: hoursAgoIso(6),
+    listings: [],
   },
   {
     id: "mov-demo-2",
@@ -291,6 +301,22 @@ let _mockInventoryMovements: MockInventoryMovement[] = [
     relatedOrderId: "2345678901",
     relatedProductId: null,
     createdAt: hoursAgoIso(4),
+    listings: [
+      {
+        storeName: "Loja demo",
+        mlItemId: "MLB1000000001",
+        quantity: 14,
+        success: true,
+        reason: null,
+      },
+      {
+        storeName: "Outra loja",
+        mlItemId: "MLB1000000002",
+        quantity: 14,
+        success: false,
+        reason: "Mercado Livre não aceitou a quantidade neste anúncio.",
+      },
+    ],
   },
   {
     id: "mov-demo-3",
@@ -304,6 +330,7 @@ let _mockInventoryMovements: MockInventoryMovement[] = [
     relatedOrderId: null,
     relatedProductId: null,
     createdAt: hoursAgoIso(28),
+    listings: [],
   },
   {
     id: "mov-demo-4",
@@ -317,6 +344,7 @@ let _mockInventoryMovements: MockInventoryMovement[] = [
     relatedOrderId: null,
     relatedProductId: null,
     createdAt: hoursAgoIso(50),
+    listings: [],
   },
 ];
 
@@ -1102,6 +1130,13 @@ export function installMockFetch(): void {
             relatedOrderId: null,
             relatedProductId: null,
             createdAt: new Date().toISOString(),
+            listings: targets.map((product) => ({
+              storeName: "Loja demo",
+              mlItemId: product.mlItemId,
+              quantity: mandateQty,
+              success: true,
+              reason: null,
+            })),
           },
           ..._mockInventoryMovements,
         ];

@@ -1429,6 +1429,19 @@ export const ListInventoryMovementsResponse = zod.object({
       relatedOrderId: zod.string().nullish(),
       relatedProductId: zod.string().uuid().nullish(),
       createdAt: zod.coerce.date(),
+      listings: zod
+        .array(
+          zod.object({
+            storeName: zod.string().nullish(),
+            mlItemId: zod.string().nullish(),
+            quantity: zod.number(),
+            success: zod.boolean(),
+            reason: zod.string().nullish(),
+          }),
+        )
+        .describe(
+          "Anúncios que receberam esta quantidade. Vazio em movimentações anteriores a este detalhe.",
+        ),
     }),
   ),
   total: zod.number(),
@@ -1933,7 +1946,7 @@ export const ListCriticalAdsQueryParams = zod.object({
     .enum(["2_5", "6_10", "over_11"])
     .optional()
     .describe(
-      "Faixa de dias sem venda. 2_5 cobre de 2 a 5 dias, 6_10 de 6 a 10 dias e over_11 a partir de 11 dias. Sem o parâmetro, não filtra por dias.",
+      "Faixa de dias sem venda. 2_5 cobre de 2 a 5 dias, 6_10 de 6 a 10 dias e over_11 a partir de 11 dias. Sem o parâmetro, não filtra por dias.\n",
     ),
   page: zod.coerce.number().default(listCriticalAdsQueryPageDefault),
   limit: zod.coerce.number().default(listCriticalAdsQueryLimitDefault),

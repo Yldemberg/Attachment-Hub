@@ -5,7 +5,7 @@ import {
   skuMandateInventoryTable,
 } from "@workspace/db/schema";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
-import { productHasFullLocalStock } from "./product-sku";
+import { productHasFullLocalStock, variationQuantityForSku } from "./product-sku";
 
 export type StockChannel = "full" | "local";
 
@@ -18,6 +18,8 @@ export type ListingStockSource = {
   isFlex: boolean;
   logisticType: string | null;
   availableQuantity: number;
+  variationsJson?: unknown;
+  mlItemId?: string | null;
 };
 
 /** Saldo físico do SKU: Full soma inventários distintos; Local é o mandatário, uma vez. */
@@ -145,7 +147,8 @@ export async function loadListingStock(
     const key = skuKey(row.sku);
     if (!key || rowSellsFull(row)) continue;
     const list = nonFullQtyBySku.get(key) ?? [];
-    list.push(row.availableQuantity);
+    const variationQty = variationQuantityForSku(row.variationsJson, row.sku ?? "");
+    list.push(variationQty ?? row.availableQuantity);
     nonFullQtyBySku.set(key, list);
   }
 
@@ -172,7 +175,8 @@ export async function loadListingStock(
       lines.push({ channel: "full", quantity: snapFull });
     }
     if (!sellsFull) {
-      lines.push({ channel: "local", quantity: row.availableQuantity });
+      const variationQty = variationQuantityForSku(row.variationsJson, row.sku ?? "");
+      lines.push({ channel: "local", quantity: variationQty ?? row.availableQuantity });
     } else if (sellsFullLocal) {
       lines.push({ channel: "local", quantity: snapLocal ?? mandate ?? null });
     }
@@ -182,6 +186,67 @@ export async function loadListingStock(
     }
     bundle.linesByProductId.set(row.id, lines);
   }
+
+  // #region agent log
+  const divergent: Array<Record<string, unknown>> = [];
+  const bySku = new Map<string, ListingStockSource[]>();
+  for (const row of rows) {
+    const key = skuKey(row.sku);
+    if (!key) continue;
+    const list = bySku.get(key) ?? [];
+    list.push(row);
+    bySku.set(key, list);
+  }
+  for (const [key, group] of bySku) {
+    const samples = group.slice(0, 8).map((row) => {
+      const lines = bundle.linesByProductId.get(row.id) ?? [];
+      const localLine = lines.find((line) => line.channel === "local");
+      const fullLine = lines.find((line) => line.channel === "full");
+      return {
+        mlItemId: row.mlItemId ?? null,
+        isFull: rowSellsFull(row),
+        isFlex: row.isFlex,
+        logisticType: row.logisticType,
+        availableQuantity: row.availableQuantity,
+        variationQty: variationQuantityForSku(row.variationsJson, row.sku ?? ""),
+        displayedLocal: localLine?.quantity ?? null,
+        displayedFull: fullLine?.quantity ?? null,
+      };
+    });
+    const locals = samples
+      .map((sample) => sample.displayedLocal)
+      .filter((qty): qty is number => typeof qty === "number");
+    const distinct = new Set(locals);
+    if (distinct.size > 1 || key.includes("k12")) {
+      divergent.push({
+        sku: key,
+        listings: group.length,
+        mandateLocal: bundle.skuStockBySku.get(key)?.local ?? null,
+        distinctLocal: [...distinct],
+        samples,
+      });
+    }
+  }
+  if (divergent.length > 0) {
+    divergent.sort((a, b) => {
+      const score = (sku: string) => (sku.includes("k12") ? 0 : 1);
+      return score(String(a.sku)) - score(String(b.sku));
+    });
+    fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "755d80" },
+      body: JSON.stringify({
+        sessionId: "755d80",
+        runId: "pre-fix",
+        hypothesisId: "A",
+        location: "listing-stock.ts:loadListingStock",
+        message: "SKUs with different displayed Local quantities",
+        data: { divergentCount: divergent.length, skus: divergent.slice(0, 6) },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+  }
+  // #endregion
 
   return bundle;
 }

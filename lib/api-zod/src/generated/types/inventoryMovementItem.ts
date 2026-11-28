@@ -5,6 +5,7 @@
  * iHub - Marketplace Management Hub API
  * OpenAPI spec version: 1.0.0
  */
+import type { InventoryMovementListing } from "./inventoryMovementListing";
 import type { InventoryMovementOperation } from "./inventoryMovementOperation";
 import type { InventoryMovementSource } from "./inventoryMovementSource";
 
@@ -22,4 +23,6 @@ export interface InventoryMovementItem {
   relatedOrderId?: string | null;
   relatedProductId?: string | null;
   createdAt: Date;
+  /** Anúncios que receberam esta quantidade. Vazio em movimentações anteriores a este detalhe. */
+  listings: InventoryMovementListing[];
 }

@@ -326,12 +326,8 @@ async function syncAccount(
     };
     const checklist = listingQualityLines({
       videoId: item.video_id,
-      sale: item.price,
-      listPrice: item.original_price ?? item.base_price ?? null,
-      dealIds: snapshot.deal_ids,
       pictures: snapshot.pictures,
-      keepThumbnailWhenUnknown: previousKept.some((line) => line.toLowerCase() === "thumbnail sem qualidade")
-        || (previousText ?? "").toLowerCase().includes("thumbnail sem qualidade"),
+      keepThumbnailWhenUnknown: (previousText ?? "").toLowerCase().includes("thumbnail sem qualidade"),
     });
     const problemas = (joinProblemLines(
       checklist.join("\n"),

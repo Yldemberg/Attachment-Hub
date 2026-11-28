@@ -52,12 +52,28 @@ export function joinProblemLines(...parts: Array<string | null | undefined>): st
   return formatProblemText(parts.filter((part) => part != null && part !== ""));
 }
 
-/** Sem preço promocional vigente (regular ou original acima do preço de venda). */
-export function missingPromotion(sale: number | null, listPrice: number | null, regularPrice: number | null): boolean {
+/** Preço local já mostra desconto (regular ou original acima do preço de venda). */
+export function priceShowsPromotion(sale: number | null, listPrice: number | null, regularPrice: number | null): boolean {
   if (sale == null || !Number.isFinite(sale) || sale <= 0) return false;
-  if (listPrice != null && Number.isFinite(listPrice) && listPrice > sale) return false;
-  if (regularPrice != null && Number.isFinite(regularPrice) && regularPrice > sale) return false;
-  return true;
+  if (listPrice != null && Number.isFinite(listPrice) && listPrice > sale) return true;
+  if (regularPrice != null && Number.isFinite(regularPrice) && regularPrice > sale) return true;
+  return false;
+}
+
+/** Oferta que o vendedor já entrou: ativa, programada ou em sincronização. Candidato não conta. */
+const PARTICIPATING_PROMOTION_STATUSES = new Set(["started", "active", "pending", "sync_requested"]);
+
+export function hasParticipatingPromotion(statuses: Array<string | null | undefined>): boolean {
+  return statuses.some((status) => PARTICIPATING_PROMOTION_STATUSES.has((status ?? "").trim().toLowerCase()));
+}
+
+export function withoutPromotionLabel(text: string | null): string | null {
+  if (!text) return text;
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.toLowerCase() !== SEM_PROMOCAO.toLowerCase());
+  return lines.length > 0 ? lines.join("\n") : null;
 }
 
 export function moneyAmount(value: string | number | null | undefined): number | null {
@@ -83,20 +99,12 @@ export function thumbnailNeedsQuality(pictures: PictureSize[] | null | undefined
 
 export function listingQualityLines(input: {
   videoId?: string | null;
-  sale?: number | null;
-  listPrice?: number | null;
-  regularPrice?: number | null;
-  dealIds?: string[] | null;
   pictures?: PictureSize[] | null;
   /** Quando a foto não traz tamanho, preserva o rótulo que já estava no diagnóstico. */
   keepThumbnailWhenUnknown?: boolean;
 }): string[] {
   const lines: string[] = [];
   if (!input.videoId?.trim()) lines.push(SEM_CLIPS);
-  const onDeal = (input.dealIds ?? []).some((id) => id.trim().length > 0);
-  if (!onDeal && missingPromotion(input.sale ?? null, input.listPrice ?? null, input.regularPrice ?? null)) {
-    lines.push(SEM_PROMOCAO);
-  }
   const thumbnail = thumbnailNeedsQuality(input.pictures);
   if (thumbnail === true || (thumbnail === null && input.keepThumbnailWhenUnknown)) {
     lines.push(THUMBNAIL_SEM_QUALIDADE);

@@ -1,7 +1,8 @@
-import { pgTable, text, timestamp, uuid, integer, index } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, uuid, integer, boolean, index } from "drizzle-orm/pg-core";
 import { createInsertSchema, createSelectSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 import { profilesTable } from "./profiles";
+import { productsTable } from "./products";
 
 export const SKU_INVENTORY_MOVEMENT_SOURCES = ["manual", "product", "sale", "cancel", "sync"] as const;
 export type SkuInventoryMovementSource = (typeof SKU_INVENTORY_MOVEMENT_SOURCES)[number];
@@ -18,7 +19,7 @@ export type SkuInventoryMovementOperation = (typeof SKU_INVENTORY_MOVEMENT_OPERA
 
 /**
  * Livro de movimentações de estoque por SKU (append-only).
- * Uma linha por evento (não por anúncio irmão).
+ * Uma linha por evento. O resultado de cada anúncio fica em sku_inventory_movement_listings.
  */
 export const skuInventoryMovementsTable = pgTable(
   "sku_inventory_movements",
@@ -52,3 +53,33 @@ export const selectSkuInventoryMovementSchema = createSelectSchema(skuInventoryM
 
 export type InsertSkuInventoryMovement = z.infer<typeof insertSkuInventoryMovementSchema>;
 export type SkuInventoryMovement = typeof skuInventoryMovementsTable.$inferSelect;
+
+/** Um anúncio atingido pelo espelhamento da movimentação. A loja fica copiada na hora. */
+export const skuInventoryMovementListingsTable = pgTable(
+  "sku_inventory_movement_listings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    movementId: uuid("movement_id")
+      .notNull()
+      .references(() => skuInventoryMovementsTable.id, { onDelete: "cascade" }),
+    storeName: text("store_name"),
+    mlItemId: text("ml_item_id"),
+    productId: uuid("product_id").references(() => productsTable.id, { onDelete: "set null" }),
+    quantity: integer("quantity").notNull(),
+    success: boolean("success").notNull(),
+    reason: text("reason"),
+  },
+  (t) => [index("sku_inventory_movement_listings_movement_idx").on(t.movementId)],
+);
+
+export const insertSkuInventoryMovementListingSchema = createInsertSchema(
+  skuInventoryMovementListingsTable,
+).omit({
+  id: true,
+});
+export const selectSkuInventoryMovementListingSchema = createSelectSchema(
+  skuInventoryMovementListingsTable,
+);
+
+export type InsertSkuInventoryMovementListing = z.infer<typeof insertSkuInventoryMovementListingSchema>;
+export type SkuInventoryMovementListing = typeof skuInventoryMovementListingsTable.$inferSelect;

@@ -4,6 +4,7 @@ import {
   productsTable,
   skuMandateInventoryTable,
   skuInventoryMovementsTable,
+  skuInventoryMovementListingsTable,
   type SkuInventoryMovementOperation,
   type SkuInventoryMovementSource,
 } from "@workspace/db/schema";
@@ -121,12 +122,13 @@ export async function findSkuMovementForOrder(params: {
   sku: string;
   relatedOrderId: string;
   source: SkuInventoryMovementSource;
-}): Promise<{ quantityBefore: number; quantityAfter: number } | null> {
+}): Promise<{ id: string; quantityBefore: number; quantityAfter: number } | null> {
   const needle = params.sku.trim();
   if (!needle || !params.relatedOrderId) return null;
   const db = getDb();
   const [row] = await db
     .select({
+      id: skuInventoryMovementsTable.id,
       quantityBefore: skuInventoryMovementsTable.quantityBefore,
       quantityAfter: skuInventoryMovementsTable.quantityAfter,
     })
@@ -163,35 +165,84 @@ export type RecordSkuInventoryMovementParams = {
 /**
  * Grava uma linha no livro de movimentações. Delta 0 é ignorado.
  * Falha de insert não interrompe o fluxo de estoque.
+ * Devolve o id da linha, ou null quando nada foi gravado.
  */
-export async function recordSkuInventoryMovement(params: RecordSkuInventoryMovementParams): Promise<void> {
+export async function recordSkuInventoryMovement(params: RecordSkuInventoryMovementParams): Promise<string | null> {
   const sku = params.sku.trim();
-  if (!sku) return;
+  if (!sku) return null;
 
   const quantityBefore = Math.floor(params.quantityBefore);
   const quantityAfter = Math.max(0, Math.floor(params.quantityAfter));
   const quantityDelta = quantityAfter - quantityBefore;
-  if (quantityDelta === 0 && !params.recordEvenIfUnchanged) return;
+  if (quantityDelta === 0 && !params.recordEvenIfUnchanged) return null;
 
   try {
     const db = getDb();
-    await db.insert(skuInventoryMovementsTable).values({
-      userId: params.userId,
-      sku,
-      source: params.source,
-      operation: params.operation,
-      quantityBefore,
-      quantityDelta,
-      quantityAfter,
-      actorUserId: params.actorUserId ?? null,
-      relatedOrderId: params.relatedOrderId ?? null,
-      relatedProductId: params.relatedProductId ?? null,
-    });
+    const [row] = await db
+      .insert(skuInventoryMovementsTable)
+      .values({
+        userId: params.userId,
+        sku,
+        source: params.source,
+        operation: params.operation,
+        quantityBefore,
+        quantityDelta,
+        quantityAfter,
+        actorUserId: params.actorUserId ?? null,
+        relatedOrderId: params.relatedOrderId ?? null,
+        relatedProductId: params.relatedProductId ?? null,
+      })
+      .returning({ id: skuInventoryMovementsTable.id });
+    return row?.id ?? null;
   } catch (err) {
     logger.warn(
       { err, sku, source: params.source, userId: params.userId },
       "failed to record sku inventory movement",
     );
     if (params.throwOnError) throw err;
+    return null;
+  }
+}
+
+export type MovementListingRecord = {
+  productId: string | null;
+  mlItemId: string | null;
+  storeName: string | null;
+  quantity: number;
+  success: boolean;
+  reason: string | null;
+};
+
+function clipReason(reason: string | null): string | null {
+  if (!reason) return null;
+  const text = reason.trim();
+  if (!text) return null;
+  return text.length > 500 ? text.slice(0, 500) : text;
+}
+
+/** Substitui o detalhe por anúncio desta movimentação pelo resultado desta tentativa. */
+export async function replaceMovementListings(
+  movementId: string,
+  listings: MovementListingRecord[],
+): Promise<void> {
+  try {
+    const db = getDb();
+    await db
+      .delete(skuInventoryMovementListingsTable)
+      .where(eq(skuInventoryMovementListingsTable.movementId, movementId));
+    if (listings.length === 0) return;
+    await db.insert(skuInventoryMovementListingsTable).values(
+      listings.map((listing) => ({
+        movementId,
+        storeName: listing.storeName?.trim() || null,
+        mlItemId: listing.mlItemId?.trim() || null,
+        productId: listing.productId,
+        quantity: Math.max(0, Math.floor(listing.quantity)),
+        success: listing.success,
+        reason: clipReason(listing.reason),
+      })),
+    );
+  } catch (err) {
+    logger.warn({ err, movementId, count: listings.length }, "failed to record movement listings");
   }
 }

@@ -1,7 +1,7 @@
 import { Router, type Response } from "express";
 import { requireAuth } from "../lib/auth";
 import { requireActivePlan } from "../lib/trial";
-import { listCatalogCriticalAds, type CatalogCriticalAd } from "../lib/critical-ads-catalog";
+import { applyPromotionLabel, listCatalogCriticalAds, promotionStateForItems, type CatalogCriticalAd } from "../lib/critical-ads-catalog";
 import { formatProblemText } from "../lib/critical-ads-problems";
 import { syncCriticalAdsFromMercadoLivre } from "../lib/critical-ads-sync";
 import { ensureDiagnosticoSchema, getDiagnosticoDb } from "../lib/diagnostico-db";
@@ -202,6 +202,13 @@ router.get("/critical-ads", ...auth, async (req, res) => {
         group: extra.group,
         sortValue: extra.sortValue,
       });
+    }
+
+    if (req.user?.id && byItem.size > 0) {
+      const promotion = await promotionStateForItems(req.user.id, [...byItem.keys()]);
+      for (const ad of byItem.values()) {
+        ad.problemas = applyPromotionLabel(ad.problemas, promotion.get(ad.itemId));
+      }
     }
 
     const merged = [...byItem.values()]

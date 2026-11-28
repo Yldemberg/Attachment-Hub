@@ -112,6 +112,7 @@ export * from "./ihubUiMeta";
 export * from "./ihubUiSecao";
 export * from "./ihubUiSecaoStatus";
 export * from "./inventoryMovementItem";
+export * from "./inventoryMovementListing";
 export * from "./inventoryMovementListResponse";
 export * from "./inventoryMovementOperation";
 export * from "./inventoryMovementSource";

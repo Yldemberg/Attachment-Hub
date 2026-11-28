@@ -655,6 +655,14 @@ export const InventoryMovementOperation = {
   sync: "sync",
 } as const;
 
+export interface InventoryMovementListing {
+  storeName?: string | null;
+  mlItemId?: string | null;
+  quantity: number;
+  success: boolean;
+  reason?: string | null;
+}
+
 export interface InventoryMovementItem {
   id: string;
   sku: string;
@@ -669,6 +677,8 @@ export interface InventoryMovementItem {
   relatedOrderId?: string | null;
   relatedProductId?: string | null;
   createdAt: string;
+  /** Anúncios que receberam esta quantidade. Vazio em movimentações anteriores a este detalhe. */
+  listings: InventoryMovementListing[];
 }
 
 export interface InventoryMovementListResponse {
@@ -2043,8 +2053,9 @@ export type ListCriticalAdsParams = {
    */
   store?: string;
   /**
-   * Faixa de dias sem venda. 2_5 cobre de 2 a 5 dias, 6_10 de 6 a 10 dias e over_11 a partir de 11 dias. Sem o parâmetro, não filtra por dias.
-   */
+ * Faixa de dias sem venda. 2_5 cobre de 2 a 5 dias, 6_10 de 6 a 10 dias e over_11 a partir de 11 dias. Sem o parâmetro, não filtra por dias.
+
+ */
   days_without_sales?: ListCriticalAdsDaysWithoutSales;
   page?: number;
   limit?: number;

@@ -7,7 +7,16 @@ import {
   loadListingStock,
   type ListingStockLine,
 } from "./listing-stock";
-import { joinProblemLines, missingPromotion, moneyAmount, SEM_PROMOCAO } from "./critical-ads-problems";
+import {
+  hasParticipatingPromotion,
+  joinProblemLines,
+  moneyAmount,
+  priceShowsPromotion,
+  SEM_PROMOCAO,
+  withoutPromotionLabel,
+} from "./critical-ads-problems";
+import { fetchMlItemPromotions } from "./ml-promotions";
+import { logger } from "./logger";
 import { labelLogisticType } from "./sales-report-row-build";
 
 /** Mais de 2 dias sem venda: estritamente acima de 48 horas. */
@@ -50,17 +59,88 @@ function daysLabel(days: number): string {
   return days === 1 ? "1 dia" : `${days} dias`;
 }
 
-function withListingProblems(reason: string, product: {
-  price: string | null;
-  amount: string | null;
-  originalPrice: string | null;
-  regularAmount: string | null;
-}): string {
-  const sale = moneyAmount(product.amount) ?? moneyAmount(product.price);
-  const extra = missingPromotion(sale, moneyAmount(product.originalPrice), moneyAmount(product.regularAmount))
-    ? [SEM_PROMOCAO]
-    : [];
-  return joinProblemLines(reason, extra.join("\n")) ?? reason;
+const PROMO_CACHE_MS = 3 * 60 * 1000;
+const promoStateCache = new Map<string, { value: "on" | "off"; at: number }>();
+
+/**
+ * "on" = o anúncio já está em promoção ativa ou programada no Mercado Livre.
+ * "off" = a consulta confirmou que não está. Falha da API não entra no mapa.
+ */
+export async function promotionStateForItems(
+  userId: string,
+  itemIds: string[],
+): Promise<Map<string, "on" | "off">> {
+  const unique = [...new Set(itemIds.filter(Boolean))];
+  const result = new Map<string, "on" | "off">();
+  const now = Date.now();
+  const pendingIds: string[] = [];
+  for (const itemId of unique) {
+    const hit = promoStateCache.get(`${userId}:${itemId}`);
+    if (hit && now < hit.at + PROMO_CACHE_MS) result.set(itemId, hit.value);
+    else pendingIds.push(itemId);
+  }
+  if (pendingIds.length === 0) return result;
+
+  const db = getDb();
+  const accounts = await db
+    .select({ id: accountsTable.id })
+    .from(accountsTable)
+    .where(and(eq(accountsTable.userId, userId), eq(accountsTable.platform, "mercadolivre"), eq(accountsTable.isActive, true)));
+  if (accounts.length === 0) return result;
+
+  const accountIds = accounts.map((account) => account.id);
+  const rows = await db
+    .select({
+      accountId: productsTable.accountId,
+      mlItemId: productsTable.mlItemId,
+      price: productsTable.price,
+      amount: productsTable.amount,
+      originalPrice: productsTable.originalPrice,
+      regularAmount: productsTable.regularAmount,
+    })
+    .from(productsTable)
+    .where(and(inArray(productsTable.accountId, accountIds), inArray(productsTable.mlItemId, pendingIds)));
+
+  const toFetch: Array<{ accountId: string; itemId: string }> = [];
+  const seenFetch = new Set<string>();
+  for (const row of rows) {
+    if (!row.mlItemId) continue;
+    const sale = moneyAmount(row.amount) ?? moneyAmount(row.price);
+    if (priceShowsPromotion(sale, moneyAmount(row.originalPrice), moneyAmount(row.regularAmount))) {
+      result.set(row.mlItemId, "on");
+      promoStateCache.set(`${userId}:${row.mlItemId}`, { value: "on", at: now });
+      continue;
+    }
+    if (seenFetch.has(row.mlItemId)) continue;
+    seenFetch.add(row.mlItemId);
+    toFetch.push({ accountId: row.accountId, itemId: row.mlItemId });
+  }
+
+  const chunkSize = 5;
+  for (let index = 0; index < toFetch.length; index += chunkSize) {
+    const chunk = toFetch.slice(index, index + chunkSize);
+    await Promise.all(
+      chunk.map(async (pair) => {
+        try {
+          const contexts = await fetchMlItemPromotions(pair.accountId, pair.itemId);
+          const on = hasParticipatingPromotion(contexts.map((context) => context.status));
+          const value = on ? "on" : "off";
+          if (result.get(pair.itemId) !== "on") result.set(pair.itemId, value);
+          promoStateCache.set(`${userId}:${pair.itemId}`, { value: result.get(pair.itemId) ?? value, at: Date.now() });
+        } catch (err) {
+          logger.warn({ err, accountId: pair.accountId, itemId: pair.itemId }, "critical ads promotion check failed");
+        }
+      }),
+    );
+  }
+
+  return result;
+}
+
+export function applyPromotionLabel(text: string | null, state: "on" | "off" | undefined): string | null {
+  const base = withoutPromotionLabel(text);
+  if (state !== "off") return base;
+  return joinProblemLines(base, SEM_PROMOCAO);
 }
 
 function variationUnits(raw: unknown): number {
@@ -176,10 +256,6 @@ export async function listCatalogCriticalAds(userId: string): Promise<CatalogCri
       status: productsTable.status,
       availableQuantity: productsTable.availableQuantity,
       soldQuantity: productsTable.soldQuantity,
-      price: productsTable.price,
-      amount: productsTable.amount,
-      originalPrice: productsTable.originalPrice,
-      regularAmount: productsTable.regularAmount,
       logisticType: productsTable.logisticType,
       isFull: productsTable.isFull,
       isFlex: productsTable.isFlex,
@@ -247,7 +323,7 @@ export async function listCatalogCriticalAds(userId: string): Promise<CatalogCri
       const days = wholeDaysSince(anchor, now);
       byItem.set(itemId, {
         ...base,
-        problemas: withListingProblems(`Ativo sem vendas há ${daysLabel(days)}`, product),
+        problemas: `Ativo sem vendas há ${daysLabel(days)}`,
         diasSemVend: String(days),
         group: 1,
         sortValue: days,
@@ -266,7 +342,7 @@ export async function listCatalogCriticalAds(userId: string): Promise<CatalogCri
     const statusLabel = status === "paused" ? "Pausado" : "Inativo";
     byItem.set(itemId, {
       ...base,
-      problemas: withListingProblems(`${statusLabel} com estoque: ${stock.label}`, product),
+      problemas: `${statusLabel} com estoque: ${stock.label}`,
       diasSemVend: days == null ? null : String(days),
       group: 2,
       sortValue: stock.qty,

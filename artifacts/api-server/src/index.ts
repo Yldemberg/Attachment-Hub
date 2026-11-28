@@ -1,5 +1,6 @@
 import app from "./app";
 import { logger } from "./lib/logger";
+import { ensureSkuInventoryMovementTables } from "./lib/ensure-inventory-movement-tables";
 import { startFullAlertsScheduler } from "./lib/full-alerts";
 import { startFullStockSyncScheduler } from "./lib/full-stock-scheduler";
 
@@ -19,6 +20,9 @@ app.listen(port, (err) => {
   }
 
   logger.info({ port }, "Server listening");
+  void ensureSkuInventoryMovementTables().catch((err) => {
+    logger.error({ err }, "failed to ensure sku inventory movement tables");
+  });
   startFullAlertsScheduler();
   startFullStockSyncScheduler();
 });

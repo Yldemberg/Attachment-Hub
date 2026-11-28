@@ -230,6 +230,8 @@ function listingStockSource(product: {
   isFlex: boolean;
   logisticType: string | null;
   availableQuantity: number;
+  variationsJson?: unknown;
+  mlItemId?: string | null;
 }): ListingStockSource {
   return {
     id: product.id,
@@ -238,6 +240,8 @@ function listingStockSource(product: {
     isFlex: product.isFlex,
     logisticType: product.logisticType,
     availableQuantity: product.availableQuantity,
+    variationsJson: product.variationsJson,
+    mlItemId: product.mlItemId,
   };
 }
 

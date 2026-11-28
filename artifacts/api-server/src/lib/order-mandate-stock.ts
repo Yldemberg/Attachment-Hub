@@ -26,7 +26,9 @@ import {
   orderHasSaleMovement,
   lookupGovernedSkuQuantity,
   recordSkuInventoryMovement,
+  replaceMovementListings,
   upsertSkuMandateQuantity,
+  type MovementListingRecord,
   type RecordSkuInventoryMovementParams,
 } from "./sku-mandate";
 
@@ -163,8 +165,19 @@ async function logisticAllowsMandateForOrder(
 export type PropagateStockResult = {
   synced: number;
   skipped: number;
-  results: Array<{ productId: string; mlItemId: string | null; success: boolean; reason: string | null }>;
+  results: Array<MovementListingRecord>;
 };
+
+function listingStoreName(
+  nickname: string | null | undefined,
+  amazonStoreName: string | null | undefined,
+  platform: string | null | undefined,
+): string {
+  const name = nickname?.trim() || amazonStoreName?.trim();
+  if (name) return name;
+  if (platform === "amazon") return "Amazon";
+  return "Mercado Livre";
+}
 
 /**
  * Serializa leitura e escrita do mesmo SKU entre vendas, ajustes e sync.
@@ -207,7 +220,12 @@ export async function propagateStockBySku(params: {
   const db = getDb();
 
   const targets = await db
-    .select({ product: productsTable, platform: accountsTable.platform })
+    .select({
+      product: productsTable,
+      platform: accountsTable.platform,
+      nickname: accountsTable.mlNickname,
+      amazonStoreName: accountsTable.amazonStoreName,
+    })
     .from(productsTable)
     .innerJoin(accountsTable, eq(productsTable.accountId, accountsTable.id))
     .where(
@@ -249,7 +267,9 @@ export async function propagateStockBySku(params: {
   await runPool(
     siblings,
     SIBLING_UPDATE_CONCURRENCY,
-    async ({ product: target, platform }) => {
+    async ({ product: target, platform, nickname, amazonStoreName }) => {
+      const storeName = listingStoreName(nickname, amazonStoreName, platform);
+      const listingCode = target.mlItemId || target.amazonSku || null;
       if (isAmazonProductRow({ platform, amazonSku: target.amazonSku, mlItemId: target.mlItemId })) {
         const sellerSku = target.amazonSku || target.sku || effectiveSku;
         const logCtx = {
@@ -276,7 +296,14 @@ export async function propagateStockBySku(params: {
           );
           logger.info(logCtx, "Stock propagation: Amazon sibling listing aligned");
           synced++;
-          results.push({ productId: target.id, mlItemId: target.mlItemId, success: true, reason: null });
+          results.push({
+            productId: target.id,
+            mlItemId: listingCode,
+            storeName,
+            quantity: sourceListingStock,
+            success: true,
+            reason: null,
+          });
         } catch (err) {
           logger.warn(
             { err, ...logCtx },
@@ -285,7 +312,9 @@ export async function propagateStockBySku(params: {
           skipped++;
           results.push({
             productId: target.id,
-            mlItemId: target.mlItemId,
+            mlItemId: listingCode,
+            storeName,
+            quantity: sourceListingStock,
             success: false,
             reason: (err as Error).message,
           });
@@ -310,6 +339,27 @@ export async function propagateStockBySku(params: {
                 effectiveSku,
                 sourceListingStock,
               );
+              // #region agent log
+              fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "755d80" },
+                body: JSON.stringify({
+                  sessionId: "755d80",
+                  runId: "pre-fix",
+                  hypothesisId: "C",
+                  location: "order-mandate-stock.ts:propagateStockBySku",
+                  message: "full local stock write",
+                  data: {
+                    mlItemId,
+                    sku: effectiveSku,
+                    sourceListingStock,
+                    status: local.status,
+                    reason: local.status === "skipped" ? local.reason : null,
+                  },
+                  timestamp: Date.now(),
+                }),
+              }).catch(() => {});
+              // #endregion
               if (local.status !== "updated") {
                 throw new Error(local.reason);
               }
@@ -327,20 +377,55 @@ export async function propagateStockBySku(params: {
               return;
             }
 
-            await putMlItemStockForSellerSku(
+            const channel = await putMlItemStockForSellerSku(
               target.accountId,
               mlItemId,
               effectiveSku,
               sourceListingStock,
             );
-            const after = await ml.get<MlItem>(
-              target.accountId,
-              `/items/${encodeURIComponent(mlItemId)}`,
-            );
+            let persistedQuantity = sourceListingStock;
+            let itemAvailableQuantity: number | null = null;
+            let hasUserProduct = channel === "user_product";
+            let variationCount = 0;
+            if (channel === "item") {
+              const after = await ml.get<MlItem>(
+                target.accountId,
+                `/items/${encodeURIComponent(mlItemId)}`,
+              );
+              itemAvailableQuantity = after.available_quantity;
+              hasUserProduct = !!after.user_product_id;
+              variationCount = after.variations?.length ?? 0;
+              persistedQuantity =
+                variationCount > 0 ? sourceListingStock : after.available_quantity;
+            }
+            // #region agent log
+            fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "755d80" },
+              body: JSON.stringify({
+                sessionId: "755d80",
+                runId: "post-fix",
+                hypothesisId: "B",
+                location: "order-mandate-stock.ts:propagateStockBySku",
+                message: "non-full item stock write",
+                data: {
+                  mlItemId,
+                  sku: effectiveSku,
+                  sourceListingStock,
+                  channel,
+                  persistedQuantity,
+                  itemAvailableQuantity,
+                  hasUserProduct,
+                  variationCount,
+                },
+                timestamp: Date.now(),
+              }),
+            }).catch(() => {});
+            // #endregion
             await db
               .update(productsTable)
               .set({
-                availableQuantity: after.available_quantity,
+                availableQuantity: persistedQuantity,
                 variationsJson: patchVariationJsonQuantity(
                   target.variationsJson,
                   effectiveSku,
@@ -363,7 +448,14 @@ export async function propagateStockBySku(params: {
           "Stock propagation: sibling listing aligned to source listing stock",
         );
         synced++;
-        results.push({ productId: target.id, mlItemId, success: true, reason: null });
+        results.push({
+          productId: target.id,
+          mlItemId: listingCode,
+          storeName,
+          quantity: sourceListingStock,
+          success: true,
+          reason: null,
+        });
       } catch (err) {
         logger.warn(
           { err, ...logCtx },
@@ -372,7 +464,9 @@ export async function propagateStockBySku(params: {
         skipped++;
         results.push({
           productId: target.id,
-          mlItemId,
+          mlItemId: listingCode,
+          storeName,
+          quantity: sourceListingStock,
           success: false,
           reason: (err as Error).message,
         });
@@ -422,19 +516,24 @@ export async function setSkuStockEverywhere(params: {
       effectiveSku: sku,
       sourceListingStock: quantity,
     });
+    const movementId = await recordSkuInventoryMovement({
+      userId: params.userId,
+      sku,
+      source: params.source,
+      operation: params.operation,
+      quantityBefore: before,
+      quantityAfter: quantity,
+      actorUserId: params.actorUserId,
+      relatedProductId: params.relatedProductId,
+      recordEvenIfUnchanged: true,
+    });
+    if (movementId) await replaceMovementListings(movementId, result.results);
     if (result.skipped === 0 && result.synced > 0) {
       await upsertSkuMandateQuantity(params.userId, sku, quantity);
-      await recordSkuInventoryMovement({
-        userId: params.userId,
-        sku,
-        source: params.source,
-        operation: params.operation,
-        quantityBefore: before,
-        quantityAfter: quantity,
-        actorUserId: params.actorUserId,
-        relatedProductId: params.relatedProductId,
-      });
     }
+    // #region agent log
+    fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112",{method:"POST",headers:{"Content-Type":"application/json","X-Debug-Session-Id":"755d80"},body:JSON.stringify({sessionId:"755d80",runId:"pre-fix",hypothesisId:"P",location:"order-mandate-stock.ts:setSkuStockEverywhere",message:"manual or product stock push finished",data:{sku,quantity,synced:result.synced,skipped:result.skipped,mandateSaved:result.skipped===0&&result.synced>0},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
     return result;
   });
 }
@@ -471,6 +570,26 @@ export async function applyMandateStockFromWebhookOrder(sellingAccountId: string
 
   const logisticOk = await logisticAllowsMandateForOrder(sellingAccountId, order);
   if (!logisticOk) {
+    // #region agent log
+    fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "755d80" },
+      body: JSON.stringify({
+        sessionId: "755d80",
+        runId: "pre-fix",
+        hypothesisId: "D",
+        location: "order-mandate-stock.ts:applyMandateStockFromWebhookOrder",
+        message: "sale skipped by logistics",
+        data: {
+          mlOrderId: String(order.id),
+          status: order.status,
+          hasShippingId: order.shipping?.id != null,
+          itemIds: order.order_items.map((line) => line.item.id),
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
     logger.info(
       { mlOrderId: order.id, accountId: sellingAccountId },
       "Stock propagation: logistics not eligible — skip",
@@ -604,6 +723,7 @@ async function propagateSoldLineStock(params: {
 
     let target: number;
     let quantityBefore: number;
+    let movementId: string | null = prior?.id ?? null;
     if (prior) {
       target = prior.quantityAfter;
       quantityBefore = prior.quantityBefore;
@@ -648,7 +768,7 @@ async function propagateSoldLineStock(params: {
         quantityBefore = Math.max(0, live - qtyLine);
       }
 
-      await recordSkuInventoryMovement({
+      movementId = await recordSkuInventoryMovement({
         userId,
         sku: effectiveSku,
         source: movementSource,
@@ -691,12 +811,16 @@ async function propagateSoldLineStock(params: {
       "Stock propagation: pushing shared SKU quantity to every account",
     );
 
-    const { skipped, synced } = await propagateStockBySku({
+    const propagated = await propagateStockBySku({
       userId,
       effectiveSku,
       sourceListingStock: target,
     });
-    if (skipped > 0 || synced === 0) return "failed";
+    if (movementId) await replaceMovementListings(movementId, propagated.results);
+    // #region agent log
+    fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112",{method:"POST",headers:{"Content-Type":"application/json","X-Debug-Session-Id":"755d80"},body:JSON.stringify({sessionId:"755d80",runId:"pre-fix",hypothesisId:"M",location:"order-mandate-stock.ts:propagateSoldLineStock",message:"sale or cancel mirrored after mandate write",data:{sku:effectiveSku,target,synced:propagated.synced,skipped:propagated.skipped,mandateWrittenBeforeResult:true,failedListings:propagated.results.filter((row)=>!row.success).length},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
+    if (propagated.skipped > 0 || propagated.synced === 0) return "failed";
     return "synced";
   });
 }

@@ -4061,6 +4061,11 @@ components:
         createdAt:
           type: string
           format: date-time
+        listings:
+          type: array
+          description: Anúncios que receberam esta quantidade. Vazio em movimentações anteriores a este detalhe.
+          items:
+            $ref: "#/components/schemas/InventoryMovementListing"
       required:
         - id
         - sku
@@ -4070,6 +4075,25 @@ components:
         - quantityDelta
         - quantityAfter
         - createdAt
+        - listings
+
+    InventoryMovementListing:
+      type: object
+      properties:
+        storeName:
+          type: string
+          nullable: true
+        mlItemId:
+          type: string
+          nullable: true
+        quantity:
+          type: integer
+        success:
+          type: boolean
+        reason:
+          type: string
+          nullable: true
+      required: [quantity, success]
 
     InventoryMovementListResponse:
       type: object

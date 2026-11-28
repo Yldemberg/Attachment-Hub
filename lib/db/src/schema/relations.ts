@@ -2,7 +2,7 @@ import { relations } from "drizzle-orm";
 import { profilesTable } from "./profiles";
 import { accountsTable } from "./accounts";
 import { skuMandateInventoryTable } from "./sku-mandate-inventory";
-import { skuInventoryMovementsTable } from "./sku-inventory-movements";
+import { skuInventoryMovementsTable, skuInventoryMovementListingsTable } from "./sku-inventory-movements";
 import { inventorySkuFinancialsTable } from "./inventory-sku-financials";
 import { productsTable } from "./products";
 import { ordersTable } from "./orders";
@@ -37,10 +37,18 @@ export const skuMandateInventoryRelations = relations(skuMandateInventoryTable, 
   }),
 }));
 
-export const skuInventoryMovementsRelations = relations(skuInventoryMovementsTable, ({ one }) => ({
+export const skuInventoryMovementsRelations = relations(skuInventoryMovementsTable, ({ one, many }) => ({
   profile: one(profilesTable, {
     fields: [skuInventoryMovementsTable.userId],
     references: [profilesTable.id],
+  }),
+  listings: many(skuInventoryMovementListingsTable),
+}));
+
+export const skuInventoryMovementListingsRelations = relations(skuInventoryMovementListingsTable, ({ one }) => ({
+  movement: one(skuInventoryMovementsTable, {
+    fields: [skuInventoryMovementListingsTable.movementId],
+    references: [skuInventoryMovementsTable.id],
   }),
 }));
 

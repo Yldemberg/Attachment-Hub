@@ -357,6 +357,11 @@ router.post("/webhooks/mercadolivre", mlWebhookRateLimit, async (req, res) => {
         }
 
         const previousQuantity = existingProduct?.availableQuantity ?? null;
+        // #region agent log
+        if (previousQuantity !== null && previousQuantity !== item.available_quantity) {
+          fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112",{method:"POST",headers:{"Content-Type":"application/json","X-Debug-Session-Id":"755d80"},body:JSON.stringify({sessionId:"755d80",runId:"pre-fix",hypothesisId:"W",location:"webhooks.ts:items",message:"item webhook stored one listing without mirroring siblings",data:{mlItemId:item.id,sku,previousQuantity,nextQuantity:item.available_quantity,isFull,variationCount:item.variations?.length??0,mirrored:false},timestamp:Date.now()})}).catch(()=>{});
+        }
+        // #endregion
         if (previousQuantity !== null && previousQuantity !== item.available_quantity) {
           await db.insert(notificationsTable).values({
             userId: account.userId,
