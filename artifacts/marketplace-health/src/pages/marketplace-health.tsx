@@ -2,17 +2,27 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CSVLink } from "react-csv";
 import {
+  getGetAdsOverviewQueryKey,
   getGetConnectUrlQueryKey,
+  getGetDashboardSummaryQueryKey,
+  getGetFullFamiliesQueryKey,
   getGetMarketplaceHealthSummaryQueryKey,
+  getGetMlExtraCostsQueryKey,
   getListAccountsQueryKey,
+  getListCriticalAdsQueryKey,
   useConsentToMarketplaceDiagnostic,
+  useGetAdsOverview,
   useGetConnectUrl,
+  useGetDashboardSummary,
+  useGetFullFamilies,
   useGetMarketplaceHealthSummary,
+  useGetMlExtraCosts,
   useListAccounts,
+  useListCriticalAds,
   useRevokeMarketplaceDiagnostic,
   useSyncAccount,
 } from "@workspace/api-client-react";
-import type { MarketplaceHealthSummary } from "@workspace/api-client-react";
+import type { GetFullFamiliesPeriodDays, MarketplaceHealthSummary } from "@workspace/api-client-react";
 import {
   Activity,
   ArrowDownRight,
@@ -84,7 +94,23 @@ const refreshIntervals: { label: string; value: number | false }[] = [
 ];
 const brl = (value: number) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }).format(value);
+const brlExact = (value: number) =>
+  new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: 2 }).format(value);
 const integer = (value: number) => new Intl.NumberFormat("pt-BR").format(value);
+const roasLabel = (value: number) =>
+  `${value.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}x`;
+const monthLabel = (ymd: string) => {
+  const [year, month] = ymd.slice(0, 7).split("-").map(Number);
+  const label = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(new Date(year, month - 1, 1));
+  return label.charAt(0).toUpperCase() + label.slice(1);
+};
+const fullPeriodDays = (from: string, to: string): GetFullFamiliesPeriodDays => {
+  const days = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1;
+  if (days <= 7) return 7;
+  if (days <= 15) return 15;
+  if (days <= 30) return 30;
+  return 60;
+};
 const shortDate = (date: string) => {
   const [year, month, day] = date.slice(0, 10).split("-").map(Number);
   return new Date(year, month - 1, day).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }).replace(".", "");
@@ -117,16 +143,30 @@ const demoData: DemoView = {
   availability: { visits: false, conversionRate: false, listingQuality: false, snapshotHistory: true },
 };
 
-function MetricCard({ label, value, previous, format = "number", detail }: {
-  label: string; value: number; previous?: number; format?: "currency" | "number"; detail?: string;
+function formatMetric(value: number, format: "currency" | "money" | "number" | "roas") {
+  if (format === "currency") return brl(value);
+  if (format === "money") return brlExact(value);
+  if (format === "roas") return roasLabel(value);
+  return integer(value);
+}
+
+function MetricCard({ label, value, previous, format = "number", detail, deltaPct, loading }: {
+  label: string;
+  value: number;
+  previous?: number;
+  format?: "currency" | "money" | "number" | "roas";
+  detail?: string;
+  deltaPct?: number | null;
+  loading?: boolean;
 }) {
-  const delta = previous && previous !== 0 ? ((value - previous) / previous) * 100 : null;
+  const computed = previous && previous !== 0 ? ((value - previous) / previous) * 100 : null;
+  const delta = deltaPct !== undefined ? deltaPct : computed;
   return (
     <article className="metric-card">
       <div className="metric-top"><span>{label}</span><span className="metric-mark"><Activity size={15} /></span></div>
-      <div className="metric-value">{format === "currency" ? brl(value) : integer(value)}</div>
+      <div className="metric-value">{loading ? "—" : formatMetric(value, format)}</div>
       <div className="metric-foot">
-        {delta !== null ? (
+        {delta !== null && !loading ? (
           <span className={`delta ${delta >= 0 ? "positive" : "negative"}`}>
             {delta >= 0 ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}
             {Math.abs(delta).toFixed(1).replace(".", ",")}%
@@ -135,6 +175,23 @@ function MetricCard({ label, value, previous, format = "number", detail }: {
         <span>{detail ?? "no período selecionado"}</span>
       </div>
     </article>
+  );
+}
+
+function LinkedMetric({ href, label, value, detail, loading, testId }: {
+  href: string;
+  label: string;
+  value: string;
+  detail: string;
+  loading?: boolean;
+  testId: string;
+}) {
+  return (
+    <a className="metric-card metric-link" href={href} data-testid={testId}>
+      <div className="metric-top"><span>{label}</span><span className="metric-mark"><Activity size={15} /></span></div>
+      <div className="metric-value">{loading ? "—" : value}</div>
+      <div className="metric-foot"><span>{detail}</span></div>
+    </a>
   );
 }
 
@@ -210,6 +267,51 @@ export default function MarketplaceHealthPage() {
       retry: false,
     },
   });
+  const opsEnabled = !demoMode && accountType === "owner" && rangeIsValid && !accountsQuery.isLoading;
+  const selectedAccount = accounts.find((account) => account.id === accountId);
+  const paretoDays = fullPeriodDays(dateFrom, dateTo);
+  const extraCostsPeriodKey = `${dateTo.slice(0, 7)}-01`;
+  const dashboardParams = useMemo(() => ({
+    ...(accountId ? { account_id: accountId } : {}),
+  }), [accountId]);
+  const adsParams = useMemo(() => ({
+    date_from: dateFrom,
+    date_to: dateTo,
+    ...(accountId ? { account_id: accountId } : {}),
+  }), [dateFrom, dateTo, accountId]);
+  const extraCostsParams = useMemo(() => ({
+    period_key: extraCostsPeriodKey,
+    ...(accountId ? { account_id: accountId } : {}),
+  }), [extraCostsPeriodKey, accountId]);
+  const criticalParams = useMemo(() => ({
+    limit: 1,
+    ...(accountId && selectedAccount?.mlNickname ? { store: selectedAccount.mlNickname } : {}),
+  }), [accountId, selectedAccount?.mlNickname]);
+  const fullParams = useMemo(() => ({
+    account_id: accountId,
+    period_days: paretoDays,
+  }), [accountId, paretoDays]);
+  const liveQueryOptions = {
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false as const,
+    refetchInterval: (autoRefreshMs || false) as number | false,
+    retry: false as const,
+  };
+  const dashboardQuery = useGetDashboardSummary(dashboardParams, {
+    query: { ...liveQueryOptions, enabled: opsEnabled, queryKey: getGetDashboardSummaryQueryKey(dashboardParams) },
+  });
+  const adsQuery = useGetAdsOverview(adsParams, {
+    query: { ...liveQueryOptions, enabled: opsEnabled, queryKey: getGetAdsOverviewQueryKey(adsParams) },
+  });
+  const extraCostsQuery = useGetMlExtraCosts(extraCostsParams, {
+    query: { ...liveQueryOptions, enabled: opsEnabled, queryKey: getGetMlExtraCostsQueryKey(extraCostsParams) },
+  });
+  const criticalQuery = useListCriticalAds(criticalParams, {
+    query: { ...liveQueryOptions, enabled: opsEnabled, queryKey: getListCriticalAdsQueryKey(criticalParams) },
+  });
+  const fullQuery = useGetFullFamilies(fullParams, {
+    query: { ...liveQueryOptions, enabled: opsEnabled && !!accountId, queryKey: getGetFullFamiliesQueryKey(fullParams) },
+  });
   const connectQuery = useGetConnectUrl({
     query: { enabled: connectRequested, queryKey: getGetConnectUrlQueryKey(), retry: false },
   });
@@ -222,11 +324,20 @@ export default function MarketplaceHealthPage() {
   }, [connectRequested, connectQuery.data]);
 
   const view = demoMode ? demoData : summaryQuery.data;
+  const showOps = opsEnabled && !accountsQuery.isLoading;
+  const spentNoSales = adsQuery.data?.alerts.find((alert) => alert.id === "spent_no_sales");
+  const adsReady = adsQuery.data?.available === true;
+  const costsReady = extraCostsQuery.data?.available === true;
+  const paretoDetail = accountId ? `janela de ${paretoDays} dias` : "Selecione uma conta";
+  const actionBandError = dashboardQuery.isError || criticalQuery.isError || adsQuery.isError || (!!accountId && fullQuery.isError);
+  const moneyBandError = dashboardQuery.isError || adsQuery.isError || extraCostsQuery.isError;
   const marketplaceAccounts = demoMode ? [] : accounts.filter((account) => account.platform === "mercadolivre");
   const filteredAccounts = marketplaceAccounts.filter((account) => account.accountType === accountType);
   const availableForConsent = marketplaceAccounts.filter((account) => account.accountType === "owner" && account.isActive);
   const isLoading = !demoMode && (accountsQuery.isLoading || (rangeIsValid && (summaryQuery.isLoading || summaryQuery.isFetching)));
-  const refreshLoading = accountsQuery.isFetching || summaryQuery.isFetching;
+  const refreshLoading = accountsQuery.isFetching || summaryQuery.isFetching
+    || dashboardQuery.isFetching || adsQuery.isFetching || extraCostsQuery.isFetching
+    || criticalQuery.isFetching || fullQuery.isFetching;
   const lastRefreshed = summaryQuery.dataUpdatedAt
     ? new Date(summaryQuery.dataUpdatedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })
     : null;
@@ -290,7 +401,12 @@ export default function MarketplaceHealthPage() {
   });
   const refreshDashboard = async () => {
     setIsSpinning(true);
-    await Promise.all([accountsQuery.refetch(), summaryQuery.refetch()]);
+    const jobs: Promise<unknown>[] = [accountsQuery.refetch(), summaryQuery.refetch()];
+    if (opsEnabled) {
+      jobs.push(dashboardQuery.refetch(), adsQuery.refetch(), extraCostsQuery.refetch(), criticalQuery.refetch());
+      if (accountId) jobs.push(fullQuery.refetch());
+    }
+    await Promise.all(jobs);
     window.setTimeout(() => setIsSpinning(false), 600);
   };
 
@@ -457,12 +573,76 @@ export default function MarketplaceHealthPage() {
             <section className="empty-panel"><div className="empty-icon">{accountType === "owner" ? <Store size={23} /> : <Eye size={23} />}</div><h2>{accountType === "owner" ? "Conecte uma conta para começar" : "Nenhum diagnóstico ativo"}</h2><p>{accountType === "owner" ? "O painel mostra a saúde do catálogo e as vendas das contas do Mercado Livre já conectadas ao iHub." : "Para começar, selecione uma conta própria e registre o consentimento explícito para o diagnóstico."}</p>{accountType === "owner" ? <button className="button-primary" onClick={() => setConnectRequested(true)} data-testid="button-connect-empty"><Link2 size={16} />Conectar Mercado Livre</button> : <button className="button-secondary" onClick={() => setAccountType("owner")} data-testid="button-back-to-owner">Voltar para minhas contas</button>}<span className="empty-foot"><ShieldCheck size={14} />A autorização acontece no Mercado Livre. O iHub não pede sua senha.</span></section>
           ) : (
             <>
+              {showOps && (
+                <section className="kpi-band" aria-label="Ação imediata">
+                  <div className="band-heading">
+                    <div className="panel-kicker">AGORA</div>
+                    <h2>O que fazer</h2>
+                  </div>
+                  {actionBandError && <div className="filter-warning" role="alert" data-testid="status-action-band-error">Parte dos indicadores de ação não carregou. O resumo de saúde continua disponível.</div>}
+                  <div className="metric-grid">
+                    <LinkedMetric href="/orders" label="Pedidos pendentes" testId="kpi-pending-orders" loading={dashboardQuery.isLoading || dashboardQuery.isError} value={integer(dashboardQuery.data?.pendingOrders ?? 0)} detail="aguardando ação" />
+                    <LinkedMetric href="/questions" label="Perguntas sem resposta" testId="kpi-unanswered-questions" loading={dashboardQuery.isLoading || dashboardQuery.isError} value={integer(dashboardQuery.data?.unansweredQuestions ?? 0)} detail="perguntas abertas" />
+                    <LinkedMetric href="/products" label="Estoque crítico" testId="kpi-critical-stock" loading={dashboardQuery.isLoading || dashboardQuery.isError} value={integer(dashboardQuery.data?.criticalStockCount ?? 0)} detail="estoque crítico (< 5)" />
+                    <LinkedMetric href="/critical-ads" label="Anúncios críticos" testId="kpi-critical-ads" loading={criticalQuery.isLoading || criticalQuery.isError} value={integer(criticalQuery.data?.pagination.total ?? 0)} detail="diagnóstico do anúncio" />
+                    <LinkedMetric href="/anuncios-full" label="80/20 em risco" testId="kpi-pareto-risk" loading={!!accountId && (fullQuery.isLoading || fullQuery.isError)} value={accountId ? integer(fullQuery.data?.kpis.paretoAtRiskCount ?? 0) : "—"} detail={paretoDetail} />
+                    <LinkedMetric href="/anuncios-full" label="Caixa travada" testId="kpi-box-locked" loading={!!accountId && (fullQuery.isLoading || fullQuery.isError)} value={accountId ? integer(fullQuery.data?.kpis.boxLockedCount ?? 0) : "—"} detail={paretoDetail} />
+                    <LinkedMetric href="/anuncios-full" label="80/20 sem promoção" testId="kpi-pareto-no-promo" loading={!!accountId && (fullQuery.isLoading || fullQuery.isError)} value={accountId ? integer(fullQuery.data?.kpis.paretoWithoutPromotionCount ?? 0) : "—"} detail={paretoDetail} />
+                    <LinkedMetric
+                      href="/ads"
+                      label="Ads sem venda"
+                      testId="kpi-ads-no-sales"
+                      loading={adsQuery.isLoading || adsQuery.isError}
+                      value={!adsQuery.data || adsReady ? integer(spentNoSales?.quantity ?? 0) : "—"}
+                      detail={adsQuery.data && !adsReady ? (adsQuery.data.message ?? "Product Ads indisponível") : spentNoSales ? `${brlExact(spentNoSales.cost)} de custo` : "no período selecionado"}
+                    />
+                  </div>
+                </section>
+              )}
+
               <section className="metric-grid" aria-label="Resumo de vendas">
                 <MetricCard label="GMV" value={view.sales.gmv} previous={comparisonPeriod === "none" ? undefined : view.previousSales.gmv} format="currency" />
                 <MetricCard label="Pedidos" value={view.sales.orders} previous={comparisonPeriod === "none" ? undefined : view.previousSales.orders} />
                 <MetricCard label="Unidades vendidas" value={view.sales.units} previous={comparisonPeriod === "none" ? undefined : view.previousSales.units} />
                 <MetricCard label="Ticket médio" value={view.sales.averageOrderValue} previous={comparisonPeriod === "none" ? undefined : view.previousSales.averageOrderValue} format="currency" />
               </section>
+
+              {showOps && (
+                <section className="kpi-band" aria-label="Dinheiro">
+                  <div className="band-heading">
+                    <div className="panel-kicker">DINHEIRO</div>
+                    <h2>Hoje, mês e anúncios</h2>
+                  </div>
+                  {moneyBandError && <div className="filter-warning" role="alert" data-testid="status-money-band-error">Parte dos indicadores de dinheiro não carregou. O resumo de saúde continua disponível.</div>}
+                  <div className="metric-grid">
+                    <MetricCard label="Pedidos hoje" value={dashboardQuery.data?.ordersToday ?? 0} loading={dashboardQuery.isLoading || dashboardQuery.isError} detail="hoje" />
+                    <MetricCard label="Vendas hoje" value={dashboardQuery.data?.salesToday ?? 0} loading={dashboardQuery.isLoading || dashboardQuery.isError} format="money" detail="hoje" />
+                    <MetricCard label="Pedidos no mês" value={dashboardQuery.data?.ordersMonth ?? 0} loading={dashboardQuery.isLoading || dashboardQuery.isError} detail="neste mês" />
+                    <MetricCard label="Vendas no mês" value={dashboardQuery.data?.salesMonth ?? 0} loading={dashboardQuery.isLoading || dashboardQuery.isError} format="money" detail="neste mês" />
+                  </div>
+                  {adsQuery.data && !adsReady ? (
+                    <div className="filter-warning" role="status" data-testid="status-ads-unavailable">{adsQuery.data.message ?? "Conecte uma conta com Product Ads ativo para ver o desempenho."}</div>
+                  ) : (
+                    <div className="metric-grid">
+                      <MetricCard label="Impressões" value={adsQuery.data?.kpis.impressions ?? 0} loading={adsQuery.isLoading || adsQuery.isError} deltaPct={adsQuery.data?.kpiDeltas.impressions} detail="no período selecionado" />
+                      <MetricCard label="Cliques" value={adsQuery.data?.kpis.clicks ?? 0} loading={adsQuery.isLoading || adsQuery.isError} deltaPct={adsQuery.data?.kpiDeltas.clicks} detail="no período selecionado" />
+                      <MetricCard label="Gasto Ads" value={adsQuery.data?.kpis.cost ?? 0} loading={adsQuery.isLoading || adsQuery.isError} format="money" deltaPct={adsQuery.data?.kpiDeltas.cost} detail="no período selecionado" />
+                      <MetricCard label="Faturamento Ads" value={adsQuery.data?.kpis.revenue ?? 0} loading={adsQuery.isLoading || adsQuery.isError} format="money" deltaPct={adsQuery.data?.kpiDeltas.revenue} detail="no período selecionado" />
+                      <MetricCard label="CPC" value={adsQuery.data?.kpis.cpc ?? 0} loading={adsQuery.isLoading || adsQuery.isError} format="money" deltaPct={adsQuery.data?.kpiDeltas.cpc} detail="no período selecionado" />
+                      <MetricCard label="ROAS" value={adsQuery.data?.kpis.roas ?? 0} loading={adsQuery.isLoading || adsQuery.isError} format="roas" deltaPct={adsQuery.data?.kpiDeltas.roas} detail="no período selecionado" />
+                    </div>
+                  )}
+                  {extraCostsQuery.data && !costsReady ? (
+                    <div className="filter-warning" role="status" data-testid="status-extra-costs-unavailable">{extraCostsQuery.data.message ?? "Custos extras indisponíveis neste mês."}</div>
+                  ) : (
+                    <div className="metric-grid">
+                      <MetricCard label="Product Ads" value={extraCostsQuery.data?.productAds ?? 0} loading={extraCostsQuery.isLoading || extraCostsQuery.isError} format="money" detail={`mês de ${monthLabel(dateTo)}`} />
+                      <MetricCard label="Frete Full" value={extraCostsQuery.data?.fullShipping ?? 0} loading={extraCostsQuery.isLoading || extraCostsQuery.isError} format="money" detail={`mês de ${monthLabel(dateTo)}`} />
+                      <MetricCard label="Armazenagem" value={extraCostsQuery.data?.fullStorage ?? 0} loading={extraCostsQuery.isLoading || extraCostsQuery.isError} format="money" detail={`mês de ${monthLabel(dateTo)}`} />
+                    </div>
+                  )}
+                </section>
+              )}
 
               <section className="insight-grid">
                 <article className="panel sales-panel">

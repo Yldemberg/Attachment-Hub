@@ -487,7 +487,13 @@
 .select-wrap select { appearance: none; padding-right: 25px; cursor: pointer; }
 .select-wrap svg { position: absolute; right: 8px; top: 8px; color: #84908d; pointer-events: none; }
 .metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; margin-bottom: 14px; }
+.kpi-band { margin-bottom: 4px; }
+.band-heading { margin: 0 0 10px; }
+.band-heading h2 { margin: 4px 0 0; color: hsl(var(--foreground)); font: 700 16px/1.2 var(--app-font-serif); letter-spacing: -.025em; }
+.kpi-band .filter-warning { margin: 0 0 12px; }
 .metric-card { min-width: 0; padding: 17px 18px 15px; background: hsl(var(--card)); border: 1px solid hsl(var(--border)); border-radius: 8px; }
+.metric-link { display: block; color: inherit; text-decoration: none; transition: border-color 160ms ease; }
+.metric-link:hover { border-color: #9ec7bd; }
 .metric-top { display: flex; justify-content: space-between; gap: 8px; align-items: center; color: #75827f; font-size: 11px; font-weight: 500; }
 .metric-mark { width: 26px; height: 26px; display: grid; place-items: center; color: #397c70; border-radius: 7px; background: #eaf3ef; }
 .metric-value { overflow: hidden; margin-top: 9px; color: hsl(var(--foreground)); font: 700 clamp(21px, 2.1vw, 28px)/1.1 var(--app-font-serif); letter-spacing: -.04em; white-space: nowrap; text-overflow: ellipsis; }
@@ -683,6 +689,7 @@ button:focus-visible,select:focus-visible,input:focus-visible { outline: 2px sol
 .dark .chart-export { color: #b8d2c9; background: #293d39; }
 .dark .chart-export:hover { color: #e2f0e9; background: #354c46; }
 .dark .period-chip.active { color: #b3ddd0; background: #263d39; border-color: #35554d; }
+.dark .metric-link:hover { border-color: #4d756c; }
 
 @media print {
   @page { margin: 0; }
