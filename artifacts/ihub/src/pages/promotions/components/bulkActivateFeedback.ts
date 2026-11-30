@@ -144,6 +144,13 @@ export function translateMlPromotionMessage(message: string): string {
     return trimmed;
   }
 
+  if (
+    trimmed.includes("MINIMUM_DISCOUNT_PERCENT") ||
+    /more than 5 Percent of Initial Price/i.test(trimmed)
+  ) {
+    return "O Mercado Livre exige desconto maior que 5% sobre o preço inicial. Este anúncio está com desconto menor que isso.";
+  }
+
   const stockGreaterLess = trimmed.match(
     /Stock must be greater than (\d+) and less than (\d+)/i,
   );

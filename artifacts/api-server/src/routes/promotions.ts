@@ -668,7 +668,12 @@ router.post("/promotions/:promotionId/items/:itemId", ...auth, async (req, res) 
     });
     res.json(result);
   } catch (err) {
-    res.status(400).json({ error: mapMlPromotionError(err) });
+    const raw = err instanceof Error ? err.message.slice(0, 300) : String(err).slice(0, 300);
+    const mapped = mapMlPromotionError(err);
+    // #region agent log
+    fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112", { method: "POST", headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "949142" }, body: JSON.stringify({ sessionId: "949142", hypothesisId: "C", location: "routes/promotions.ts:activate", message: "activate item failed", data: { itemId: paramString(req.params.itemId), promotionType: (req.body as { promotionType?: string })?.promotionType ?? null, requestedDealPrice: (req.body as { dealPrice?: number })?.dealPrice ?? null, mapped: mapped.slice(0, 300), raw }, timestamp: Date.now() }) }).catch(() => {});
+    // #endregion
+    res.status(400).json({ error: mapped });
   }
 });
 

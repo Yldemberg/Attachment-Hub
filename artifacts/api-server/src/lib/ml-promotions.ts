@@ -626,6 +626,20 @@ async function loadItemStockContext(
   let originalPrice: number | null = null;
   let offerId: string | undefined;
 
+  let lookupError: string | null = null;
+  let listCount = 0;
+  let fromListFound = false;
+  let fromListStatus: string | null = null;
+  let fromListPrice: number | null = null;
+  let fromListSuggested: number | null = null;
+  let ctxStatus: string | null = null;
+  let ctxType: string | null = null;
+  let ctxIdMatch = false;
+  let ctxPrice: number | null = null;
+  let ctxSuggested: number | null = null;
+  let mergedStatus: string | null = null;
+  let contextStatuses: Array<{ type: string | null; status: string | null; idMatch: boolean; price: number | null }> = [];
+
   try {
     const [items, contexts] = await Promise.all([
       listPromotionItems(accountId, promotionId, promotionType, {
@@ -634,8 +648,24 @@ async function loadItemStockContext(
       }),
       fetchMlItemPromotions(accountId, itemId),
     ]);
+    listCount = items.length;
     const fromList = items.find((x) => x.id === itemId);
+    fromListFound = Boolean(fromList);
+    fromListStatus = fromList?.status ?? null;
+    fromListPrice = fromList?.price ?? null;
+    fromListSuggested = fromList?.suggested_discounted_price ?? null;
+    contextStatuses = contexts.slice(0, 8).map((c) => ({
+      type: c.type ?? null,
+      status: c.status ?? null,
+      idMatch: c.id === promotionId,
+      price: c.price ?? null,
+    }));
     const ctx = findPromotionItemContext(contexts, promotionId, promotionType);
+    ctxStatus = ctx?.status ?? null;
+    ctxType = ctx?.type ?? null;
+    ctxIdMatch = ctx?.id === promotionId;
+    ctxPrice = ctx?.price ?? null;
+    ctxSuggested = ctx?.suggested_discounted_price ?? null;
     const merged = fromList
       ? mergePromotionItemWithContext(fromList, ctx)
       : ctx
@@ -664,10 +694,16 @@ async function loadItemStockContext(
       maxDiscountedPrice = merged.max_discounted_price ?? null;
       originalPrice = merged.original_price ?? null;
       offerId = resolveOfferIdFromMlItem(merged);
+      mergedStatus = merged.status ?? null;
     }
-  } catch {
+  } catch (err) {
+    lookupError = err instanceof Error ? err.message.slice(0, 300) : String(err).slice(0, 300);
     // enriquecimento opcional
   }
+
+  // #region agent log
+  fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112", { method: "POST", headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "949142" }, body: JSON.stringify({ sessionId: "949142", hypothesisId: "A-D", location: "ml-promotions.ts:loadItemStockContext", message: "fresh price lookup", data: { itemId, promotionType, listCount, fromListFound, fromListStatus, fromListPrice, fromListSuggested, ctxStatus, ctxType, ctxIdMatch, ctxPrice, ctxSuggested, mergedStatus, suggestedPrice, minDiscountedPrice, maxDiscountedPrice, originalPrice, lookupError, contextStatuses }, timestamp: Date.now() }) }).catch(() => {});
+  // #endregion
 
   let availableQuantity: number | null = null;
   if (!options?.skipAvailableQuantity) {
@@ -1213,6 +1249,12 @@ export function mapMlPromotionError(err: unknown): string {
   }
   if (msg.includes("Preço promocional credível não disponível")) {
     return msg.replace(/^ML API \d+: /, "");
+  }
+  if (
+    msg.includes("MINIMUM_DISCOUNT_PERCENT") ||
+    /more than 5 Percent of Initial Price/i.test(msg)
+  ) {
+    return "O Mercado Livre exige desconto maior que 5% sobre o preço inicial. Este anúncio está com desconto menor que isso.";
   }
   if (msg.includes("403")) {
     return "Acesso negado. Verifique reputação verde e permissões da conta.";
@@ -2408,6 +2450,9 @@ export async function activatePromotionItem(
   }
 
   if (needsPrice && (dealPrice == null || !(dealPrice > 0))) {
+    // #region agent log
+    fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112", { method: "POST", headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "949142" }, body: JSON.stringify({ sessionId: "949142", hypothesisId: "E", location: "ml-promotions.ts:activatePromotionItem", message: "deal price missing before ML post", data: { itemId, promotionType: body.promotionType, requestedDealPrice: body.dealPrice ?? null, resolvedDealPrice: dealPrice ?? null, offerIdPresent: Boolean(offerId), stock: stock ?? null }, timestamp: Date.now() }) }).catch(() => {});
+    // #endregion
     throw new Error(
       "Preço promocional credível não disponível neste anúncio. Atualize a lista e tente novamente.",
     );
