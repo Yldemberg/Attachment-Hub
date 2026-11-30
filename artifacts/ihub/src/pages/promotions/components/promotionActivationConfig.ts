@@ -161,15 +161,27 @@ export function resolveSuggestedDealPrice(
   item: PromotionItemFields & { discountPercent?: number | null },
   promotionType?: string,
 ): number | null {
-  // Oferta relâmpago: docs ML — com status candidate, `price` é o preço sugerido.
+  // Oferta relâmpago: preço a até 5% do original é o teto, não a sugestão.
   if (promotionType === "LIGHTNING") {
-    if (item.status === "candidate" && item.price != null && item.price > 0) {
-      return item.price;
+    const original = item.originalPrice ?? null;
+    const min = item.minDiscountedPrice ?? null;
+    const max = item.maxDiscountedPrice ?? null;
+    const fits = (price: number | null | undefined): price is number => {
+      if (price == null || !(price > 0)) return false;
+      if (original != null && original > 0) {
+        if (price >= original - 0.009) return false;
+        if (!(((original - price) / original) * 100 > 5)) return false;
+      }
+      if (min != null && price < min - 0.02) return false;
+      if (max != null && price > max + 0.02) return false;
+      return true;
+    };
+    if (fits(item.price)) return item.price;
+    if (fits(item.suggestedDiscountedPrice)) return item.suggestedDiscountedPrice;
+    if (original != null && item.discountPercentage != null && item.discountPercentage > 5) {
+      const derived = calcFinalFromDiscount(original, item.discountPercentage);
+      if (fits(derived)) return derived;
     }
-    if (item.suggestedDiscountedPrice != null && item.suggestedDiscountedPrice > 0) {
-      return item.suggestedDiscountedPrice;
-    }
-    if (item.price != null && item.price > 0) return item.price;
     return null;
   }
 

@@ -4,6 +4,7 @@ import { getDb } from "./db";
 import { productsTable, inventorySkuFinancialsTable, accountsTable } from "@workspace/db/schema";
 import { eq, and, inArray, or, sql, isNotNull, ilike } from "drizzle-orm";
 import { loadListingStock, sellableQuantity } from "./listing-stock";
+import { pickLightningSuggestedPrice } from "./promotion-suggested-price";
 
 const ME2_LOGISTIC_TYPES = new Set([
   "fulfillment",
@@ -370,16 +371,10 @@ export function resolveMlSuggestedPrice(
     );
   }
 
-  // Oferta relâmpago: usar `price` do candidato (não aplicar heurísticas de DEAL).
+  // Oferta relâmpago: `price` do candidato é a sugestão, exceto quando veio o teto
+  // (desconto de 5% ou menos). Nesse caso vale suggested / percentual, nunca o teto.
   if (promotionType === "LIGHTNING") {
-    if (item.status === "candidate" && item.price != null && item.price > 0) {
-      return item.price;
-    }
-    if (item.suggested_discounted_price != null && item.suggested_discounted_price > 0) {
-      return item.suggested_discounted_price;
-    }
-    if (item.price != null && item.price > 0) return item.price;
-    return null;
+    return pickLightningSuggestedPrice(item);
   }
 
   if (item.suggested_discounted_price != null && item.suggested_discounted_price > 0) {
@@ -660,7 +655,9 @@ async function loadItemStockContext(
       idMatch: c.id === promotionId,
       price: c.price ?? null,
     }));
-    const ctx = findPromotionItemContext(contexts, promotionId, promotionType);
+    const ctx = findPromotionItemContext(contexts, promotionId, promotionType, {
+      preferStatus: fromList?.status ?? "candidate",
+    });
     ctxStatus = ctx?.status ?? null;
     ctxType = ctx?.type ?? null;
     ctxIdMatch = ctx?.id === promotionId;
@@ -678,6 +675,9 @@ async function loadItemStockContext(
               suggested_discounted_price: ctx.suggested_discounted_price,
               min_discounted_price: ctx.min_discounted_price,
               max_discounted_price: ctx.max_discounted_price,
+              seller_percentage: ctx.seller_percentage,
+              meli_percentage: ctx.meli_percentage,
+              total_price_for_boosted_offer: ctx.total_price_for_boosted_offer,
               offer_id: ctx.ref_id ?? null,
               stock: ctx.stock,
             },
@@ -1009,12 +1009,18 @@ export function findPromotionItemContext(
   contexts: MlItemPromotionContext[],
   promotionId: string,
   promotionType: string,
+  options?: { preferStatus?: string | null },
 ): MlItemPromotionContext | undefined {
   const sameType = contexts.filter((c) => c.type === promotionType);
   if (sameType.length === 0) return undefined;
   const sameId = sameType.filter((c) => c.id === promotionId);
   const blankId = sameType.filter((c) => c.id == null || c.id === "");
   const pool = sameId.length > 0 ? sameId : blankId.length > 0 ? blankId : sameType;
+  const prefer = options?.preferStatus;
+  if (prefer) {
+    const match = pool.find((c) => c.status === prefer);
+    if (match) return match;
+  }
   return (
     pool.find((c) => c.status === "started") ??
     pool.find((c) => c.status === "pending" || c.status === "sync_requested") ??
@@ -1603,6 +1609,17 @@ export async function aggregateInboxForAccount(
             if (!hasPositiveAvailableQuantity(item.availableQuantity)) continue;
             const suggested = resolveMlSuggestedPrice(item, promo.type);
             const original = item.original_price;
+            if (
+              promo.type === "LIGHTNING" &&
+              original != null &&
+              item.price != null &&
+              item.price > 0 &&
+              suggested !== item.price
+            ) {
+              // #region agent log
+              fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112", { method: "POST", headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "949142" }, body: JSON.stringify({ sessionId: "949142", hypothesisId: "G", location: "ml-promotions.ts:aggregateInbox", message: "lightning price was not the raw price field", data: { itemId: item.id, original, rawPrice: item.price, suggested, suggestedField: item.suggested_discounted_price ?? null, maxDiscounted: item.max_discounted_price ?? null, minDiscounted: item.min_discounted_price ?? null, sellerPercentage: item.seller_percentage ?? null, discountPercentage: item.discount_percentage ?? null }, timestamp: Date.now() }) }).catch(() => {});
+              // #endregion
+            }
             const stockBounds = parsePromotionStockBounds(item.stock);
             inbox.push({
               itemId: item.id,
@@ -1981,14 +1998,19 @@ export async function enrichInboxEntriesWithItemContext(
         if (needsNet || needsSubsidy || !next.offerId) {
           try {
             const contexts = await fetchMlItemPromotions(entry.accountId, entry.itemId);
-            const ctx = findPromotionItemContext(contexts, entry.promotionId, entry.promotionType);
+            const ctx = findPromotionItemContext(contexts, entry.promotionId, entry.promotionType, {
+              preferStatus: entry.itemStatus,
+            });
             if (ctx) {
               const merged = mergePromotionItemWithContext(
                 {
                   id: entry.itemId,
                   status: entry.itemStatus,
                   original_price: entry.originalPrice,
+                  price: entry.suggestedDiscountedPrice,
                   suggested_discounted_price: entry.suggestedDiscountedPrice,
+                  min_discounted_price: entry.minDiscountedPrice,
+                  max_discounted_price: entry.maxDiscountedPrice,
                   offer_id: entry.offerId,
                   net_proceeds: entry.netProceeds
                     ? { amount: entry.netProceeds.amount, currency: entry.netProceeds.currency }
@@ -1996,17 +2018,25 @@ export async function enrichInboxEntriesWithItemContext(
                 },
                 ctx,
               );
+              const suggested =
+                resolveMlSuggestedPrice(merged, entry.promotionType) ??
+                next.suggestedDiscountedPrice;
+              const contextPrice = ctx.price ?? null;
+              const netMatchesDeal =
+                suggested != null &&
+                contextPrice != null &&
+                Math.abs(suggested - contextPrice) < 0.02;
+              const contextNet = netMatchesDeal ? normalizeNetProceeds(merged.net_proceeds) : null;
 
               next = {
                 ...next,
-                netProceeds: normalizeNetProceeds(merged.net_proceeds) ?? next.netProceeds ?? null,
+                netProceeds: contextNet ?? (suggested === entry.suggestedDiscountedPrice ? next.netProceeds : null),
                 feeSubsidyAmount:
                   resolveFeeSubsidyAmount(merged) ?? next.feeSubsidyAmount ?? null,
                 offerId: resolveOfferIdFromMlItem(merged) ?? next.offerId ?? null,
                 originalPrice: merged.original_price ?? next.originalPrice,
-                suggestedDiscountedPrice:
-                  resolveMlSuggestedPrice(merged, entry.promotionType) ??
-                  next.suggestedDiscountedPrice,
+                suggestedDiscountedPrice: suggested,
+                discountPercent: calcDiscountPercent(merged.original_price ?? next.originalPrice, suggested),
               };
             }
           } catch {
@@ -2080,7 +2110,9 @@ export async function enrichPromotionItemsWithItemContext(
         if (!(net && subsidy != null && subsidy > 0 && resolveOfferIdFromMlItem(next))) {
           try {
             const contexts = await fetchMlItemPromotions(accountId, item.id);
-            const ctx = findPromotionItemContext(contexts, promotionId, promotionType);
+            const ctx = findPromotionItemContext(contexts, promotionId, promotionType, {
+              preferStatus: item.status,
+            });
             if (ctx) {
               next = { ...next, ...mergePromotionItemWithContext(next, ctx) };
             }
@@ -2385,6 +2417,7 @@ export async function activatePromotionItem(
     "PRICE_MATCHING",
     "PRE_NEGOTIATED",
     "SELLER_COUPON_CAMPAIGN",
+    "UNHEALTHY_STOCK",
   ]);
   const needsPrice = !noPriceTypes.has(body.promotionType);
   const needsStockResolution =
