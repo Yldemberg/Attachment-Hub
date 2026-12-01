@@ -66,18 +66,60 @@ export function pickLightningSuggestedPrice(item: SuggestedPriceSource): number 
   if (proposal(item.deal_price)) return round(item.deal_price);
   if (proposal(item.total_price_for_boosted_offer)) return round(item.total_price_for_boosted_offer);
 
-  if (original != null) {
-    const seller = item.seller_percentage ?? 0;
-    const meli = item.meli_percentage ?? 0;
-    const percents = [item.discount_percentage, item.seller_percentage];
-    if (seller > 0 && meli > 0) percents.push(seller + meli);
-    if (!(seller > 0) && meli > 0) percents.push(meli);
-    for (const percent of percents) {
-      if (percent == null) continue;
-      const derived = priceFromDiscountPercent(original, percent);
-      if (proposal(derived)) return derived;
-    }
-  }
+  return pickPercentDerivedPrice(item);
+}
 
+/**
+ * Preço da campanha com percentual (SMART / co-fondeada) quando `price` vem 0.
+ * Usa o percentual do vendedor e, se os dois existirem, também a soma com o do ML.
+ */
+export function pickPercentDerivedPrice(item: SuggestedPriceSource): number | null {
+  const original = item.original_price ?? null;
+  if (original == null) return null;
+  const min = item.min_discounted_price ?? null;
+  const max = item.max_discounted_price ?? null;
+  const proposal = (price: number | null | undefined): price is number =>
+    price != null && fitsDealBounds(price, original, min, max) && !isDiscountCeiling(price, max);
+
+  const seller = item.seller_percentage ?? 0;
+  const meli = item.meli_percentage ?? 0;
+  const percents = [item.discount_percentage, item.seller_percentage];
+  if (seller > 0 && meli > 0) percents.push(seller + meli);
+  if (!(seller > 0) && meli > 0) percents.push(meli);
+  for (const percent of percents) {
+    if (percent == null || !(percent > 0)) continue;
+    const derived = priceFromDiscountPercent(original, percent);
+    if (proposal(derived)) return derived;
+  }
   return null;
+}
+
+/**
+ * Preço do candidato que não é relâmpago.
+ * DEAL usa `suggested_discounted_price` ou `price`. SMART deixa `price` em 0 e o desconto no percentual.
+ */
+export function pickNonLightningCandidatePrice(item: SuggestedPriceSource): number | null {
+  if (item.suggested_discounted_price != null && item.suggested_discounted_price > 0) {
+    return item.suggested_discounted_price;
+  }
+  if (item.status === "candidate" && item.price != null && item.price > 0) {
+    const minDiscounted = item.min_discounted_price;
+    const maxDiscounted = item.max_discounted_price;
+    if (
+      minDiscounted != null &&
+      maxDiscounted != null &&
+      item.price >= minDiscounted &&
+      item.price <= maxDiscounted
+    ) {
+      return item.price;
+    }
+    const original = item.original_price;
+    const isCeilingPrice =
+      maxDiscounted != null && Math.abs(item.price - maxDiscounted) < 0.02;
+    const isNearOriginal = original != null && item.price >= original * 0.85;
+    if (!isCeilingPrice && !isNearOriginal) return item.price;
+  } else if (item.status !== "candidate" && item.price != null && item.price > 0) {
+    return item.price;
+  }
+  return pickPercentDerivedPrice(item);
 }

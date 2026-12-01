@@ -4,7 +4,12 @@ import { getDb } from "./db";
 import { productsTable, inventorySkuFinancialsTable, accountsTable } from "@workspace/db/schema";
 import { eq, and, inArray, or, sql, isNotNull, ilike } from "drizzle-orm";
 import { loadListingStock, sellableQuantity } from "./listing-stock";
-import { isDiscountCeiling, pickLightningSuggestedPrice } from "./promotion-suggested-price";
+import { collectPromotionItemPages } from "./promotion-item-pages";
+import {
+  isDiscountCeiling,
+  pickLightningSuggestedPrice,
+  pickNonLightningCandidatePrice,
+} from "./promotion-suggested-price";
 
 const ME2_LOGISTIC_TYPES = new Set([
   "fulfillment",
@@ -361,6 +366,9 @@ export function resolveMlSuggestedPrice(
     | "max_discounted_price"
     | "min_discounted_price"
     | "original_price"
+    | "discount_percentage"
+    | "seller_percentage"
+    | "meli_percentage"
   >,
   promotionType?: string,
 ): number | null {
@@ -378,34 +386,7 @@ export function resolveMlSuggestedPrice(
     return pickLightningSuggestedPrice(item);
   }
 
-  if (item.suggested_discounted_price != null && item.suggested_discounted_price > 0) {
-    return item.suggested_discounted_price;
-  }
-  if (item.status === "candidate" && item.price != null && item.price > 0) {
-    const minDiscounted = item.min_discounted_price;
-    const maxDiscounted = item.max_discounted_price;
-    // Se o preço está dentro da faixa credível do ML, aceitar (ex.: LIGHTNING sem type explícito).
-    if (
-      minDiscounted != null &&
-      maxDiscounted != null &&
-      item.price >= minDiscounted &&
-      item.price <= maxDiscounted
-    ) {
-      return item.price;
-    }
-    const original = item.original_price;
-    const isCeilingPrice =
-      maxDiscounted != null && Math.abs(item.price - maxDiscounted) < 0.02;
-    const isNearOriginal = original != null && item.price >= original * 0.85;
-    if (!isCeilingPrice && !isNearOriginal) {
-      return item.price;
-    }
-    return null;
-  }
-  if (item.status !== "candidate" && item.price != null && item.price > 0) {
-    return item.price;
-  }
-  return null;
+  return pickNonLightningCandidatePrice(item);
 }
 
 const PRICE_DISCOUNT_BLOCKING_STATUSES = new Set(["started", "pending", "sync_requested"]);
@@ -1449,9 +1430,7 @@ export async function listAllPromotionItems(
     if (cached && Date.now() < cached.expiresAt) return cached.data;
   }
 
-  const all: MlPromotionItem[] = [];
-  const seenItems = new Set<string>();
-  const seenCursors = new Set<string>();
+  const pages: Array<{ results: MlPromotionItem[]; searchAfter: string | null }> = [];
   let searchAfter: string | null = null;
 
   for (let page = 0; page < ML_PROMOTION_ITEMS_MAX_PAGES; page++) {
@@ -1461,19 +1440,20 @@ export async function listAllPromotionItems(
       searchAfter,
       bypassCache: true,
     });
-    let added = 0;
-    for (const item of batch.results) {
-      if (!item.id || seenItems.has(item.id)) continue;
-      seenItems.add(item.id);
-      all.push(item);
-      added++;
-    }
-    if (!batch.searchAfter || seenCursors.has(batch.searchAfter) || batch.results.length === 0 || added === 0) {
+    pages.push({ results: batch.results, searchAfter: batch.searchAfter });
+    const added =
+      collectPromotionItemPages(pages).length -
+      collectPromotionItemPages(pages.slice(0, -1)).length;
+    if (!batch.searchAfter || batch.results.length === 0 || added === 0) {
       break;
     }
-    seenCursors.add(batch.searchAfter);
+    if (pages.slice(0, -1).some((previous) => previous.searchAfter === batch.searchAfter)) {
+      break;
+    }
     searchAfter = batch.searchAfter;
   }
+
+  const all = collectPromotionItemPages(pages);
 
   promotionItemsCache.set(cacheKey, { data: all, expiresAt: Date.now() + CACHE_TTL_MS });
   return all;
@@ -1614,7 +1594,7 @@ export async function aggregateInboxForAccount(
         if (!isPromotionCurrentlyOpen(promo)) return;
 
         try {
-          const items = await listPromotionItems(accountId, promo.id, promo.type, {
+          const items = await listAllPromotionItems(accountId, promo.id, promo.type, {
             status: "candidate",
             bypassCache: options?.bypassCache,
           });

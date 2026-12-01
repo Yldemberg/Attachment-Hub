@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pickLightningSuggestedPrice } from "./promotion-suggested-price.ts";
+import { pickLightningSuggestedPrice, pickPercentDerivedPrice } from "./promotion-suggested-price.ts";
 
 test("keeps the documented suggested price when it already discounts more than 5%", () => {
   assert.equal(
@@ -83,5 +83,16 @@ test("does not present a 15% ceiling as the lightning deal", () => {
       max_discounted_price: 75.65,
     }),
     null,
+  );
+});
+
+test("derives the 15% fee-reduction price when the candidate price is zero", () => {
+  assert.equal(
+    pickPercentDerivedPrice({
+      price: 0,
+      original_price: 59.9,
+      seller_percentage: 15,
+    }),
+    50.92,
   );
 });
