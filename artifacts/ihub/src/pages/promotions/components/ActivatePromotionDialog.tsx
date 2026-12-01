@@ -185,6 +185,8 @@ export function ActivatePromotionDialog({
 
   if (!item) return null;
 
+  const suggestedDeal = resolveSuggestedDealPrice(merged, promotionType);
+
   const discountAmount =
     original != null && discountPercent.trim()
       ? calcDiscountAmount(original, parseFloat(discountPercent.replace(",", ".")) || 0)
@@ -470,20 +472,19 @@ export function ActivatePromotionDialog({
                   </p>
                 )}
 
-                {config.hasPriceSuggestion && resolveSuggestedDealPrice(merged) != null && (
+                {config.hasPriceSuggestion && suggestedDeal != null && (
                   <button
                     type="button"
                     className="text-xs text-primary hover:underline"
                     onClick={() => {
-                      const s = resolveSuggestedDealPrice(merged)!;
-                      setFinalPrice(formatPriceInput(s));
-                      const pct = resolveSuggestedDiscountPercent(merged, s);
+                      setFinalPrice(formatPriceInput(suggestedDeal));
+                      const pct = resolveSuggestedDiscountPercent(merged, suggestedDeal);
                       if (pct != null) setDiscountPercent(String(pct));
                       setLastEdited("percent");
                     }}
                   >
                     Usar preço sugerido:{" "}
-                    {formatCurrency(resolveSuggestedDealPrice(merged) ?? 0)}
+                    {formatCurrency(suggestedDeal)}
                   </button>
                 )}
 
@@ -498,10 +499,7 @@ export function ActivatePromotionDialog({
                         feeSubsidyAmount={merged.feeSubsidyAmount}
                         taxPercent={merged.taxPercent}
                         purchasePrice={merged.purchasePrice}
-                        promoPrice={
-                          resolveSuggestedDealPrice(merged) ??
-                          merged.suggestedDiscountedPrice
-                        }
+                        promoPrice={suggestedDeal ?? merged.suggestedDiscountedPrice}
                         prominent
                       />
                     </div>

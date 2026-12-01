@@ -4,7 +4,7 @@ import { getDb } from "./db";
 import { productsTable, inventorySkuFinancialsTable, accountsTable } from "@workspace/db/schema";
 import { eq, and, inArray, or, sql, isNotNull, ilike } from "drizzle-orm";
 import { loadListingStock, sellableQuantity } from "./listing-stock";
-import { pickLightningSuggestedPrice } from "./promotion-suggested-price";
+import { isDiscountCeiling, pickLightningSuggestedPrice } from "./promotion-suggested-price";
 
 const ME2_LOGISTIC_TYPES = new Set([
   "fulfillment",
@@ -212,6 +212,7 @@ export type MlItemPromotionContext = {
   ref_id?: string | null;
   meli_percentage?: number | null;
   seller_percentage?: number | null;
+  discount_percentage?: number | null;
   boosted_offer?: boolean | null;
   discount_meli_boosted_percentage?: number | null;
   discount_meli_boost_amount?: number | null;
@@ -467,6 +468,38 @@ export async function fetchMlItemPromotions(
   return [];
 }
 
+function positivePrice(value: number | null | undefined): number | null {
+  return value != null && value > 0 ? value : null;
+}
+
+/**
+ * Para candidato, o teto não esconde a proposta.
+ * O primeiro argumento ganha quando é um preço real; senão vale o segundo, se for real.
+ */
+function preferCandidatePrice(
+  primary: number | null | undefined,
+  fallback: number | null | undefined,
+  maxDiscounted: number | null | undefined,
+): number | null | undefined {
+  const primaryPrice = positivePrice(primary);
+  const fallbackPrice = positivePrice(fallback);
+  if (primaryPrice != null && !isDiscountCeiling(primaryPrice, maxDiscounted)) return primaryPrice;
+  if (fallbackPrice != null && !isDiscountCeiling(fallbackPrice, maxDiscounted)) return fallbackPrice;
+  return undefined;
+}
+
+/** "Você recebe" só entra quando o ML calculou esse líquido no mesmo preço da proposta. */
+function netProceedsForDeal(
+  net: MlPromotionItem["net_proceeds"],
+  netPrice: number | null | undefined,
+  dealPrice: number | null,
+): { amount: number; currency: string | null } | null {
+  const normalized = normalizeNetProceeds(net);
+  if (normalized == null || dealPrice == null || netPrice == null) return null;
+  if (Math.abs(netPrice - dealPrice) >= 0.02) return null;
+  return normalized;
+}
+
 export function mergePromotionItemWithContext(
   item: MlPromotionItem,
   context: MlItemPromotionContext | undefined,
@@ -482,15 +515,21 @@ export function mergePromotionItemWithContext(
         original,
       )
     : null;
+  const maxDiscounted = context.max_discounted_price ?? item.max_discounted_price ?? null;
+  const listPriceIsCeiling = isDiscountCeiling(item.price, maxDiscounted);
 
   return {
     ...item,
     status: isParticipatingPromotionItem(item.status) ? item.status : (context.status ?? item.status),
     suggested_discounted_price: participating
       ? (deal ?? context.suggested_discounted_price ?? item.suggested_discounted_price)
-      : (context.suggested_discounted_price ?? item.suggested_discounted_price),
+      : preferCandidatePrice(
+          context.suggested_discounted_price,
+          item.suggested_discounted_price,
+          maxDiscounted,
+        ),
     min_discounted_price: context.min_discounted_price ?? item.min_discounted_price,
-    max_discounted_price: context.max_discounted_price ?? item.max_discounted_price,
+    max_discounted_price: maxDiscounted,
     original_price: original,
     stock: context.stock ?? item.stock,
     net_proceeds: context.net_proceeds ?? item.net_proceeds,
@@ -498,10 +537,15 @@ export function mergePromotionItemWithContext(
     end_date: context.end_date ?? item.end_date,
     price: participating
       ? (deal ?? (item.price != null && item.price > 0 ? item.price : context.price))
-      : (item.price ?? context.price),
+      : preferCandidatePrice(
+          listPriceIsCeiling ? context.price : item.price,
+          listPriceIsCeiling ? item.price : context.price,
+          maxDiscounted,
+        ),
     offer_id: preferPromotionOfferId(item.offer_id, context.offer_id, context.ref_id) ?? null,
     meli_percentage: context.meli_percentage ?? item.meli_percentage,
     seller_percentage: context.seller_percentage ?? item.seller_percentage,
+    discount_percentage: context.discount_percentage ?? item.discount_percentage,
     boosted_offer: context.boosted_offer ?? item.boosted_offer,
     discount_meli_boosted_percentage:
       context.discount_meli_boosted_percentage ?? item.discount_meli_boosted_percentage,
@@ -621,20 +665,6 @@ async function loadItemStockContext(
   let originalPrice: number | null = null;
   let offerId: string | undefined;
 
-  let lookupError: string | null = null;
-  let listCount = 0;
-  let fromListFound = false;
-  let fromListStatus: string | null = null;
-  let fromListPrice: number | null = null;
-  let fromListSuggested: number | null = null;
-  let ctxStatus: string | null = null;
-  let ctxType: string | null = null;
-  let ctxIdMatch = false;
-  let ctxPrice: number | null = null;
-  let ctxSuggested: number | null = null;
-  let mergedStatus: string | null = null;
-  let contextStatuses: Array<{ type: string | null; status: string | null; idMatch: boolean; price: number | null }> = [];
-
   try {
     const [items, contexts] = await Promise.all([
       listPromotionItems(accountId, promotionId, promotionType, {
@@ -643,26 +673,10 @@ async function loadItemStockContext(
       }),
       fetchMlItemPromotions(accountId, itemId),
     ]);
-    listCount = items.length;
     const fromList = items.find((x) => x.id === itemId);
-    fromListFound = Boolean(fromList);
-    fromListStatus = fromList?.status ?? null;
-    fromListPrice = fromList?.price ?? null;
-    fromListSuggested = fromList?.suggested_discounted_price ?? null;
-    contextStatuses = contexts.slice(0, 8).map((c) => ({
-      type: c.type ?? null,
-      status: c.status ?? null,
-      idMatch: c.id === promotionId,
-      price: c.price ?? null,
-    }));
     const ctx = findPromotionItemContext(contexts, promotionId, promotionType, {
       preferStatus: fromList?.status ?? "candidate",
     });
-    ctxStatus = ctx?.status ?? null;
-    ctxType = ctx?.type ?? null;
-    ctxIdMatch = ctx?.id === promotionId;
-    ctxPrice = ctx?.price ?? null;
-    ctxSuggested = ctx?.suggested_discounted_price ?? null;
     const merged = fromList
       ? mergePromotionItemWithContext(fromList, ctx)
       : ctx
@@ -677,6 +691,7 @@ async function loadItemStockContext(
               max_discounted_price: ctx.max_discounted_price,
               seller_percentage: ctx.seller_percentage,
               meli_percentage: ctx.meli_percentage,
+              discount_percentage: ctx.discount_percentage,
               total_price_for_boosted_offer: ctx.total_price_for_boosted_offer,
               offer_id: ctx.ref_id ?? null,
               stock: ctx.stock,
@@ -694,16 +709,10 @@ async function loadItemStockContext(
       maxDiscountedPrice = merged.max_discounted_price ?? null;
       originalPrice = merged.original_price ?? null;
       offerId = resolveOfferIdFromMlItem(merged);
-      mergedStatus = merged.status ?? null;
     }
-  } catch (err) {
-    lookupError = err instanceof Error ? err.message.slice(0, 300) : String(err).slice(0, 300);
+  } catch {
     // enriquecimento opcional
   }
-
-  // #region agent log
-  fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112", { method: "POST", headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "949142" }, body: JSON.stringify({ sessionId: "949142", hypothesisId: "A-D", location: "ml-promotions.ts:loadItemStockContext", message: "fresh price lookup", data: { itemId, promotionType, listCount, fromListFound, fromListStatus, fromListPrice, fromListSuggested, ctxStatus, ctxType, ctxIdMatch, ctxPrice, ctxSuggested, mergedStatus, suggestedPrice, minDiscountedPrice, maxDiscountedPrice, originalPrice, lookupError, contextStatuses }, timestamp: Date.now() }) }).catch(() => {});
-  // #endregion
 
   let availableQuantity: number | null = null;
   if (!options?.skipAvailableQuantity) {
@@ -910,6 +919,12 @@ export type InboxEntry = {
   feeSubsidyAmount?: number | null;
   taxPercent?: number | null;
   purchasePrice?: number | null;
+  /** Preço cru da lista da campanha. Só serve para o enriquecimento; não vai na resposta. */
+  candidatePrice?: number | null;
+  candidateSuggestedPrice?: number | null;
+  candidateDiscountPercentage?: number | null;
+  candidateSellerPercentage?: number | null;
+  candidateMeliPercentage?: number | null;
   logisticType?: string | null;
   isFull?: boolean | null;
   isFlex?: boolean | null;
@@ -1609,17 +1624,6 @@ export async function aggregateInboxForAccount(
             if (!hasPositiveAvailableQuantity(item.availableQuantity)) continue;
             const suggested = resolveMlSuggestedPrice(item, promo.type);
             const original = item.original_price;
-            if (
-              promo.type === "LIGHTNING" &&
-              original != null &&
-              item.price != null &&
-              item.price > 0 &&
-              suggested !== item.price
-            ) {
-              // #region agent log
-              fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112", { method: "POST", headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "949142" }, body: JSON.stringify({ sessionId: "949142", hypothesisId: "G", location: "ml-promotions.ts:aggregateInbox", message: "lightning price was not the raw price field", data: { itemId: item.id, original, rawPrice: item.price, suggested, suggestedField: item.suggested_discounted_price ?? null, maxDiscounted: item.max_discounted_price ?? null, minDiscounted: item.min_discounted_price ?? null, sellerPercentage: item.seller_percentage ?? null, discountPercentage: item.discount_percentage ?? null }, timestamp: Date.now() }) }).catch(() => {});
-              // #endregion
-            }
             const stockBounds = parsePromotionStockBounds(item.stock);
             inbox.push({
               itemId: item.id,
@@ -1649,6 +1653,11 @@ export async function aggregateInboxForAccount(
               offerId: resolveOfferIdFromMlItem(item) ?? null,
               netProceeds: normalizeNetProceeds(item.net_proceeds),
               feeSubsidyAmount: resolveFeeSubsidyAmount(item),
+              candidatePrice: item.price ?? null,
+              candidateSuggestedPrice: item.suggested_discounted_price ?? null,
+              candidateDiscountPercentage: item.discount_percentage ?? null,
+              candidateSellerPercentage: item.seller_percentage ?? null,
+              candidateMeliPercentage: item.meli_percentage ?? null,
               logisticType: item.logisticType ?? null,
               isFull: item.isFull ?? null,
               isFlex: item.isFlex ?? null,
@@ -1995,7 +2004,8 @@ export async function enrichInboxEntriesWithItemContext(
 
         const needsNet = next.netProceeds?.amount == null;
         const needsSubsidy = next.feeSubsidyAmount == null || next.feeSubsidyAmount <= 0;
-        if (needsNet || needsSubsidy || !next.offerId) {
+        const needsLightningPrice = entry.promotionType === "LIGHTNING";
+        if (needsNet || needsSubsidy || !next.offerId || needsLightningPrice) {
           try {
             const contexts = await fetchMlItemPromotions(entry.accountId, entry.itemId);
             const ctx = findPromotionItemContext(contexts, entry.promotionId, entry.promotionType, {
@@ -2007,35 +2017,38 @@ export async function enrichInboxEntriesWithItemContext(
                   id: entry.itemId,
                   status: entry.itemStatus,
                   original_price: entry.originalPrice,
-                  price: entry.suggestedDiscountedPrice,
-                  suggested_discounted_price: entry.suggestedDiscountedPrice,
+                  price: entry.candidatePrice ?? null,
+                  suggested_discounted_price: entry.candidateSuggestedPrice ?? null,
                   min_discounted_price: entry.minDiscountedPrice,
                   max_discounted_price: entry.maxDiscountedPrice,
+                  discount_percentage: entry.candidateDiscountPercentage ?? null,
+                  seller_percentage: entry.candidateSellerPercentage ?? null,
+                  meli_percentage: entry.candidateMeliPercentage ?? null,
                   offer_id: entry.offerId,
-                  net_proceeds: entry.netProceeds
-                    ? { amount: entry.netProceeds.amount, currency: entry.netProceeds.currency }
-                    : null,
+                  net_proceeds: null,
                 },
                 ctx,
               );
               const suggested =
                 resolveMlSuggestedPrice(merged, entry.promotionType) ??
-                next.suggestedDiscountedPrice;
-              const contextPrice = ctx.price ?? null;
-              const netMatchesDeal =
+                (needsLightningPrice ? null : next.suggestedDiscountedPrice) ??
+                null;
+              const contextNet = netProceedsForDeal(merged.net_proceeds, merged.price, suggested);
+              const sameDeal =
                 suggested != null &&
-                contextPrice != null &&
-                Math.abs(suggested - contextPrice) < 0.02;
-              const contextNet = netMatchesDeal ? normalizeNetProceeds(merged.net_proceeds) : null;
+                entry.suggestedDiscountedPrice != null &&
+                Math.abs(suggested - entry.suggestedDiscountedPrice) < 0.02;
 
               next = {
                 ...next,
-                netProceeds: contextNet ?? (suggested === entry.suggestedDiscountedPrice ? next.netProceeds : null),
+                netProceeds: contextNet ?? (sameDeal ? next.netProceeds : null),
                 feeSubsidyAmount:
                   resolveFeeSubsidyAmount(merged) ?? next.feeSubsidyAmount ?? null,
                 offerId: resolveOfferIdFromMlItem(merged) ?? next.offerId ?? null,
                 originalPrice: merged.original_price ?? next.originalPrice,
                 suggestedDiscountedPrice: suggested,
+                minDiscountedPrice: merged.min_discounted_price ?? next.minDiscountedPrice,
+                maxDiscountedPrice: merged.max_discounted_price ?? next.maxDiscountedPrice,
                 discountPercent: calcDiscountPercent(merged.original_price ?? next.originalPrice, suggested),
               };
             }
@@ -2066,12 +2079,24 @@ export async function enrichInboxEntriesWithItemContext(
           }
         }
 
-        result[i + idx] = next;
+        result[i + idx] = stripCandidateSource(next);
       }),
     );
   }
 
   return result;
+}
+
+function stripCandidateSource(entry: InboxEntry): InboxEntry {
+  const {
+    candidatePrice: _candidatePrice,
+    candidateSuggestedPrice: _candidateSuggestedPrice,
+    candidateDiscountPercentage: _candidateDiscountPercentage,
+    candidateSellerPercentage: _candidateSellerPercentage,
+    candidateMeliPercentage: _candidateMeliPercentage,
+    ...publicEntry
+  } = entry;
+  return publicEntry;
 }
 
 /** Enriquece itens da página com contexto por anúncio (net_proceeds / boost / %). */
@@ -2105,15 +2130,21 @@ export async function enrichPromotionItemsWithItemContext(
     await Promise.all(
       chunk.map(async (item, idx) => {
         let next: EnrichedPromotionItem = { ...item };
+        const listPrice = next.price;
         const net = normalizeNetProceeds(next.net_proceeds);
         const subsidy = resolveFeeSubsidyAmount(next);
-        if (!(net && subsidy != null && subsidy > 0 && resolveOfferIdFromMlItem(next))) {
+        const needsLightningPrice = promotionType === "LIGHTNING";
+        let contextPrice: number | null | undefined = listPrice;
+        let contextHadNet = false;
+        if (needsLightningPrice || !(net && subsidy != null && subsidy > 0 && resolveOfferIdFromMlItem(next))) {
           try {
             const contexts = await fetchMlItemPromotions(accountId, item.id);
             const ctx = findPromotionItemContext(contexts, promotionId, promotionType, {
               preferStatus: item.status,
             });
             if (ctx) {
+              contextPrice = ctx.price;
+              contextHadNet = ctx.net_proceeds != null;
               next = { ...next, ...mergePromotionItemWithContext(next, ctx) };
             }
           } catch {
@@ -2121,10 +2152,19 @@ export async function enrichPromotionItemsWithItemContext(
           }
         }
 
+        const dealPrice =
+          resolveMlSuggestedPrice(next, promotionType) ??
+          (next.price != null && next.price > 0 ? next.price : null);
+        if (needsLightningPrice) {
+          const netAnchor = contextHadNet ? contextPrice : listPrice;
+          next = {
+            ...next,
+            net_proceeds: netProceedsForDeal(next.net_proceeds, netAnchor, dealPrice),
+          };
+        }
+
         if (normalizeNetProceeds(next.net_proceeds) == null) {
-          const price =
-            resolveMlSuggestedPrice(next, promotionType) ??
-            (next.price != null && next.price > 0 ? next.price : null);
+          const price = dealPrice;
           const feeSubsidy = resolveFeeSubsidyAmount(next);
           if (price != null && next.mlCategoryId) {
             const estimated = await estimateNetProceedsFromListingPrice(accountId, {

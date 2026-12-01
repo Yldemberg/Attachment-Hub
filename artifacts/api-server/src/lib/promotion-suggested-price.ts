@@ -40,26 +40,31 @@ function fitsDealBounds(
   return true;
 }
 
+/** Preço igual a `max_discounted_price`: maior valor ainda aceito, não a proposta da Central. */
+export function isDiscountCeiling(
+  price: number | null | undefined,
+  maxDiscounted: number | null | undefined,
+): boolean {
+  return price != null && maxDiscounted != null && Math.abs(price - maxDiscounted) < 0.02;
+}
+
 /**
- * Preço que o Mercado Livre mostra como preço final da relâmpago.
- * `price` perto do original é o teto (desconto mínimo), não a sugestão.
- * O MLB4497867929 vinha R$ 48,44 (−3%) enquanto a Central mostra R$ 23,99 (52%).
+ * Preço que a Central mostra na oferta relâmpago.
+ * `max_discounted_price` é o teto (desconto mínimo), mesmo quando o desconto passa de 5%.
+ * A proposta fica em `suggested_discounted_price`, ou em `price` quando esse valor é menor que o teto.
  */
 export function pickLightningSuggestedPrice(item: SuggestedPriceSource): number | null {
   const original = item.original_price ?? null;
   const min = item.min_discounted_price ?? null;
   const max = item.max_discounted_price ?? null;
-  const fits = (price: number | null | undefined): price is number =>
-    price != null && fitsDealBounds(price, original, min, max);
+  const proposal = (price: number | null | undefined): price is number =>
+    price != null && fitsDealBounds(price, original, min, max) && !isDiscountCeiling(price, max);
+  const round = (price: number) => Math.round(price * 100) / 100;
 
-  if (fits(item.price)) return Math.round(item.price * 100) / 100;
-  if (fits(item.suggested_discounted_price)) {
-    return Math.round(item.suggested_discounted_price * 100) / 100;
-  }
-  if (fits(item.deal_price)) return Math.round(item.deal_price * 100) / 100;
-  if (fits(item.total_price_for_boosted_offer)) {
-    return Math.round(item.total_price_for_boosted_offer * 100) / 100;
-  }
+  if (proposal(item.suggested_discounted_price)) return round(item.suggested_discounted_price);
+  if (proposal(item.price)) return round(item.price);
+  if (proposal(item.deal_price)) return round(item.deal_price);
+  if (proposal(item.total_price_for_boosted_offer)) return round(item.total_price_for_boosted_offer);
 
   if (original != null) {
     const seller = item.seller_percentage ?? 0;
@@ -70,7 +75,7 @@ export function pickLightningSuggestedPrice(item: SuggestedPriceSource): number 
     for (const percent of percents) {
       if (percent == null) continue;
       const derived = priceFromDiscountPercent(original, percent);
-      if (fits(derived)) return derived;
+      if (proposal(derived)) return derived;
     }
   }
 

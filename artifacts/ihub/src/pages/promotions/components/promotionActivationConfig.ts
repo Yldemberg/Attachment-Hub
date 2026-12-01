@@ -156,18 +156,26 @@ export function calcDiscountAmount(original: number, discountPercent: number): n
   return Math.round((original * (discountPercent / 100)) * 100) / 100;
 }
 
-/** Preço promocional sugerido pelo ML (`suggested_discounted_price` na API v2; LIGHTNING usa `price`). */
+function isDiscountCeiling(
+  price: number | null | undefined,
+  maxDiscounted: number | null | undefined,
+): boolean {
+  return price != null && maxDiscounted != null && Math.abs(price - maxDiscounted) < 0.02;
+}
+
+/** Preço promocional sugerido pelo ML. Na relâmpago, o teto (`maxDiscountedPrice`) não é a proposta. */
 export function resolveSuggestedDealPrice(
   item: PromotionItemFields & { discountPercent?: number | null },
   promotionType?: string,
 ): number | null {
-  // Oferta relâmpago: preço a até 5% do original é o teto, não a sugestão.
+  // Oferta relâmpago: preço igual ao teto é o desconto mínimo, não a proposta da Central.
   if (promotionType === "LIGHTNING") {
     const original = item.originalPrice ?? null;
     const min = item.minDiscountedPrice ?? null;
     const max = item.maxDiscountedPrice ?? null;
-    const fits = (price: number | null | undefined): price is number => {
+    const proposal = (price: number | null | undefined): price is number => {
       if (price == null || !(price > 0)) return false;
+      if (isDiscountCeiling(price, max)) return false;
       if (original != null && original > 0) {
         if (price >= original - 0.009) return false;
         if (!(((original - price) / original) * 100 > 5)) return false;
@@ -176,11 +184,11 @@ export function resolveSuggestedDealPrice(
       if (max != null && price > max + 0.02) return false;
       return true;
     };
-    if (fits(item.price)) return item.price;
-    if (fits(item.suggestedDiscountedPrice)) return item.suggestedDiscountedPrice;
+    if (proposal(item.suggestedDiscountedPrice)) return item.suggestedDiscountedPrice;
+    if (proposal(item.price)) return item.price;
     if (original != null && item.discountPercentage != null && item.discountPercentage > 5) {
       const derived = calcFinalFromDiscount(original, item.discountPercentage);
-      if (fits(derived)) return derived;
+      if (proposal(derived)) return derived;
     }
     return null;
   }
@@ -230,7 +238,15 @@ export function resolveSuggestedDiscountPercent(
   suggestedPrice: number | null,
 ): number | null {
   if (item.discountPercentage != null && item.discountPercentage > 0) {
-    return Math.round(item.discountPercentage);
+    const derived =
+      item.originalPrice != null
+        ? calcFinalFromDiscount(item.originalPrice, item.discountPercentage)
+        : null;
+    const ceiling =
+      derived != null && isDiscountCeiling(derived, item.maxDiscountedPrice ?? null);
+    const conflicts =
+      suggestedPrice != null && derived != null && Math.abs(derived - suggestedPrice) >= 0.02;
+    if (!(ceiling && conflicts)) return Math.round(item.discountPercentage);
   }
   if (item.discountPercent != null && item.discountPercent > 0) {
     return item.discountPercent;

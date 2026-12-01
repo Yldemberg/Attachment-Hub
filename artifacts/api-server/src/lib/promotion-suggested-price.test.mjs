@@ -62,3 +62,26 @@ test("uses the docs example suggested price instead of the ceiling", () => {
     4000,
   );
 });
+
+test("uses the Central proposal when the 15% price is only the ceiling", () => {
+  assert.equal(
+    pickLightningSuggestedPrice({
+      price: 75.65,
+      suggested_discounted_price: 33.99,
+      original_price: 89,
+      max_discounted_price: 75.65,
+    }),
+    33.99,
+  );
+});
+
+test("does not present a 15% ceiling as the lightning deal", () => {
+  assert.equal(
+    pickLightningSuggestedPrice({
+      price: 75.65,
+      original_price: 89,
+      max_discounted_price: 75.65,
+    }),
+    null,
+  );
+});
