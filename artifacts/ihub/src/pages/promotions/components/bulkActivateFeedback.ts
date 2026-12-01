@@ -129,6 +129,10 @@ export function translateMlPromotionMessage(message: string): string {
   const trimmed = message.trim();
   if (!trimmed) return trimmed;
 
+  if (/no candidates found for item/i.test(trimmed)) {
+    return "Este anúncio não é candidato desta campanha no Mercado Livre. Atualize a lista e tente de novo.";
+  }
+
   if (trimmed.includes("Offer id is required") || trimmed === "OFFER_ID_REQUIRED") {
     return "Esta campanha exige o identificador da oferta. Atualize a página e tente novamente.";
   }

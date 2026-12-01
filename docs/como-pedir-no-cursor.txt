@@ -1,0 +1,40 @@
+COMO PEDIR UMA TAREFA
+iHub · modo Agent · uma tarefa por mensagem
+
+Três linhas. Cole no chat. Troque só o que está entre colchetes.
+
+
+1. COPIE ESTE MODELO
+
+Mande só isto. Uma tarefa por mensagem.
+
+Tarefa: [o que o vendedor faz, em uma frase].
+
+Onde: [rota, por exemplo /dashboard]. Se a tela dona já existir, estenda essa tela.
+
+Pronto quando: [o que você abre no browser para aceitar].
+
+
+2. EXEMPLO PREENCHIDO
+
+Perguntas sem resposta no dashboard. A lista completa continua na rota que já existe.
+
+Tarefa: o vendedor vê as perguntas sem resposta no dashboard e responde a mais recente.
+
+Onde: /dashboard. A lista completa continua em /questions.
+
+Pronto quando: o clique abre /questions; sem pergunta, a tela diz o que fazer; sem conta, manda para /integrations.
+
+
+3. SE VIER QUASE CERTO
+
+Não comece de novo. Escreva só o pedaço que falta.
+
+O número 3 está certo. O clique ainda não abre /questions.
+
+
+PRINT
+Anexe quando a tela estiver errada: hierarquia, filtro, vazio ou botão sem destino.
+
+ERRO
+Cole a mensagem inteira. "Deu erro" não dá para corrigir. Apague token e senha antes.

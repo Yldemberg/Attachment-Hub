@@ -6,6 +6,12 @@ import { eq, and, inArray, or, sql, isNotNull, ilike } from "drizzle-orm";
 import { loadListingStock, sellableQuantity } from "./listing-stock";
 import { collectPromotionItemPages } from "./promotion-item-pages";
 import {
+  itemCandidateInboxEntries,
+  itemCandidateKey,
+  pickActivationOfferId,
+  type ItemCandidateSource,
+} from "./promotion-item-candidates";
+import {
   isDiscountCeiling,
   ML_MINIMUM_DISCOUNT_MESSAGE,
   resolveCandidateDealPrice,
@@ -685,7 +691,9 @@ async function loadItemStockContext(
       minDiscountedPrice = merged.min_discounted_price ?? null;
       maxDiscountedPrice = merged.max_discounted_price ?? null;
       originalPrice = merged.original_price ?? null;
-      offerId = resolveOfferIdFromMlItem(merged);
+      offerId =
+        pickActivationOfferId(contexts, promotionId, promotionType) ??
+        resolveOfferIdFromMlItem(merged);
     }
   } catch {
     // enriquecimento opcional
@@ -1059,41 +1067,31 @@ export async function resolvePromotionOfferId(
   promotionType: string,
   seed?: MlPromotionItem | null,
 ): Promise<string | undefined> {
-  const found: string[] = [];
+  try {
+    const contexts = await fetchMlItemPromotions(accountId, itemId);
+    const picked = pickActivationOfferId(contexts, promotionId, promotionType);
+    if (picked) return picked;
+  } catch {
+    // a lista do anúncio é a fonte do convite; segue para a campanha
+  }
+
   const fromSeed = seed ? resolveOfferIdFromMlItem(seed) : undefined;
-  if (fromSeed) found.push(fromSeed);
+  if (fromSeed?.startsWith("CANDIDATE-")) return fromSeed;
 
-  const [startedResult, pendingResult, anyResult, contextsResult] = await Promise.allSettled([
-    listPromotionItems(accountId, promotionId, promotionType, {
+  try {
+    const items = await listPromotionItems(accountId, promotionId, promotionType, {
       itemId,
-      status: "started",
+      status: "candidate",
       bypassCache: true,
-    }),
-    listPromotionItems(accountId, promotionId, promotionType, {
-      itemId,
-      status: "pending",
-      bypassCache: true,
-    }),
-    listPromotionItems(accountId, promotionId, promotionType, {
-      itemId,
-      bypassCache: true,
-    }),
-    fetchMlItemPromotions(accountId, itemId),
-  ]);
-
-  for (const result of [startedResult, pendingResult, anyResult]) {
-    if (result.status !== "fulfilled") continue;
-    for (const item of result.value) {
-      if (item.id && item.id !== itemId) continue;
-      found.push(...collectOfferIdsDeep(item));
-    }
+    });
+    const match = items.find((item) => !item.id || item.id === itemId);
+    const id = match ? resolveOfferIdFromMlItem(match) : undefined;
+    if (id) return id;
+  } catch {
+    // sem oferta desta campanha
   }
 
-  if (contextsResult.status === "fulfilled") {
-    found.push(...collectContextOfferIds(contextsResult.value, promotionId, promotionType));
-  }
-
-  return found.find(isDeletablePromotionOfferId) ?? found.find((id) => !id.startsWith("CANDIDATE-"));
+  return fromSeed;
 }
 
 async function resolvePromotionOfferIdsForDeletion(
@@ -1208,7 +1206,7 @@ export function mapMlPromotionError(err: unknown): string {
         return "Esta campanha exige o identificador da oferta. Atualize a página e tente novamente.";
       }
       if (/no candidates found for item/i.test(parsed.message)) {
-        return "Este anúncio não está elegível para desconto por porcentagem no Mercado Livre.";
+        return "Este anúncio não é candidato desta campanha no Mercado Livre. Atualize a lista e tente de novo.";
       }
       if (/OFFER_SIBLING_CREATION_IN_PROCESS|sibling offer/i.test(parsed.message)) {
         return "O Mercado Livre ainda está criando outra oferta desta família. Aguarde alguns minutos e tente de novo.";
@@ -1235,7 +1233,7 @@ export function mapMlPromotionError(err: unknown): string {
     return "O desconto exclusivo para meli+/níveis 3–6 precisa ser maior que o desconto geral (diferença mínima de 5% até 35%, ou 10% acima disso).";
   }
   if (/no candidates found for item/i.test(msg) || /no candidates found for item/i.test(mlBody)) {
-    return "Este anúncio não está elegível para desconto por porcentagem no Mercado Livre.";
+    return "Este anúncio não é candidato desta campanha no Mercado Livre. Atualize a lista e tente de novo.";
   }
   if (
     /OFFER_SIBLING_CREATION_IN_PROCESS/i.test(msg) ||
@@ -1552,6 +1550,111 @@ export type AccountPromotionInbox = {
   /** MLB que já estão em promoção (criada/ativa), além dos candidatos. */
   activeItemIds: string[];
 };
+
+const ITEM_CANDIDATE_SCAN_LIMIT = 30;
+
+/**
+ * A Central do anúncio lista convites que a varredura por campanha não devolve
+ * (redução de tarifas e outras ofertas só em GET /seller-promotions/items/{id}).
+ */
+export async function appendItemLevelCandidates(
+  accounts: Array<{ id: string; mlNickname: string | null }>,
+  entries: InboxEntry[],
+  search: string,
+): Promise<InboxEntry[]> {
+  const trimmed = search.trim();
+  if (!trimmed || accounts.length === 0) return entries;
+
+  const accountIds = accounts.map((account) => account.id);
+  const nicknames = new Map(accounts.map((account) => [account.id, account.mlNickname]));
+  const pattern = likeContains(trimmed);
+  const matches = or(
+    ilike(productsTable.sku, pattern),
+    ilike(productsTable.mlItemId, pattern),
+    ilike(productsTable.title, pattern),
+  );
+  if (!matches) return entries;
+
+  const db = getDb();
+  const products = await db
+    .select({
+      accountId: productsTable.accountId,
+      mlItemId: productsTable.mlItemId,
+      title: productsTable.title,
+      sku: productsTable.sku,
+      thumbnail: productsTable.thumbnail,
+      permalink: productsTable.permalink,
+      availableQuantity: productsTable.availableQuantity,
+      logisticType: productsTable.logisticType,
+      isFull: productsTable.isFull,
+      isFlex: productsTable.isFlex,
+    })
+    .from(productsTable)
+    .where(
+      and(
+        inArray(productsTable.accountId, accountIds),
+        eq(productsTable.status, "active"),
+        isNotNull(productsTable.mlItemId),
+        sql`${productsTable.availableQuantity} > 0`,
+        matches,
+      ),
+    )
+    .limit(ITEM_CANDIDATE_SCAN_LIMIT);
+
+  const seen = new Set(entries.map((entry) => itemCandidateKey(entry)));
+  const additions: InboxEntry[] = [];
+
+  for (let index = 0; index < products.length; index += 5) {
+    const chunk = products.slice(index, index + 5);
+    await Promise.all(
+      chunk.map(async (product) => {
+        if (!product.mlItemId) return;
+        let contexts: MlItemPromotionContext[] = [];
+        try {
+          contexts = await fetchMlItemPromotions(product.accountId, product.mlItemId);
+        } catch {
+          return;
+        }
+        const source: ItemCandidateSource = {
+          itemId: product.mlItemId,
+          accountId: product.accountId,
+          accountNickname: nicknames.get(product.accountId) ?? null,
+          title: product.title,
+          sku: product.sku,
+          thumbnail: product.thumbnail,
+          permalink: product.permalink,
+          availableQuantity: product.availableQuantity,
+          logisticType: product.logisticType,
+          isFull: product.isFull,
+          isFlex: product.isFlex,
+        };
+        for (const entry of itemCandidateInboxEntries(source, contexts, (item, promotionType) =>
+          resolveMlSuggestedPrice(
+            {
+              status: item.status ?? "candidate",
+              price: item.price ?? null,
+              suggested_discounted_price: item.suggested_discounted_price ?? null,
+              min_discounted_price: item.min_discounted_price ?? null,
+              max_discounted_price: item.max_discounted_price ?? null,
+              original_price: item.original_price ?? null,
+              discount_percentage: item.discount_percentage ?? null,
+              seller_percentage: item.seller_percentage ?? null,
+              meli_percentage: item.meli_percentage ?? null,
+            },
+            promotionType,
+          ),
+        )) {
+          const key = itemCandidateKey(entry);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          additions.push(entry);
+        }
+      }),
+    );
+  }
+
+  return additions.length === 0 ? entries : [...entries, ...additions];
+}
 
 export async function aggregateInboxForAccount(
   accountId: string,
@@ -2457,7 +2560,7 @@ export async function activatePromotionItem(
       body.promotionType,
       { skipAvailableQuantity: !needsStockResolution },
     );
-    if (!offerId) offerId = ctx.offerId;
+    if (ctx.offerId?.startsWith("CANDIDATE-") || !offerId) offerId = ctx.offerId;
     activationOriginal = ctx.originalPrice;
     activationMax = ctx.maxDiscountedPrice;
 
@@ -2503,9 +2606,6 @@ export async function activatePromotionItem(
   }
 
   if (needsPrice && (dealPrice == null || !(dealPrice > 0))) {
-    // #region agent log
-    fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112", { method: "POST", headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "949142" }, body: JSON.stringify({ sessionId: "949142", hypothesisId: "E", location: "ml-promotions.ts:activatePromotionItem", message: "deal price missing before ML post", data: { itemId, promotionType: body.promotionType, requestedDealPrice: body.dealPrice ?? null, resolvedDealPrice: dealPrice ?? null, offerIdPresent: Boolean(offerId), stock: stock ?? null }, timestamp: Date.now() }) }).catch(() => {});
-    // #endregion
     const minimumDiscount =
       body.promotionType === "DEAL"
         ? traditionalCampaignDiscountMessage({

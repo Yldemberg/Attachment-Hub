@@ -1,0 +1,17 @@
+---
+description: Convenções do iHub para toda tarefa de tela, API ou integração
+alwaysApply: true
+---
+
+# iHub
+
+O vendedor usa o iHub entre um envio e outro. A tela responde primeiro o que exige ação, depois o dinheiro, depois o catálogo.
+
+- Estenda a rota que já é dona do dado. Rotas e papéis estão em .cursor/skills/ihub-ml-dashboard-ux/reference.md.
+- Não invente métrica, status ou campo que a API usada pela tela não devolve.
+- UI em artifacts/ihub, componentes em artifacts/ihub/src/components/ui. API em artifacts/api-server.
+- Copy em pt-BR. Moeda com formatCurrency. Calendário do vendedor em America/Sao_Paulo.
+- Estoque: abaixo de 5 vermelho, até 20 âmbar, acima verde, via os helpers de @/lib/utils.
+- Encerrar anúncio, espelhar estoque ou ativar promoção pede confirmação.
+- Não commite Client ID, Client Secret, refresh token ou .env.
+- Verifique a rota alterada no browser: filtro de conta, vazio e sucesso. Se o mesmo número aparece no dashboard, confira as duas telas.
