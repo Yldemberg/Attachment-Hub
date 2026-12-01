@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pickLightningSuggestedPrice, pickPercentDerivedPrice } from "./promotion-suggested-price.ts";
+import {
+  ML_MINIMUM_DISCOUNT_MESSAGE,
+  pickLightningSuggestedPrice,
+  pickPercentDerivedPrice,
+  resolveCandidateDealPrice,
+  traditionalCampaignDiscountMessage,
+} from "./promotion-suggested-price.ts";
 
 test("keeps the documented suggested price when it already discounts more than 5%", () => {
   assert.equal(
@@ -84,6 +90,34 @@ test("does not present a 15% ceiling as the lightning deal", () => {
     }),
     null,
   );
+});
+
+test("uses the traditional-campaign ceiling when that 5% price is the only offer", () => {
+  const item = {
+    status: "candidate",
+    price: 75.9,
+    original_price: 79.9,
+    max_discounted_price: 75.9,
+  };
+  assert.equal(resolveCandidateDealPrice(item, "DEAL"), 75.9);
+  assert.equal(resolveCandidateDealPrice(item, "LIGHTNING"), null);
+  assert.equal(
+    resolveCandidateDealPrice(
+      { status: "candidate", original_price: 79.9, max_discounted_price: 75.9 },
+      "DEAL",
+    ),
+    75.9,
+  );
+});
+
+test("asks for a bigger discount when the traditional ceiling does not pass 5%", () => {
+  const item = {
+    status: "candidate",
+    original_price: 79.9,
+    max_discounted_price: 75.91,
+  };
+  assert.equal(resolveCandidateDealPrice(item, "DEAL"), null);
+  assert.equal(traditionalCampaignDiscountMessage(item), ML_MINIMUM_DISCOUNT_MESSAGE);
 });
 
 test("derives the 15% fee-reduction price when the candidate price is zero", () => {

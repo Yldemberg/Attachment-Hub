@@ -1,6 +1,9 @@
 /** O ML recusa ativar quando o desconto não passa de 5%. */
 export const ML_MINIMUM_DISCOUNT_PERCENT = 5;
 
+export const ML_MINIMUM_DISCOUNT_MESSAGE =
+  "O Mercado Livre exige desconto maior que 5% sobre o preço inicial. Este anúncio está com desconto menor que isso.";
+
 export type SuggestedPriceSource = {
   status?: string | null;
   price?: number | null;
@@ -122,4 +125,41 @@ export function pickNonLightningCandidatePrice(item: SuggestedPriceSource): numb
     return item.price;
   }
   return pickPercentDerivedPrice(item);
+}
+
+/**
+ * Campanha tradicional: sem proposta abaixo do teto, o preço da oferta é `max_discounted_price`.
+ * Só vale quando o desconto passa de 5% e o valor cabe entre min e max.
+ */
+export function pickTraditionalCampaignPrice(item: SuggestedPriceSource): number | null {
+  const max = item.max_discounted_price ?? null;
+  if (max == null) return null;
+  const original = item.original_price ?? null;
+  const min = item.min_discounted_price ?? null;
+  if (!fitsDealBounds(max, original, min, max)) return null;
+  return Math.round(max * 100) / 100;
+}
+
+/**
+ * Preço do candidato. Relâmpago ignora o teto. Campanha tradicional usa o teto
+ * quando ele é a única oferta e o desconto passa de 5%.
+ */
+export function resolveCandidateDealPrice(
+  item: SuggestedPriceSource,
+  promotionType?: string,
+): number | null {
+  if (promotionType === "LIGHTNING") return pickLightningSuggestedPrice(item);
+  const resolved = pickNonLightningCandidatePrice(item);
+  if (resolved != null || promotionType !== "DEAL") return resolved;
+  return pickTraditionalCampaignPrice(item);
+}
+
+/** O único preço da campanha desconta 5% ou menos. */
+export function traditionalCampaignDiscountMessage(item: SuggestedPriceSource): string | null {
+  const original = item.original_price ?? null;
+  const max = item.max_discounted_price ?? item.price ?? null;
+  if (original == null || !(original > 0) || max == null || !(max > 0)) return null;
+  if (max >= original - 0.009) return null;
+  if (discountPercentOf(original, max) > ML_MINIMUM_DISCOUNT_PERCENT) return null;
+  return ML_MINIMUM_DISCOUNT_MESSAGE;
 }

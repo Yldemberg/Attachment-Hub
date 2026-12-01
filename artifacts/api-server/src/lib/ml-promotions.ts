@@ -7,8 +7,9 @@ import { loadListingStock, sellableQuantity } from "./listing-stock";
 import { collectPromotionItemPages } from "./promotion-item-pages";
 import {
   isDiscountCeiling,
-  pickLightningSuggestedPrice,
-  pickNonLightningCandidatePrice,
+  ML_MINIMUM_DISCOUNT_MESSAGE,
+  resolveCandidateDealPrice,
+  traditionalCampaignDiscountMessage,
 } from "./promotion-suggested-price";
 
 const ME2_LOGISTIC_TYPES = new Set([
@@ -380,13 +381,8 @@ export function resolveMlSuggestedPrice(
     );
   }
 
-  // Oferta relâmpago: `price` do candidato é a sugestão, exceto quando veio o teto
-  // (desconto de 5% ou menos). Nesse caso vale suggested / percentual, nunca o teto.
-  if (promotionType === "LIGHTNING") {
-    return pickLightningSuggestedPrice(item);
-  }
-
-  return pickNonLightningCandidatePrice(item);
+  // Relâmpago ignora o teto. Campanha tradicional usa o teto quando ele é a única oferta.
+  return resolveCandidateDealPrice(item, promotionType);
 }
 
 const PRICE_DISCOUNT_BLOCKING_STATUSES = new Set(["started", "pending", "sync_requested"]);
@@ -1256,7 +1252,7 @@ export function mapMlPromotionError(err: unknown): string {
     msg.includes("MINIMUM_DISCOUNT_PERCENT") ||
     /more than 5 Percent of Initial Price/i.test(msg)
   ) {
-    return "O Mercado Livre exige desconto maior que 5% sobre o preço inicial. Este anúncio está com desconto menor que isso.";
+    return ML_MINIMUM_DISCOUNT_MESSAGE;
   }
   if (msg.includes("403")) {
     return "Acesso negado. Verifique reputação verde e permissões da conta.";
@@ -2446,6 +2442,8 @@ export async function activatePromotionItem(
   let offerId = body.offerId;
   let dealPrice = needsPrice ? body.dealPrice : undefined;
   let stock = body.stock;
+  let activationOriginal: number | null = null;
+  let activationMax: number | null = null;
 
   // Preço: sempre consulta o ML para obter suggested/min/max frescos (evita CREDIBILITY com preço do card).
   // Estoque / offer_id: só quando necessário.
@@ -2460,6 +2458,8 @@ export async function activatePromotionItem(
       { skipAvailableQuantity: !needsStockResolution },
     );
     if (!offerId) offerId = ctx.offerId;
+    activationOriginal = ctx.originalPrice;
+    activationMax = ctx.maxDiscountedPrice;
 
     if (needsPrice) {
       dealPrice = resolveFreshDealPrice(dealPrice, ctx, body.promotionType) ?? undefined;
@@ -2506,8 +2506,16 @@ export async function activatePromotionItem(
     // #region agent log
     fetch("http://localhost:7506/ingest/31930d86-3d78-4b8d-95ba-dad177d0b112", { method: "POST", headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "949142" }, body: JSON.stringify({ sessionId: "949142", hypothesisId: "E", location: "ml-promotions.ts:activatePromotionItem", message: "deal price missing before ML post", data: { itemId, promotionType: body.promotionType, requestedDealPrice: body.dealPrice ?? null, resolvedDealPrice: dealPrice ?? null, offerIdPresent: Boolean(offerId), stock: stock ?? null }, timestamp: Date.now() }) }).catch(() => {});
     // #endregion
+    const minimumDiscount =
+      body.promotionType === "DEAL"
+        ? traditionalCampaignDiscountMessage({
+            original_price: activationOriginal,
+            max_discounted_price: activationMax,
+          })
+        : null;
     throw new Error(
-      "Preço promocional credível não disponível neste anúncio. Atualize a lista e tente novamente.",
+      minimumDiscount ??
+        "Preço promocional credível não disponível neste anúncio. Atualize a lista e tente novamente.",
     );
   }
 
