@@ -6,6 +6,7 @@ import { eq, and, inArray, or, sql, isNotNull, ilike } from "drizzle-orm";
 import { loadListingStock, sellableQuantity } from "./listing-stock";
 import { collectPromotionItemPages } from "./promotion-item-pages";
 import {
+  isOutOfStock,
   itemCandidateInboxEntries,
   itemCandidateKey,
   pickActivationOfferId,
@@ -1704,6 +1705,7 @@ export async function aggregateInboxForAccount(
           const enriched = await enrichItemsWithProducts(accountId, items);
           for (const item of enriched) {
             if (!isPromotionItemCandidate(item.status)) continue;
+            if (isOutOfStock(item.availableQuantity)) continue;
             const suggested = resolveMlSuggestedPrice(item, promo.type);
             const original = item.original_price;
             const stockBounds = parsePromotionStockBounds(item.stock);

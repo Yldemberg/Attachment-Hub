@@ -62,6 +62,11 @@ export type ItemCandidateEntry = ItemCandidateSource & {
   netProceeds: { amount: number; currency: string | null } | null;
 };
 
+/** Estoque conhecido e zerado. Quantidade ainda não sincronizada continua na lista. */
+export function isOutOfStock(availableQuantity: number | null | undefined): boolean {
+  return typeof availableQuantity === "number" && availableQuantity <= 0;
+}
+
 export function itemCandidateKey(entry: {
   itemId: string;
   promotionId: string;
@@ -140,6 +145,7 @@ export function itemCandidateInboxEntries(
   contexts: ItemPromotionContext[],
   resolvePrice: (item: CandidatePriceSource, promotionType: string) => number | null = () => null,
 ): ItemCandidateEntry[] {
+  if (isOutOfStock(source.availableQuantity)) return [];
   const entries: ItemCandidateEntry[] = [];
   const seen = new Set<string>();
 

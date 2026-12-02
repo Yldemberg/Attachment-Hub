@@ -4,6 +4,7 @@ import { requireActivePlan } from "../lib/trial";
 import { getDb } from "../lib/db";
 import { accountsTable } from "@workspace/db/schema";
 import { eq, and } from "drizzle-orm";
+import { isOutOfStock } from "../lib/promotion-item-candidates";
 import {
   listSellerPromotions,
   resolvePromotionDetail,
@@ -212,7 +213,9 @@ router.get("/promotions/inbox", ...auth, async (req, res) => {
       );
     }
 
-    inbox = inbox.filter((e) => isPromotionItemCandidate(e.itemStatus));
+    inbox = inbox.filter(
+      (e) => isPromotionItemCandidate(e.itemStatus) && !isOutOfStock(e.availableQuantity),
+    );
 
     if (search.trim()) {
       inbox = await appendItemLevelCandidates(
@@ -457,7 +460,9 @@ router.get("/promotions/:promotionId/items", ...auth, async (req, res) => {
     const participatingStatus =
       status === "started" || status === "pending" || status === "sync_requested";
     if (status === "candidate") {
-      enriched = enriched.filter((e) => isPromotionItemCandidate(e.status));
+      enriched = enriched.filter(
+        (e) => isPromotionItemCandidate(e.status) && !isOutOfStock(e.availableQuantity),
+      );
     } else if (participatingStatus) {
       enriched = enriched.filter((e) => {
         if (!e.status) return true;

@@ -917,7 +917,11 @@ export default function Promotions() {
             promotionItemToInboxEntry(item, selectedCampaignMeta),
           )
         : (inboxAll?.data ?? []);
-    return entries.filter(isNonActivatedItem);
+    return entries.filter(
+      (entry) =>
+        isNonActivatedItem(entry) &&
+        !(typeof entry.availableQuantity === "number" && entry.availableQuantity <= 0),
+    );
   }, [campaignFilter, selectedCampaignMeta, campaignItems, inboxAll?.data]);
 
   const visibleEntries = useMemo(
