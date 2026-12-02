@@ -30,7 +30,6 @@ import {
   findPromotionItemContext,
   matchesPromotionStatusFilter,
   isPromotionItemCandidate,
-  hasPositiveAvailableQuantity,
   enrichInboxEntriesWithItemContext,
   enrichPromotionItemsWithItemContext,
   attachInventorySkuFinancials,
@@ -193,11 +192,7 @@ router.get("/promotions/inbox", ...auth, async (req, res) => {
     const offeredItemIds = [
       ...new Set(
         inbox
-          .filter(
-            (e) =>
-              isPromotionItemCandidate(e.itemStatus) &&
-              hasPositiveAvailableQuantity(e.availableQuantity),
-          )
+          .filter((e) => isPromotionItemCandidate(e.itemStatus))
           .map((e) => e.itemId),
       ),
     ];
@@ -217,11 +212,7 @@ router.get("/promotions/inbox", ...auth, async (req, res) => {
       );
     }
 
-    inbox = inbox.filter(
-      (e) =>
-        isPromotionItemCandidate(e.itemStatus) &&
-        hasPositiveAvailableQuantity(e.availableQuantity),
-    );
+    inbox = inbox.filter((e) => isPromotionItemCandidate(e.itemStatus));
 
     if (search.trim()) {
       inbox = await appendItemLevelCandidates(
@@ -299,9 +290,7 @@ router.get("/promotions", ...auth, async (req, res) => {
               });
               const enriched = await enrichItemsWithProducts(acc.id, items);
               candidateCount = enriched.filter(
-                (item) =>
-                  isPromotionItemCandidate(item.status) &&
-                  hasPositiveAvailableQuantity(item.availableQuantity),
+                (item) => isPromotionItemCandidate(item.status),
               ).length;
             } catch {
               candidateCount = undefined;
@@ -465,12 +454,10 @@ router.get("/promotions/:promotionId/items", ...auth, async (req, res) => {
       );
     }
 
+    const participatingStatus =
+      status === "started" || status === "pending" || status === "sync_requested";
     if (status === "candidate") {
-      enriched = enriched.filter(
-        (e) =>
-          isPromotionItemCandidate(e.status) &&
-          hasPositiveAvailableQuantity(e.availableQuantity),
-      );
+      enriched = enriched.filter((e) => isPromotionItemCandidate(e.status));
     } else if (participatingStatus) {
       enriched = enriched.filter((e) => {
         if (!e.status) return true;

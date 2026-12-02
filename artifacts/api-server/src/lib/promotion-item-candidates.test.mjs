@@ -71,6 +71,25 @@ test("adds the fee-reduction invitations that only exist on the item", () => {
   assert.equal(entries[2]?.offerId, "CANDIDATE-20");
 });
 
+test("keeps an ML candidate when local stock has not synced", () => {
+  const entries = itemCandidateInboxEntries(
+    { ...source, availableQuantity: null },
+    [
+      {
+        id: "DEAL-OPEN",
+        type: "DEAL",
+        status: "candidate",
+        original_price: 59.9,
+        suggested_discounted_price: 52.9,
+      },
+    ],
+    resolveCandidateDealPrice,
+  );
+
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0]?.availableQuantity, null);
+});
+
 test("uses the invitation id of this campaign, not the active offer of another", () => {
   assert.equal(
     pickActivationOfferId(

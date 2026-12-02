@@ -19,7 +19,8 @@ export function bulkActivateToastContent(results: BulkActivatePromotionItemResul
   description?: string;
   variant: "default" | "destructive";
 } {
-  const { ok, fail, firstError } = summarizeBulkActivateResults(results);
+  const list = results ?? [];
+  const { ok, fail, firstError } = summarizeBulkActivateResults(list);
 
   if (fail === 0) {
     return {
@@ -32,16 +33,40 @@ export function bulkActivateToastContent(results: BulkActivatePromotionItemResul
   if (ok === 0) {
     return {
       title: "Nenhum anúncio foi ativado",
-      description: firstError ?? `${fail} anúncio(s) não puderam ser ativados.`,
+      description: formatFailures(list, fail, firstError),
       variant: "destructive",
     };
   }
 
   return {
     title: "Ativação parcial",
-    description: `${ok} ativado(s), ${fail} com erro.${firstError ? ` Ex.: ${firstError}` : ""}`,
+    description: `${ok} ativado(s), ${fail} com erro. ${formatFailures(list, fail, firstError)}`,
     variant: "destructive",
   };
+}
+
+function formatFailures(
+  results: BulkActivatePromotionItemResult[],
+  failCount: number,
+  firstError?: string | null,
+): string {
+  const groups = new Map<string, string[]>();
+  for (const result of results) {
+    if (result.ok) continue;
+    const message = result.error ?? firstError ?? "erro sem detalhe";
+    const itemIds = groups.get(message) ?? [];
+    itemIds.push(result.itemId);
+    groups.set(message, itemIds);
+  }
+  const examples = [...groups.entries()]
+    .slice(0, 3)
+    .map(([message, itemIds]) => {
+      const shownIds = itemIds.slice(0, 3).join(", ");
+      const more = itemIds.length > 3 ? ` e mais ${itemIds.length - 3}` : "";
+      return `${shownIds}${more}: ${message}`;
+    })
+    .join(" | ");
+  return examples || firstError || `${failCount} anúncio(s) não puderam ser ativados.`;
 }
 
 type BulkItemSource = {
@@ -141,7 +166,7 @@ export function translateMlPromotionMessage(message: string): string {
     trimmed.includes("ERROR_CREDIBILITY_DISCOUNTED_PRICE") ||
     /discounted price is not credible/i.test(trimmed)
   ) {
-    return "O preço com desconto não é considerado credível pelo Mercado Livre. Use o preço sugerido ou um valor dentro da faixa permitida (desconto mínimo/máximo da campanha) e tente novamente.";
+    return "O Mercado Livre rejeitou o preço da oferta por critérios de credibilidade. O candidato pode ter sido recalculado ou perdido a elegibilidade; atualize a lista e tente ativar individualmente para revisar a faixa de preço.";
   }
 
   if (/Preço promocional credível não disponível/i.test(trimmed)) {

@@ -153,13 +153,6 @@ function isParticipatingPromotionItem(status: string | null | undefined): boolea
   return PARTICIPATING_ITEM_STATUSES.some((value) => value === status);
 }
 
-/** Só exibe para ativação anúncios com estoque disponível (> 0). */
-export function hasPositiveAvailableQuantity(
-  availableQuantity: number | null | undefined,
-): boolean {
-  return (availableQuantity ?? 0) > 0;
-}
-
 export type MlPromotionItemStock =
   | number
   | {
@@ -1221,7 +1214,7 @@ export function mapMlPromotionError(err: unknown): string {
   const stockFromRaw = translateMlStockMessage(msg) ?? translateMlStockMessage(mlBody);
   if (stockFromRaw) return stockFromRaw;
   if (msg.includes("ERROR_CREDIBILITY_DISCOUNTED_PRICE") || /discounted price is not credible/i.test(msg)) {
-    return "O preço com desconto não é considerado credível pelo Mercado Livre. Use o preço sugerido ou um valor dentro da faixa permitida (desconto mínimo/máximo da campanha) e tente novamente.";
+    return "O Mercado Livre rejeitou o preço da oferta por critérios de credibilidade. O candidato pode ter sido recalculado ou perdido a elegibilidade; atualize a lista e tente ativar individualmente para revisar a faixa de preço.";
   }
   if (
     msg.includes("buyer_discount_not_in_range") ||
@@ -1551,8 +1544,6 @@ export type AccountPromotionInbox = {
   activeItemIds: string[];
 };
 
-const ITEM_CANDIDATE_SCAN_LIMIT = 30;
-
 /**
  * A Central do anúncio lista convites que a varredura por campanha não devolve
  * (redução de tarifas e outras ofertas só em GET /seller-promotions/items/{id}).
@@ -1593,13 +1584,10 @@ export async function appendItemLevelCandidates(
     .where(
       and(
         inArray(productsTable.accountId, accountIds),
-        eq(productsTable.status, "active"),
         isNotNull(productsTable.mlItemId),
-        sql`${productsTable.availableQuantity} > 0`,
         matches,
       ),
-    )
-    .limit(ITEM_CANDIDATE_SCAN_LIMIT);
+    );
 
   const seen = new Set(entries.map((entry) => itemCandidateKey(entry)));
   const additions: InboxEntry[] = [];
@@ -1700,7 +1688,6 @@ export async function aggregateInboxForAccount(
           const enriched = await enrichItemsWithProducts(accountId, items);
           for (const item of enriched) {
             if (!isPromotionItemCandidate(item.status)) continue;
-            if (!hasPositiveAvailableQuantity(item.availableQuantity)) continue;
             const suggested = resolveMlSuggestedPrice(item, promo.type);
             const original = item.original_price;
             const stockBounds = parsePromotionStockBounds(item.stock);

@@ -119,10 +119,6 @@ function isNonActivatedItem(entry: PromotionInboxEntry): boolean {
   return entry.itemStatus === "candidate";
 }
 
-function hasPositiveStock(entry: { availableQuantity?: number | null }): boolean {
-  return (entry.availableQuantity ?? 0) > 0;
-}
-
 function entryNetProfitPercent(entry: PromotionInboxEntry): number | null {
   return (
     calcNetProfit({
@@ -537,6 +533,13 @@ function CandidateCard({
           {entry.accountNickname && (
             <span className="text-muted-foreground ml-auto truncate">{entry.accountNickname}</span>
           )}
+          {entry.availableQuantity == null ? (
+            <span className="text-amber-700">Estoque não sincronizado</span>
+          ) : entry.availableQuantity <= 0 ? (
+            <span className="text-red-700">Sem estoque disponível</span>
+          ) : (
+            <span className="text-muted-foreground">{entry.availableQuantity} un. disponíveis</span>
+          )}
         </div>
         <PromotionEarningsBlock
           className="mt-1.5"
@@ -729,7 +732,7 @@ export default function Promotions() {
   const [accountId, setAccountId] = useState<string>("all");
   const [selectedCampaign, setSelectedCampaign] = useState(ALL_CANDIDATES);
   const [search, setSearch] = useState("");
-  const [profitBand, setProfitBand] = useState<ProfitBand>("eligible");
+  const [profitBand, setProfitBand] = useState<ProfitBand>("all");
   const [pageSize, setPageSize] = useState<PageSize>(50);
   const [page, setPage] = useState(1);
   const [unofferedPage, setUnofferedPage] = useState(1);
@@ -914,7 +917,7 @@ export default function Promotions() {
             promotionItemToInboxEntry(item, selectedCampaignMeta),
           )
         : (inboxAll?.data ?? []);
-    return entries.filter((e) => isNonActivatedItem(e) && hasPositiveStock(e));
+    return entries.filter(isNonActivatedItem);
   }, [campaignFilter, selectedCampaignMeta, campaignItems, inboxAll?.data]);
 
   const visibleEntries = useMemo(
@@ -1749,7 +1752,7 @@ export default function Promotions() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="eligible">Candidatos ao desconto seu</SelectItem>
+                <SelectItem value="eligible">Desconto próprio: lucro &gt;25%</SelectItem>
                 <SelectItem value="all">Lucro líquido: todos</SelectItem>
                 <SelectItem value="from15">A partir de {NET_PROFIT_FROM}%</SelectItem>
                 <SelectItem value="above">Acima de {NET_PROFIT_THRESHOLD}%</SelectItem>
