@@ -149,7 +149,7 @@ export function calcDiscountPercent(original: number, finalPrice: number): numbe
 }
 
 export function calcFinalFromDiscount(original: number, discountPercent: number): number {
-  return Math.round((original * (1 - discountPercent / 100)) * 100) / 100;
+  return Math.round((original - calcDiscountAmount(original, discountPercent)) * 100) / 100;
 }
 
 export function calcDiscountAmount(original: number, discountPercent: number): number {
@@ -193,12 +193,18 @@ export function resolveSuggestedDealPrice(
     return null;
   }
 
-  if (item.suggestedDiscountedPrice != null && item.suggestedDiscountedPrice > 0) {
+  const maxDiscounted = item.maxDiscountedPrice ?? null;
+  const fitsCeiling = (price: number) => maxDiscounted == null || price <= maxDiscounted + 0.009;
+
+  if (
+    item.suggestedDiscountedPrice != null &&
+    item.suggestedDiscountedPrice > 0 &&
+    fitsCeiling(item.suggestedDiscountedPrice)
+  ) {
     return item.suggestedDiscountedPrice;
   }
   if (item.status === "candidate" && item.price != null && item.price > 0) {
     const minDiscounted = item.minDiscountedPrice;
-    const maxDiscounted = item.maxDiscountedPrice;
     if (
       minDiscounted != null &&
       maxDiscounted != null &&
@@ -208,29 +214,40 @@ export function resolveSuggestedDealPrice(
       return item.price;
     }
     const original = item.originalPrice;
-    const isCeilingPrice =
-      maxDiscounted != null && Math.abs(item.price - maxDiscounted) < 0.02;
+    const isCeilingPrice = isDiscountCeiling(item.price, maxDiscounted);
     const isNearOriginal = original != null && item.price >= original * 0.85;
-    if (!isCeilingPrice && !isNearOriginal) {
+    if (!isCeilingPrice && !isNearOriginal && fitsCeiling(item.price)) {
       return item.price;
     }
-    return null;
   }
-  if (
-    item.originalPrice != null &&
-    item.discountPercentage != null &&
-    item.discountPercentage > 0
-  ) {
-    return calcFinalFromDiscount(item.originalPrice, item.discountPercentage);
+  const percent =
+    item.discountPercentage != null && item.discountPercentage > 0
+      ? item.discountPercentage
+      : item.discountPercent != null && item.discountPercent > 0
+        ? item.discountPercent
+        : null;
+  if (item.originalPrice != null && percent != null) {
+    const derived = calcFinalFromDiscount(item.originalPrice, percent);
+    if (fitsCeiling(derived)) return derived;
   }
-  if (
-    item.originalPrice != null &&
-    item.discountPercent != null &&
-    item.discountPercent > 0
-  ) {
-    return calcFinalFromDiscount(item.originalPrice, item.discountPercent);
+  if (promotionType === "DEAL" || promotionType === "SELLER_CAMPAIGN") {
+    return campaignCeilingPrice(item);
   }
   return null;
+}
+
+/** Teto da campanha quando ele é o maior preço que ainda desconta mais de 5%. */
+export function campaignCeilingPrice(item: PromotionItemFields): number | null {
+  const max = item.maxDiscountedPrice ?? null;
+  if (max == null || !(max > 0)) return null;
+  const original = item.originalPrice ?? null;
+  const min = item.minDiscountedPrice ?? null;
+  if (original != null && original > 0) {
+    if (max >= original - 0.009) return null;
+    if (!(((original - max) / original) * 100 > 5)) return null;
+  }
+  if (min != null && max < min - 0.02) return null;
+  return Math.round(max * 100) / 100;
 }
 
 export function resolveSuggestedDiscountPercent(

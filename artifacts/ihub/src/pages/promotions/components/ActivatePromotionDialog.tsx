@@ -43,6 +43,14 @@ import {
 
 type ItemLike = PromotionItem | PromotionInboxEntry;
 
+function boundSuggestedPrice(
+  price: number | null,
+  bounds: { min: number | null; max: number | null },
+): number | null {
+  if (price == null) return null;
+  return clampDealPriceToBounds(price, bounds);
+}
+
 export function ActivatePromotionDialog({
   open,
   onOpenChange,
@@ -136,7 +144,10 @@ export function ActivatePromotionDialog({
     if (initializedForRef.current === initKey) return;
     initializedForRef.current = initKey;
 
-    const suggestedPrice = resolveSuggestedDealPrice(merged, promotionType);
+    const suggestedPrice = boundSuggestedPrice(
+      resolveSuggestedDealPrice(merged, promotionType),
+      getPriceBounds(promotionType, merged),
+    );
     const orig = merged.originalPrice;
 
     setQuantity(defaultStockValue(merged, config, promotionType));
@@ -185,7 +196,10 @@ export function ActivatePromotionDialog({
 
   if (!item) return null;
 
-  const suggestedDeal = resolveSuggestedDealPrice(merged, promotionType);
+  const suggestedDeal = boundSuggestedPrice(
+    resolveSuggestedDealPrice(merged, promotionType),
+    priceBounds,
+  );
 
   const discountAmount =
     original != null && discountPercent.trim()
@@ -477,8 +491,9 @@ export function ActivatePromotionDialog({
                     type="button"
                     className="text-xs text-primary hover:underline"
                     onClick={() => {
-                      setFinalPrice(formatPriceInput(suggestedDeal));
-                      const pct = resolveSuggestedDiscountPercent(merged, suggestedDeal);
+                      const bounded = clampDealPriceToBounds(suggestedDeal, priceBounds);
+                      setFinalPrice(formatPriceInput(bounded));
+                      const pct = resolveSuggestedDiscountPercent(merged, bounded);
                       if (pct != null) setDiscountPercent(String(pct));
                       setLastEdited("percent");
                     }}

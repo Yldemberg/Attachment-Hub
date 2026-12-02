@@ -66,7 +66,7 @@ test("adds the fee-reduction invitations that only exist on the item", () => {
     ],
   );
   assert.equal(entries[1]?.promotionName, "Com redução de tarifas");
-  assert.equal(entries[1]?.suggestedDiscountedPrice, 50.92);
+  assert.equal(entries[1]?.suggestedDiscountedPrice, 50.91);
   assert.equal(entries[1]?.offerId, "CANDIDATE-06");
   assert.equal(entries[2]?.offerId, "CANDIDATE-20");
 });

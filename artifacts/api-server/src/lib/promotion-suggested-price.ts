@@ -24,7 +24,9 @@ export function discountPercentOf(original: number, price: number): number {
 
 export function priceFromDiscountPercent(original: number, percent: number): number | null {
   if (!(original > 0) || !(percent > 0) || percent >= 100) return null;
-  return Math.round(original * (1 - percent / 100) * 100) / 100;
+  // Desconto em centavos primeiro: 5% de 79,90 é R$ 4,00, e o preço fica 75,90 — não 75,91.
+  const discount = Math.round(original * (percent / 100) * 100) / 100;
+  return Math.round((original - discount) * 100) / 100;
 }
 
 function fitsDealBounds(
@@ -128,7 +130,7 @@ export function pickNonLightningCandidatePrice(item: SuggestedPriceSource): numb
 }
 
 /**
- * Campanha tradicional: sem proposta abaixo do teto, o preço da oferta é `max_discounted_price`.
+ * Campanha tradicional ou própria: sem proposta abaixo do teto, o preço da oferta é `max_discounted_price`.
  * Só vale quando o desconto passa de 5% e o valor cabe entre min e max.
  */
 export function pickTraditionalCampaignPrice(item: SuggestedPriceSource): number | null {
@@ -140,9 +142,11 @@ export function pickTraditionalCampaignPrice(item: SuggestedPriceSource): number
   return Math.round(max * 100) / 100;
 }
 
+const CEILING_OFFER_TYPES = new Set(["DEAL", "SELLER_CAMPAIGN"]);
+
 /**
- * Preço do candidato. Relâmpago ignora o teto. Campanha tradicional usa o teto
- * quando ele é a única oferta e o desconto passa de 5%.
+ * Preço do candidato. Relâmpago ignora o teto. Campanha tradicional e campanha própria
+ * usam o teto quando ele é a única oferta e o desconto passa de 5%.
  */
 export function resolveCandidateDealPrice(
   item: SuggestedPriceSource,
@@ -150,8 +154,11 @@ export function resolveCandidateDealPrice(
 ): number | null {
   if (promotionType === "LIGHTNING") return pickLightningSuggestedPrice(item);
   const resolved = pickNonLightningCandidatePrice(item);
-  if (resolved != null || promotionType !== "DEAL") return resolved;
-  return pickTraditionalCampaignPrice(item);
+  if (resolved != null) return resolved;
+  if (promotionType != null && CEILING_OFFER_TYPES.has(promotionType)) {
+    return pickTraditionalCampaignPrice(item);
+  }
+  return null;
 }
 
 /** O único preço da campanha desconta 5% ou menos. */

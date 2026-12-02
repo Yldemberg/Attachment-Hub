@@ -100,11 +100,26 @@ test("uses the traditional-campaign ceiling when that 5% price is the only offer
     max_discounted_price: 75.9,
   };
   assert.equal(resolveCandidateDealPrice(item, "DEAL"), 75.9);
+  assert.equal(resolveCandidateDealPrice(item, "SELLER_CAMPAIGN"), 75.9);
   assert.equal(resolveCandidateDealPrice(item, "LIGHTNING"), null);
   assert.equal(
     resolveCandidateDealPrice(
       { status: "candidate", original_price: 79.9, max_discounted_price: 75.9 },
       "DEAL",
+    ),
+    75.9,
+  );
+  assert.equal(
+    resolveCandidateDealPrice(
+      {
+        status: "candidate",
+        price: 0,
+        original_price: 79.9,
+        max_discounted_price: 75.9,
+        min_discounted_price: 15.98,
+        discount_percentage: 5,
+      },
+      "SELLER_CAMPAIGN",
     ),
     75.9,
   );
@@ -127,6 +142,6 @@ test("derives the 15% fee-reduction price when the candidate price is zero", () 
       original_price: 59.9,
       seller_percentage: 15,
     }),
-    50.92,
+    50.91,
   );
 });

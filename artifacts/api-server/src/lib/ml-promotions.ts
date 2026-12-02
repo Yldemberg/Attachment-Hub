@@ -12,11 +12,18 @@ import {
   type ItemCandidateSource,
 } from "./promotion-item-candidates";
 import {
+  buildPromotionOptInPayload,
+  overlappingPromotionMessage,
+  PROMOTION_TYPES_REQUIRING_OFFER_ID,
+} from "./promotion-opt-in";
+import {
   isDiscountCeiling,
   ML_MINIMUM_DISCOUNT_MESSAGE,
   resolveCandidateDealPrice,
   traditionalCampaignDiscountMessage,
 } from "./promotion-suggested-price";
+
+export { PROMOTION_TYPES_REQUIRING_OFFER_ID };
 
 const ME2_LOGISTIC_TYPES = new Set([
   "fulfillment",
@@ -476,6 +483,18 @@ function netProceedsForDeal(
   return normalized;
 }
 
+/** Preço em que o ML calculou o líquido: o preço do contexto, ou o teto quando a oferta é esse teto. */
+function dealNetAnchor(
+  prices: Array<number | null | undefined>,
+  dealPrice: number | null,
+): number | null {
+  if (dealPrice == null) return null;
+  for (const price of prices) {
+    if (price != null && price > 0 && Math.abs(price - dealPrice) < 0.02) return price;
+  }
+  return null;
+}
+
 export function mergePromotionItemWithContext(
   item: MlPromotionItem,
   context: MlItemPromotionContext | undefined,
@@ -930,16 +949,6 @@ export type ActivatePromotionItemBody = {
   offerId?: string;
 };
 
-export const PROMOTION_TYPES_REQUIRING_OFFER_ID = new Set([
-  "SMART",
-  "SMART_LIGHTNING",
-  "PRE_NEGOTIATED",
-  "PRICE_MATCHING",
-  "PRICE_MATCHING_MELI_ALL",
-  "UNHEALTHY_STOCK",
-  "BANK",
-]);
-
 export function normalizePromotionOfferId(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const id = value.trim();
@@ -1008,7 +1017,9 @@ export function findPromotionItemContext(
   if (sameType.length === 0) return undefined;
   const sameId = sameType.filter((c) => c.id === promotionId);
   const blankId = sameType.filter((c) => c.id == null || c.id === "");
-  const pool = sameId.length > 0 ? sameId : blankId.length > 0 ? blankId : sameType;
+  // Sem o id desta campanha, não usar a oferta iniciada de outra campanha do mesmo tipo.
+  const pool = sameId.length > 0 ? sameId : blankId;
+  if (pool.length === 0) return undefined;
   const prefer = options?.preferStatus;
   if (prefer) {
     const match = pool.find((c) => c.status === prefer);
@@ -2099,7 +2110,14 @@ export async function enrichInboxEntriesWithItemContext(
                 resolveMlSuggestedPrice(merged, entry.promotionType) ??
                 (needsLightningPrice ? null : next.suggestedDiscountedPrice) ??
                 null;
-              const contextNet = netProceedsForDeal(merged.net_proceeds, merged.price, suggested);
+              const contextNet = netProceedsForDeal(
+                ctx.net_proceeds ?? merged.net_proceeds,
+                dealNetAnchor(
+                  [ctx.price, merged.price, ctx.max_discounted_price, merged.max_discounted_price],
+                  suggested,
+                ),
+                suggested,
+              );
               const sameDeal =
                 suggested != null &&
                 entry.suggestedDiscountedPrice != null &&
@@ -2221,8 +2239,11 @@ export async function enrichPromotionItemsWithItemContext(
         const dealPrice =
           resolveMlSuggestedPrice(next, promotionType) ??
           (next.price != null && next.price > 0 ? next.price : null);
-        if (needsLightningPrice) {
-          const netAnchor = contextHadNet ? contextPrice : listPrice;
+        if (needsLightningPrice || contextHadNet) {
+          const netAnchor = dealNetAnchor(
+            [contextPrice, listPrice, next.max_discounted_price],
+            dealPrice,
+          );
           next = {
             ...next,
             net_proceeds: netProceedsForDeal(next.net_proceeds, netAnchor, dealPrice),
@@ -2511,6 +2532,56 @@ export async function createPriceDiscount(
   return result;
 }
 
+function isNoCandidatesError(err: unknown): boolean {
+  return /no candidates found for item/i.test(mlErrorText(err));
+}
+
+/** Oferta vigente que cruza a campanha e faz o ML recusar o candidato. */
+async function explainBlockedCandidate(
+  accountId: string,
+  itemId: string,
+  promotionId: string,
+  promotionType: string,
+): Promise<string | null> {
+  let contexts: MlItemPromotionContext[] = [];
+  try {
+    contexts = await fetchMlItemPromotions(accountId, itemId);
+  } catch {
+    return null;
+  }
+
+  const own = contexts.find(
+    (context) => context.type === promotionType && context.id === promotionId,
+  );
+  let campaignStart = own?.start_date ?? null;
+  let campaignEnd = own?.finish_date ?? own?.end_date ?? null;
+  if (!campaignStart && !campaignEnd) {
+    try {
+      const promo = await getPromotionDetail(accountId, promotionId, promotionType);
+      campaignStart = promo.start_date ?? null;
+      campaignEnd = promo.finish_date ?? promo.deadline_date ?? null;
+    } catch {
+      // sem as datas da campanha, a mensagem genérica continua valendo
+    }
+  }
+
+  return overlappingPromotionMessage({
+    campaignId: promotionId,
+    campaignType: promotionType,
+    campaignStart,
+    campaignEnd,
+    offers: contexts.map((context) => ({
+      id: context.id,
+      type: context.type,
+      status: context.status,
+      name: context.name,
+      startDate: context.start_date,
+      endDate: context.finish_date ?? context.end_date,
+    })),
+    typeLabels: PROMOTION_TYPE_LABELS,
+  });
+}
+
 export async function activatePromotionItem(
   accountId: string,
   itemId: string,
@@ -2526,10 +2597,11 @@ export async function activatePromotionItem(
     "UNHEALTHY_STOCK",
   ]);
   const needsPrice = !noPriceTypes.has(body.promotionType);
+  const requiresOfferId = PROMOTION_TYPES_REQUIRING_OFFER_ID.has(body.promotionType);
   const needsStockResolution =
     PROMOTION_TYPES_REQUIRING_STOCK.has(body.promotionType) || body.promotionType === "DOD";
 
-  let offerId = body.offerId;
+  let offerId = requiresOfferId ? body.offerId : undefined;
   let dealPrice = needsPrice ? body.dealPrice : undefined;
   let stock = body.stock;
   let activationOriginal: number | null = null;
@@ -2537,7 +2609,7 @@ export async function activatePromotionItem(
 
   // Preço: sempre consulta o ML para obter suggested/min/max frescos (evita CREDIBILITY com preço do card).
   // Estoque / offer_id: só quando necessário.
-  const needsMlContext = needsPrice || needsStockResolution || !offerId;
+  const needsMlContext = needsPrice || needsStockResolution || (requiresOfferId && !offerId);
 
   if (needsMlContext) {
     const ctx = await loadItemStockContext(
@@ -2547,7 +2619,9 @@ export async function activatePromotionItem(
       body.promotionType,
       { skipAvailableQuantity: !needsStockResolution },
     );
-    if (ctx.offerId?.startsWith("CANDIDATE-") || !offerId) offerId = ctx.offerId;
+    if (requiresOfferId && (ctx.offerId?.startsWith("CANDIDATE-") || !offerId)) {
+      offerId = ctx.offerId;
+    }
     activationOriginal = ctx.originalPrice;
     activationMax = ctx.maxDiscountedPrice;
 
@@ -2579,22 +2653,17 @@ export async function activatePromotionItem(
     }
   }
 
-  // offer_id só é necessário para tipos específicos (SMART, PRICE_MATCHING, etc.)
-  if (body.promotionType !== "LIGHTNING") {
-    if (!offerId) {
-      offerId = await resolvePromotionOfferId(accountId, itemId, body.promotionId, body.promotionType);
-    }
-
-    if (PROMOTION_TYPES_REQUIRING_OFFER_ID.has(body.promotionType) && !offerId) {
-      throw new Error("OFFER_ID_REQUIRED");
-    }
-  } else {
+  // offer_id só vai nos tipos que o ML exige (SMART, preço competitivo, etc.).
+  if (!requiresOfferId) {
     offerId = undefined;
+  } else if (!offerId) {
+    offerId = await resolvePromotionOfferId(accountId, itemId, body.promotionId, body.promotionType);
+    if (!offerId) throw new Error("OFFER_ID_REQUIRED");
   }
 
   if (needsPrice && (dealPrice == null || !(dealPrice > 0))) {
     const minimumDiscount =
-      body.promotionType === "DEAL"
+      body.promotionType === "DEAL" || body.promotionType === "SELLER_CAMPAIGN"
         ? traditionalCampaignDiscountMessage({
             original_price: activationOriginal,
             max_discounted_price: activationMax,
@@ -2606,26 +2675,33 @@ export async function activatePromotionItem(
     );
   }
 
-  // LIGHTNING (docs ML): POST só com deal_price + stock + promotion_type — sem promotion_id/offer_id.
-  const payload: Record<string, unknown> = {
-    promotion_type: body.promotionType,
-  };
-  if (body.promotionType !== "LIGHTNING") {
-    payload.promotion_id = body.promotionId;
-    if (offerId) payload.offer_id = offerId;
-  }
-  if (dealPrice != null && needsPrice) {
-    payload.deal_price = dealPrice;
-  }
-  if (body.promotionType !== "LIGHTNING" && body.topDealPrice != null) {
-    payload.top_deal_price = body.topDealPrice;
-  }
-  if (stock != null) payload.stock = stock;
+  const payload = buildPromotionOptInPayload({
+    promotionId: body.promotionId,
+    promotionType: body.promotionType,
+    dealPrice,
+    topDealPrice: body.topDealPrice,
+    stock,
+    offerId,
+    needsPrice,
+  });
 
   const path = `/seller-promotions/items/${encodeURIComponent(itemId)}?app_version=v2`;
-  const result = await ml.post(accountId, path, payload);
-  invalidatePromotionsCache(accountId);
-  return result;
+  try {
+    const result = await ml.post(accountId, path, payload);
+    invalidatePromotionsCache(accountId);
+    return result;
+  } catch (err) {
+    if (isNoCandidatesError(err)) {
+      const explained = await explainBlockedCandidate(
+        accountId,
+        itemId,
+        body.promotionId,
+        body.promotionType,
+      );
+      if (explained) throw new Error(explained);
+    }
+    throw err;
+  }
 }
 
 export async function updatePromotionItem(

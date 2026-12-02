@@ -22,6 +22,6 @@ test("resolves the SMART candidate price from the seller percentage", () => {
       original_price: 59.9,
       seller_percentage: 15,
     }),
-    50.92,
+    50.91,
   );
 });
