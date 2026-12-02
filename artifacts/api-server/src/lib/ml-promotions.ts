@@ -15,6 +15,7 @@ import { recordIntegrationError } from "./integration-error-log";
 import { snapshotItemPromotions } from "./integration-error-log-pure";
 import {
   buildPromotionOptInPayload,
+  blockingPriceDiscounts,
   overlappingPromotionMessage,
   PROMOTION_TYPES_REQUIRING_OFFER_ID,
 } from "./promotion-opt-in";
@@ -949,6 +950,8 @@ export type ActivatePromotionItemBody = {
   topDealPrice?: number;
   stock?: number;
   offerId?: string;
+  /** Confirmado pelo vendedor: encerra o desconto individual ativo e tenta a campanha de novo. */
+  replaceBlockingPriceDiscount?: boolean;
 };
 
 export function normalizePromotionOfferId(value: unknown): string | undefined {
@@ -2582,9 +2585,54 @@ async function explainBlockedCandidate(
       name: context.name,
       startDate: context.start_date,
       endDate: context.finish_date ?? context.end_date,
+      price: context.price,
     })),
     typeLabels: PROMOTION_TYPE_LABELS,
   });
+}
+
+async function removeOverlappingPriceDiscounts(
+  accountId: string,
+  itemId: string,
+  promotionId: string,
+  promotionType: string,
+  knownContexts: MlItemPromotionContext[],
+): Promise<number> {
+  const own = knownContexts.find(
+    (context) => context.type === promotionType && context.id === promotionId,
+  );
+  let campaignStart = own?.start_date ?? null;
+  let campaignEnd = own?.finish_date ?? own?.end_date ?? null;
+  if (!campaignStart && !campaignEnd) {
+    try {
+      const promo = await getPromotionDetail(accountId, promotionId, promotionType);
+      campaignStart = promo.start_date ?? null;
+      campaignEnd = promo.finish_date ?? promo.deadline_date ?? null;
+    } catch {
+      // sem as datas, o desconto ativo ainda é o bloqueio visto no log
+    }
+  }
+
+  const blocking = blockingPriceDiscounts({
+    campaignStart,
+    campaignEnd,
+    offers: knownContexts.map((context) => ({
+      id: context.id,
+      type: context.type,
+      status: context.status,
+      startDate: context.start_date,
+      endDate: context.finish_date ?? context.end_date,
+      price: context.price,
+    })),
+  });
+
+  let removed = 0;
+  for (const offer of blocking) {
+    const discountId = offer.id?.trim() || "PRICE_DISCOUNT";
+    await deletePromotionItem(accountId, itemId, discountId, "PRICE_DISCOUNT");
+    removed += 1;
+  }
+  return removed;
 }
 
 export async function activatePromotionItem(
@@ -2716,6 +2764,20 @@ export async function activatePromotionItem(
       error: err,
       itemPromotions,
     });
+    if (body.replaceBlockingPriceDiscount && isNoCandidatesError(err)) {
+      const removed = await removeOverlappingPriceDiscounts(
+        accountId,
+        itemId,
+        body.promotionId,
+        body.promotionType,
+        contexts,
+      );
+      if (removed > 0) {
+        const result = await ml.post(accountId, path, payload);
+        invalidatePromotionsCache(accountId);
+        return result;
+      }
+    }
     if (isNoCandidatesError(err)) {
       const explained = await explainBlockedCandidate(
         accountId,

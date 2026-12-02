@@ -48,6 +48,7 @@ export type PromotionWindow = {
   name?: string | null;
   startDate?: string | null;
   endDate?: string | null;
+  price?: number | null;
 };
 
 const BLOCKING_STATUSES = new Set([
@@ -132,7 +133,24 @@ export function overlappingPromotionMessage(input: {
   const status = ACTIVE_STATUSES.has((offer.status ?? "").toLowerCase()) ? "ativa" : "programada";
   const period = periodText(offer);
   const when = period ? `${status} ${period}` : status;
-  const lead = `Este anúncio já tem a oferta ${title}, ${when}`;
+  const price =
+    typeof offer.price === "number" && Number.isFinite(offer.price)
+      ? ` a ${offer.price.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}`
+      : "";
+  const lead = `Este anúncio já tem a oferta ${title}${price}, ${when}`;
   const closed = lead.endsWith(".") ? lead : `${lead}.`;
   return `${closed} O Mercado Livre não aceita a entrada enquanto essa oferta estiver vigente.`;
+}
+
+/** Desconto individual ativo que cobre a campanha. É o que o ML recusa na entrada. */
+export function blockingPriceDiscounts(input: {
+  campaignStart?: string | null;
+  campaignEnd?: string | null;
+  offers: PromotionWindow[];
+}): PromotionWindow[] {
+  return input.offers.filter((offer) => {
+    if (offer.type !== "PRICE_DISCOUNT") return false;
+    if (!ACTIVE_STATUSES.has((offer.status ?? "").toLowerCase())) return false;
+    return rangesOverlap(input.campaignStart, input.campaignEnd, offer.startDate, offer.endDate);
+  });
 }

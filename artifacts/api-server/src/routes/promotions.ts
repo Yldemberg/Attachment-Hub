@@ -626,13 +626,14 @@ router.post("/promotions/:promotionId/items/:itemId", ...auth, async (req, res) 
   try {
     const promotionId = paramString(req.params.promotionId);
     const itemId = paramString(req.params.itemId);
-    const { accountId, promotionType, dealPrice, topDealPrice, stock, offerId } = req.body as {
+    const { accountId, promotionType, dealPrice, topDealPrice, stock, offerId, replaceBlockingPriceDiscount } = req.body as {
       accountId: string;
       promotionType: string;
       dealPrice?: number;
       topDealPrice?: number;
       stock?: number;
       offerId?: string;
+      replaceBlockingPriceDiscount?: boolean;
     };
 
     if (!accountId || !promotionType) {
@@ -653,6 +654,7 @@ router.post("/promotions/:promotionId/items/:itemId", ...auth, async (req, res) 
       topDealPrice,
       stock,
       offerId,
+      replaceBlockingPriceDiscount: replaceBlockingPriceDiscount === true,
     });
     res.json(result);
   } catch (err) {

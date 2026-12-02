@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  blockingPriceDiscounts,
   buildPromotionOptInPayload,
   overlappingPromotionMessage,
   PROMOTION_TYPES_REQUIRING_OFFER_ID,
@@ -103,4 +104,34 @@ test("keeps the generic candidate message when nothing overlaps", () => {
     ],
   });
   assert.equal(message, null);
+});
+
+test("only the active individual discount that covers the campaign can be replaced", () => {
+  const blocking = blockingPriceDiscounts({
+    campaignStart: "2026-11-27T00:00:00-03:00",
+    campaignEnd: "2026-12-04T23:59:59-03:00",
+    offers: [
+      {
+        id: null,
+        type: "PRICE_DISCOUNT",
+        status: "started",
+        price: 39.9,
+        startDate: "2026-11-25T00:00:00-03:00",
+        endDate: "2026-12-08T23:59:00-03:00",
+      },
+      {
+        id: "P-MLB18377236",
+        type: "DEAL",
+        status: "pending",
+        name: "12.12",
+        price: 75.9,
+        startDate: "2026-12-03T00:00:00-03:00",
+        endDate: "2026-12-13T00:00:00-03:00",
+      },
+    ],
+  });
+
+  assert.equal(blocking.length, 1);
+  assert.equal(blocking[0]?.type, "PRICE_DISCOUNT");
+  assert.equal(blocking[0]?.price, 39.9);
 });

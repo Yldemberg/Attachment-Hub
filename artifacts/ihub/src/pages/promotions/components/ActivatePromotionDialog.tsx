@@ -129,11 +129,13 @@ export function ActivatePromotionDialog({
   const [finalPrice, setFinalPrice] = useState("");
   const [topDealPrice, setTopDealPrice] = useState("");
   const [lastEdited, setLastEdited] = useState<"percent" | "price" | null>(null);
+  const [replacePrompt, setReplacePrompt] = useState<string | null>(null);
   const initializedForRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!open) {
       initializedForRef.current = null;
+      setReplacePrompt(null);
       return;
     }
     if (!item) return;
@@ -189,6 +191,10 @@ export function ActivatePromotionDialog({
           err && typeof err === "object" && "message" in err
             ? String((err as { message: string }).message)
             : "Não foi possível ativar a promoção.";
+        if (/não aceita a entrada enquanto essa oferta estiver vigente/i.test(msg)) {
+          setReplacePrompt(msg.replace(/^HTTP \d+\s*[^:]*:\s*/i, ""));
+          return;
+        }
         toast({ title: "Erro ao ativar", description: msg, variant: "destructive" });
       },
     },
@@ -317,6 +323,7 @@ export function ActivatePromotionDialog({
           ? parsedStock
           : undefined,
         offerId: merged.offerId ?? undefined,
+        ...(replacePrompt ? { replaceBlockingPriceDiscount: true } : {}),
       },
     });
   }
@@ -544,6 +551,13 @@ export function ActivatePromotionDialog({
               </div>
             )}
 
+            {replacePrompt && (
+              <p className="text-sm text-foreground bg-amber-500/10 rounded-lg p-3 border border-amber-500/40">
+                {replacePrompt} Confirmar de novo encerra essa oferta e ativa a campanha. O preço da
+                campanha passa a valer no lugar do desconto.
+              </p>
+            )}
+
             {config.confirmOnly && (
               <p className="text-sm text-muted-foreground bg-muted/30 rounded-lg p-3 border border-border">
                 Esta campanha não exige definição de preço ou quantidade — confirme para participar.
@@ -558,7 +572,13 @@ export function ActivatePromotionDialog({
             disabled={isPending || itemLoading}
             className="w-full h-11 text-sm font-semibold"
           >
-            {isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : "Confirmar"}
+            {isPending ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : replacePrompt ? (
+              "Encerrar desconto e ativar"
+            ) : (
+              "Confirmar"
+            )}
           </Button>
           <Button
             variant="ghost"
