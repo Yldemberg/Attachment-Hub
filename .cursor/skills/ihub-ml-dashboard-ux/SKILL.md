@@ -19,7 +19,7 @@ O vendedor olha o iHub entre um envio e outro. A tela responde primeiro o que ex
 
 ## Erro real
 
-Antes de corrigir uma falha, ler `ihub_error_log` filtrando `area` (estoque, pergunta, pedido, anuncio, full, promocao, conta, outro) e, se for ativação de promoção, também `integration_error_log`. As duas ficam ordenadas por `created_at` descendente e trazem o corpo cru. O toast e o modo demo não substituem essas linhas. Não selecionar `access_token` nem `refresh_token`.
+Antes de corrigir uma falha, ler `ihub_error_log` filtrando `area` (estoque, pergunta, pedido, anuncio, full, promocao, conta, outro) e, se for ativação de promoção, também `integration_error_log`. Se as duas estiverem vazias, a falha foi no app publicado: `GET /api/error-log` em `IHUB_PUBLIC_URL` ou `https://hub.yldemberg.replit.app`, com `Authorization: Bearer` igual a `N8N_WEBHOOK_SECRET`. As linhas trazem o corpo cru. O toast e o modo demo não substituem essas linhas. Não selecionar `access_token` nem `refresh_token`.
 
 ## Não fazer
 

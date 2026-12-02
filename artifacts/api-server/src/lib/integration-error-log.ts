@@ -163,3 +163,52 @@ export function noteLocalError(input: IhubErrorInput): void {
   if (isMarketplaceApiError(input.error)) return;
   void recordIhubError(input);
 }
+
+function rowsOf(result: unknown): Record<string, unknown>[] {
+  if (result && typeof result === "object" && "rows" in result && Array.isArray(result.rows)) {
+    return result.rows as Record<string, unknown>[];
+  }
+  return [];
+}
+
+/** Últimas falhas gravadas no banco deste processo. Sem token. */
+export async function listRecentErrorLogs(limit = 20): Promise<{
+  integrationErrorLog: Record<string, unknown>[];
+  ihubErrorLog: Record<string, unknown>[];
+}> {
+  const db = getDb();
+  const cap = Math.min(Math.max(limit, 1), 50);
+  const integrationErrorLog = await readLogRows(async () => {
+    const result = await db.execute(sql`
+      SELECT created_at, route, ml_nickname, item_id, promotion_id, promotion_type,
+             http_status, request_body, left(response_body, 4000) AS response_body,
+             item_promotions
+      FROM integration_error_log
+      ORDER BY created_at DESC
+      LIMIT ${cap}
+    `);
+    return rowsOf(result);
+  });
+  const ihubErrorLog = await readLogRows(async () => {
+    const result = await db.execute(sql`
+      SELECT created_at, area, route, ml_nickname, resource_id, http_status,
+             request_body, left(response_body, 4000) AS response_body
+      FROM ihub_error_log
+      ORDER BY created_at DESC
+      LIMIT ${cap}
+    `);
+    return rowsOf(result);
+  });
+  return { integrationErrorLog, ihubErrorLog };
+}
+
+async function readLogRows(
+  read: () => Promise<Record<string, unknown>[]>,
+): Promise<Record<string, unknown>[]> {
+  try {
+    return await read();
+  } catch (err) {
+    logger.warn({ err }, "falha ao ler log de erros");
+    return [];
+  }
+}

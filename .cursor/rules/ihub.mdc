@@ -14,5 +14,5 @@ O vendedor usa o iHub entre um envio e outro. A tela responde primeiro o que exi
 - Estoque: abaixo de 5 vermelho, até 20 âmbar, acima verde, via os helpers de @/lib/utils.
 - Encerrar anúncio, espelhar estoque ou ativar promoção pede confirmação.
 - Não commite Client ID, Client Secret, refresh token ou .env.
-- Falha real fica em `integration_error_log` (ativação de promoção, com a lista do anúncio) e em `ihub_error_log` (coluna `area`: estoque, pergunta, pedido, anuncio, full, promocao, conta, outro). Antes de corrigir, ler as linhas recentes das duas tabelas. Não usar o modo demo como se fosse a conta do vendedor. Não selecionar access token nem refresh token.
+- Falha real fica em `integration_error_log` (ativação de promoção, com a lista do anúncio) e em `ihub_error_log` (coluna `area`: estoque, pergunta, pedido, anuncio, full, promocao, conta, outro). Antes de corrigir, ler as linhas recentes das duas tabelas neste banco. Se estiverem vazias, ler `GET /api/error-log` no app publicado (`IHUB_PUBLIC_URL` ou hub.yldemberg.replit.app) com o mesmo segredo de `N8N_WEBHOOK_SECRET`. Não usar o modo demo como se fosse a conta do vendedor. Não selecionar access token nem refresh token.
 - Verifique a rota alterada no browser: filtro de conta, vazio e sucesso. Se o mesmo número aparece no dashboard, confira as duas telas.

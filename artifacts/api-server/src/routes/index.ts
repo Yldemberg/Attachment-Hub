@@ -1,5 +1,6 @@
 import { Router, type IRouter } from "express";
 import healthRouter from "./health";
+import errorLogRouter from "./error-log";
 import authRouter from "./auth";
 import accountsRouter from "./accounts";
 import productsRouter from "./products";
@@ -20,6 +21,7 @@ import adsRouter from "./ads";
 const router: IRouter = Router();
 
 router.use(healthRouter);
+router.use(errorLogRouter);
 router.use(webhooksRouter);
 router.use(authRouter);
 router.use(accountsRouter);
