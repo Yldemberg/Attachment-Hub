@@ -5,6 +5,7 @@ import { getDb } from "../lib/db";
 import { getUserAccountIds } from "../lib/account-scope";
 import { ordersTable, accountsTable } from "@workspace/db/schema";
 import { eq, and, inArray, sql } from "drizzle-orm";
+import { noteLocalError } from "../lib/integration-error-log";
 
 const router = Router();
 const auth = [requireAuth, requireActivePlan];
@@ -97,6 +98,7 @@ router.get("/orders", ...auth, async (req, res) => {
       pagination: { page: pageNum, limit: limitNum, total, totalPages: Math.ceil(total / limitNum) },
     });
   } catch (err) {
+    noteLocalError({ area: "pedido", route: "GET /orders", error: err });
     req.log.error({ err }, "Failed to list orders");
     res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
   }
@@ -135,6 +137,12 @@ router.get("/orders/:id", ...auth, async (req, res) => {
       account: account ?? null,
     });
   } catch (err) {
+    noteLocalError({
+      area: "pedido",
+      route: "GET /orders/:id",
+      resourceId: typeof req.params.id === "string" ? req.params.id : null,
+      error: err,
+    });
     req.log.error({ err }, "Failed to get order");
     res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
   }

@@ -2,6 +2,8 @@ import { getDb } from "./db";
 import { accountsTable } from "@workspace/db/schema";
 import { and, eq, inArray } from "drizzle-orm";
 import { logger } from "./logger";
+import { areaFromCall, resourceIdFromPath } from "./integration-error-log-pure";
+import { recordIhubError } from "./integration-error-log";
 
 const LWA_TOKEN_URL = "https://api.amazon.com/auth/o2/token";
 const SP_API_BASE_URL = "https://sellingpartnerapi-na.amazon.com";
@@ -405,6 +407,21 @@ async function amazonFetch<T>(
   const url = path.startsWith("http") ? path : `${SP_API_BASE_URL}${path}`;
 
   let lastError: Error | null = null;
+  let logged = false;
+  const logFinal = (err: unknown) => {
+    if (logged) return;
+    logged = true;
+    const method = typeof options.method === "string" ? options.method : "GET";
+    const body = typeof options.body === "string" ? options.body : undefined;
+    void recordIhubError({
+      area: areaFromCall(path, body),
+      route: `${method} ${path.split("?")[0]}`,
+      accountId,
+      resourceId: resourceIdFromPath(path),
+      requestBody: body ?? null,
+      error: err,
+    });
+  };
 
   for (let attempt = 0; attempt < retries; attempt++) {
     if (attempt > 0) {
@@ -460,7 +477,9 @@ async function amazonFetch<T>(
     }
   }
 
-  throw lastError ?? new Error("Amazon SP-API request failed");
+  const failed = lastError ?? new Error("Amazon SP-API request failed");
+  logFinal(failed);
+  throw failed;
 }
 
 export const amazon = {

@@ -3,6 +3,8 @@ import { accountsTable } from "@workspace/db/schema";
 import { eq } from "drizzle-orm";
 import { logger } from "./logger";
 import { sellerSkusEqual } from "./product-sku";
+import { areaFromCall, resourceIdFromPath } from "./integration-error-log-pure";
+import { recordIhubError } from "./integration-error-log";
 
 const ML_BASE_URL = "https://api.mercadolibre.com";
 const ML_AUTH_URL = "https://auth.mercadolivre.com.br";
@@ -158,6 +160,21 @@ async function mlFetchMeta<T>(
   const url = path.startsWith("http") ? path : `${ML_BASE_URL}${path}`;
 
   let lastError: Error | null = null;
+  let logged = false;
+  const logFinal = (err: unknown) => {
+    if (logged) return;
+    logged = true;
+    const method = typeof options.method === "string" ? options.method : "GET";
+    const body = typeof options.body === "string" ? options.body : undefined;
+    void recordIhubError({
+      area: areaFromCall(path, body),
+      route: `${method} ${path.split("?")[0]}`,
+      accountId,
+      resourceId: resourceIdFromPath(path),
+      requestBody: body ?? null,
+      error: err,
+    });
+  };
 
   for (let attempt = 0; attempt < retries; attempt++) {
     if (attempt > 0) {
@@ -216,7 +233,10 @@ async function mlFetchMeta<T>(
     } catch (err) {
       clearTimeout(timeoutId);
       const typed = err as Error & { noRetry?: boolean };
-      if (typed.noRetry) throw typed;
+      if (typed.noRetry) {
+        logFinal(typed);
+        throw typed;
+      }
       lastError = typed;
       if (typed.name === "AbortError") {
         lastError = new Error("ML API request timed out");
@@ -225,7 +245,9 @@ async function mlFetchMeta<T>(
     }
   }
 
-  throw lastError ?? new Error("ML API request failed");
+  const failed = lastError ?? new Error("ML API request failed");
+  logFinal(failed);
+  throw failed;
 }
 
 async function mlFetch<T>(

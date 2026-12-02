@@ -6,6 +6,7 @@ import { questionsTable, accountsTable, productsTable } from "@workspace/db/sche
 import { eq, and, inArray, or, sql } from "drizzle-orm";
 import { ml } from "../lib/mercadolivre";
 import { getUserAccountIds } from "../lib/account-scope";
+import { noteLocalError } from "../lib/integration-error-log";
 
 const router = Router();
 const auth = [requireAuth, requireActivePlan];
@@ -86,6 +87,7 @@ router.get("/questions", ...auth, async (req, res) => {
       pagination: { page: pageNum, limit: limitNum, total, totalPages: Math.ceil(total / limitNum) },
     });
   } catch (err) {
+    noteLocalError({ area: "pergunta", route: "GET /questions", error: err });
     req.log.error({ err }, "Failed to list questions");
     res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
   }
@@ -138,6 +140,12 @@ router.get("/questions/:id", ...auth, async (req, res) => {
       account: account ?? null,
     });
   } catch (err) {
+    noteLocalError({
+      area: "pergunta",
+      route: "GET /questions/:id",
+      resourceId: typeof req.params.id === "string" ? req.params.id : null,
+      error: err,
+    });
     req.log.error({ err }, "Failed to get question");
     res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
   }
@@ -192,6 +200,12 @@ router.post("/questions/:id/answer", ...auth, async (req, res) => {
       fromUserId: updated.fromUserId !== null ? Number(updated.fromUserId) : null,
     });
   } catch (err) {
+    noteLocalError({
+      area: "pergunta",
+      route: "POST /questions/:id/answer",
+      resourceId: typeof req.params.id === "string" ? req.params.id : null,
+      error: err,
+    });
     req.log.error({ err }, "Failed to answer question");
     res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
   }

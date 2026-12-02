@@ -16,6 +16,7 @@ import { patchAmazonListingQuantity } from "../lib/amazon-listings";
 import { recordSkuInventoryMovement, replaceMovementListings, upsertSkuMandateQuantity } from "../lib/sku-mandate";
 import { propagateStockBySku, withSkuStockLock } from "../lib/order-mandate-stock";
 import { getUserAccountIds } from "../lib/account-scope";
+import { noteLocalError } from "../lib/integration-error-log";
 import { loadListingStock, skuKey } from "../lib/listing-stock";
 import {
   isAmazonProductRow,
@@ -284,6 +285,7 @@ router.get("/inventory/search", ...auth, async (req, res) => {
     data.sort((a, b) => a.sku.localeCompare(b.sku, "pt-BR"));
     res.json({ data });
   } catch (err) {
+    noteLocalError({ area: "estoque", route: "GET /inventory/search", error: err });
     req.log.error({ err }, "inventory search failed");
     res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
   }
@@ -394,6 +396,12 @@ router.patch("/inventory/sku/:sku/financials", ...auth, async (req, res) => {
       purchasePrice,
     });
   } catch (err) {
+    noteLocalError({
+      area: "estoque",
+      route: "PATCH /inventory/sku/:sku/financials",
+      resourceId: typeof req.params.sku === "string" ? req.params.sku : null,
+      error: err,
+    });
     req.log.error({ err }, "inventory sku financials patch failed");
     res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
   }
@@ -638,6 +646,13 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
           const qty = await readMlFullLocalStockQuantity(product.accountId, product.mlItemId!, sku);
           if (qty != null) localQtys.push(qty);
         } catch (err) {
+          noteLocalError({
+            area: "estoque",
+            route: "POST /inventory/mandate-adjust",
+            accountId: product.accountId,
+            resourceId: product.mlItemId,
+            error: err,
+          });
           req.log.warn(
             { err, productId: product.id, sku },
             "mandate-adjust: failed to read Full local stock baseline",
@@ -701,6 +716,13 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
           results.push({ productId: product.id, mlItemId: "", success: true, reason: null });
         } catch (err) {
           failed++;
+          noteLocalError({
+            area: "estoque",
+            route: "POST /inventory/mandate-adjust",
+            accountId: product.accountId,
+            resourceId: sellerSku,
+            error: err,
+          });
           req.log.warn(
             { err, productId: product.id, sellerSku, sku },
             "mandate-adjust Amazon listing failed",
@@ -830,6 +852,13 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
         }
       } catch (err) {
         failed++;
+        noteLocalError({
+          area: "estoque",
+          route: "POST /inventory/mandate-adjust",
+          accountId: product.accountId,
+          resourceId: mlItemId,
+          error: err,
+        });
         req.log.warn(
           { err, productId: product.id, mlItemId, sku, nickname: label },
           "mandate-adjust: Full listing local stock failed",
@@ -872,6 +901,12 @@ router.post("/inventory/mandate-adjust", ...auth, async (req, res) => {
     });
     });
   } catch (err) {
+    noteLocalError({
+      area: "estoque",
+      route: "POST /inventory/mandate-adjust",
+      resourceId: typeof req.params.sku === "string" ? req.params.sku : null,
+      error: err,
+    });
     req.log.error({ err }, "mandate adjust failed");
     res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
   }
@@ -1004,6 +1039,12 @@ router.post("/inventory/sync-sku", ...auth, async (req, res) => {
     res.json({ synced: propagated.synced, skipped: propagated.skipped, sku, newStock });
     });
   } catch (err) {
+    noteLocalError({
+      area: "estoque",
+      route: "POST /inventory/sync-sku",
+      resourceId: typeof req.params.sku === "string" ? req.params.sku : null,
+      error: err,
+    });
     req.log.error({ err }, "sync-sku failed");
     res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
   }

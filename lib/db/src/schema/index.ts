@@ -13,4 +13,6 @@ export * from "./oauth-states";
 export * from "./listing-prepare-jobs";
 export * from "./listing-templates";
 export * from "./ml-diagnostico-critico";
+export * from "./integration-error-log";
+export * from "./ihub-error-log";
 export * from "./full-gestao";

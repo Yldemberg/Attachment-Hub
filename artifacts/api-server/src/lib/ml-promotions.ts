@@ -11,6 +11,8 @@ import {
   pickActivationOfferId,
   type ItemCandidateSource,
 } from "./promotion-item-candidates";
+import { recordIntegrationError } from "./integration-error-log";
+import { snapshotItemPromotions } from "./integration-error-log-pure";
 import {
   buildPromotionOptInPayload,
   overlappingPromotionMessage,
@@ -2542,12 +2544,15 @@ async function explainBlockedCandidate(
   itemId: string,
   promotionId: string,
   promotionType: string,
+  knownContexts?: MlItemPromotionContext[],
 ): Promise<string | null> {
-  let contexts: MlItemPromotionContext[] = [];
-  try {
-    contexts = await fetchMlItemPromotions(accountId, itemId);
-  } catch {
-    return null;
+  let contexts = knownContexts ?? [];
+  if (!knownContexts) {
+    try {
+      contexts = await fetchMlItemPromotions(accountId, itemId);
+    } catch {
+      return null;
+    }
   }
 
   const own = contexts.find(
@@ -2691,12 +2696,33 @@ export async function activatePromotionItem(
     invalidatePromotionsCache(accountId);
     return result;
   } catch (err) {
+    let contexts: MlItemPromotionContext[] = [];
+    let itemPromotions: unknown = null;
+    try {
+      contexts = await fetchMlItemPromotions(accountId, itemId);
+      itemPromotions = snapshotItemPromotions(contexts);
+    } catch (listErr) {
+      itemPromotions = {
+        error: listErr instanceof Error ? listErr.message : String(listErr),
+      };
+    }
+    await recordIntegrationError({
+      route: "POST /seller-promotions/items/:itemId",
+      accountId,
+      itemId,
+      promotionId: body.promotionId,
+      promotionType: body.promotionType,
+      requestBody: payload,
+      error: err,
+      itemPromotions,
+    });
     if (isNoCandidatesError(err)) {
       const explained = await explainBlockedCandidate(
         accountId,
         itemId,
         body.promotionId,
         body.promotionType,
+        contexts,
       );
       if (explained) throw new Error(explained);
     }

@@ -14,6 +14,7 @@ import {
   resolveStockPropagationSource,
 } from "./mercadolivre";
 import { patchAmazonListingQuantity } from "./amazon-listings";
+import { noteLocalError } from "./integration-error-log";
 import {
   isAmazonProductRow,
   patchVariationJsonQuantity,
@@ -305,6 +306,13 @@ export async function propagateStockBySku(params: {
             reason: null,
           });
         } catch (err) {
+          noteLocalError({
+            area: "estoque",
+            route: "stock-propagation",
+            accountId: target.accountId,
+            resourceId: listingCode,
+            error: err,
+          });
           logger.warn(
             { err, ...logCtx },
             "Stock propagation: failed to update Amazon sibling after retries",
@@ -457,6 +465,13 @@ export async function propagateStockBySku(params: {
           reason: null,
         });
       } catch (err) {
+        noteLocalError({
+          area: "estoque",
+          route: "stock-propagation",
+          accountId: target.accountId,
+          resourceId: listingCode,
+          error: err,
+        });
         logger.warn(
           { err, ...logCtx },
           "Stock propagation: failed to update sibling listing after retries",
@@ -652,6 +667,13 @@ export async function applyMandateStockFromWebhookOrder(sellingAccountId: string
         transition,
       });
     } catch (err) {
+      noteLocalError({
+        area: "estoque",
+        route: "stock-propagation",
+        accountId: sellingAccountId,
+        resourceId: mlItemId,
+        error: err,
+      });
       logger.warn({ err, mlItemId, mlOrderId: order.id }, "Stock propagation: order line failed");
       status = "failed";
     }
@@ -698,6 +720,13 @@ async function propagateSoldLineStock(params: {
   try {
     resolved = await resolveOrderLineWithRetry(sellingAccountId, mlItemId, orderLineItem, soldProduct.sku);
   } catch (err) {
+    noteLocalError({
+      area: "estoque",
+      route: "stock-propagation",
+      accountId: sellingAccountId,
+      resourceId: mlItemId,
+      error: err,
+    });
     logger.warn({ err, mlItemId }, "Stock propagation: failed to fetch post-sale stock from ML");
     return "unresolved";
   }

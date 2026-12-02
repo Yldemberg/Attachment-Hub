@@ -17,6 +17,10 @@ O vendedor olha o iHub entre um envio e outro. A tela responde primeiro o que ex
 - Desenhar tela, KPI, filtro ou fluxo de vendedor Mercado Livre
 - Ajustar o dashboard, perguntas, pedidos, estoque, anúncios críticos, Full, Ads ou promoções
 
+## Erro real
+
+Antes de corrigir uma falha, ler `ihub_error_log` filtrando `area` (estoque, pergunta, pedido, anuncio, full, promocao, conta, outro) e, se for ativação de promoção, também `integration_error_log`. As duas ficam ordenadas por `created_at` descendente e trazem o corpo cru. O toast e o modo demo não substituem essas linhas. Não selecionar `access_token` nem `refresh_token`.
+
 ## Não fazer
 
 - Não inventar métrica, status ou campo que a API do iHub não devolve
