@@ -4,7 +4,7 @@ O diagnóstico lê, nesta ordem: alertas imediatos, resumo do período, curva A 
 
 ## Conta e período
 
-- A conta começa em **Todas as contas**. A curva A e os envios Full exigem uma conta; se só houver uma, ela é usada sem trocar o filtro.
+- A conta começa em **Todas as contas** Mercado Livre. Pedidos, perguntas, estoque crítico e custos extras dessa visão pedem `platform=mercadolivre`, para não somar Amazon. A curva A e os envios Full exigem uma conta; se existir só uma, ela é usada sem trocar o filtro.
 - O resumo (vendas, pedidos, unidades, ticket e variação) usa `date_from` / `date_to` de `/marketplace-health/summary`.
 - A curva A pede `/full/overview` com `period_days=30`. Cobertura e estado só são calculados se a resposta confirmar 30 dias.
 - Product Ads usa o mesmo intervalo. Se a API encurtar a janela, a nota mostra as datas devolvidas.
@@ -13,7 +13,7 @@ O diagnóstico lê, nesta ordem: alertas imediatos, resumo do período, curva A 
 ## Curva A
 
 - Uma linha por SKU Full (`/full/overview`), não por anúncio nem por família.
-- Vendas 30d = `unitsSoldPeriod` dessa janela. Estoque = `stockFull`. Estoque próprio (`localSaleQuantity`) só entra quando o Full é 0 e a API envia o saldo.
+- Vendas 30d = `unitsSoldPeriod` de `/full/overview?period_days=30`. A origem é o pedido sincronizado: item com logística Full, status diferente de cancelado, `date_created` nos 30 dias anteriores a agora. Não é o dia civil de São Paulo nem só `paid`/`confirmed`. Estoque = `stockFull`. Estoque próprio (`localSaleQuantity`) só entra quando o Full é 0 e o snapshot envia o saldo.
 - Cobertura = estoque Full ÷ (vendas 30d ÷ 30).
 - Crítico: até 7 dias, ou Full 0 com venda. Atenção: 8 a 15. Vigilância: 16 a 30. Seguro: acima de 30. Parado: estoque Full acima de 20 e até 1 venda em 30 dias; a cobertura aparece como Excesso.
 - Estoque ou venda ausentes aparecem como Indisponível.

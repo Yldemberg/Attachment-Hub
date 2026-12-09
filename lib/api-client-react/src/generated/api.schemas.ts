@@ -2386,6 +2386,8 @@ export type MarkAllNotificationsRead200 = {
 
 export type GetDashboardSummaryParams = {
   account_id?: string;
+  /** Quando mercadolivre, ignora contas Amazon. */
+  platform?: "mercadolivre";
 };
 
 export type GetMlExtraCostsParams = {
@@ -2394,6 +2396,8 @@ export type GetMlExtraCostsParams = {
    * Chave do mês calendário (YYYY-MM-01). Padrão = mês atual (America/Sao_Paulo).
    */
   period_key?: string;
+  /** Quando mercadolivre, ignora contas Amazon. */
+  platform?: "mercadolivre";
 };
 
 export type GetSalesChartParams = {

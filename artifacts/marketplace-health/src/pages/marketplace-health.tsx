@@ -285,6 +285,7 @@ export default function MarketplaceHealthPage() {
   const selectedAccount = accounts.find((account) => account.id === (accountId || fullAccountId));
   const extraCostsPeriodKey = `${dateTo.slice(0, 7)}-01`;
   const dashboardParams = useMemo(() => ({
+    platform: "mercadolivre" as const,
     ...(accountId ? { account_id: accountId } : {}),
   }), [accountId]);
   const adsParams = useMemo(() => ({
@@ -294,6 +295,7 @@ export default function MarketplaceHealthPage() {
   }), [dateFrom, dateTo, accountId]);
   const extraCostsParams = useMemo(() => ({
     period_key: extraCostsPeriodKey,
+    platform: "mercadolivre" as const,
     ...(accountId ? { account_id: accountId } : {}),
   }), [extraCostsPeriodKey, accountId]);
   const criticalParams = useMemo(() => ({
@@ -714,7 +716,7 @@ export default function MarketplaceHealthPage() {
 
               <section className="report-section" aria-label="Curva A" data-testid="section-curve">
                 <h2>Curva A / 80-20 — risco de ruptura</h2>
-                <p className="report-kicker">Uma linha por SKU Full, não por anúncio. Vendas dos últimos 30 dias. Cobertura = estoque Full ÷ (vendas 30 dias ÷ 30). Crítico até 7 dias ou Full 0 com venda; Atenção 8 a 15; Vigilância 16 a 30; Seguro acima de 30. Parado é estoque Full acima de 20 com até 1 venda.</p>
+                <p className="report-kicker">Uma linha por SKU Full, não por anúncio. As vendas são itens de logística Full nos pedidos já sincronizados, exceto cancelados, nos 30 dias anteriores a agora pela data de criação — não é o calendário de São Paulo do resumo. Cobertura = estoque Full ÷ (essas vendas ÷ 30). Crítico até 7 dias ou Full 0 com venda; Atenção 8 a 15; Vigilância 16 a 30; Seguro acima de 30. Parado é estoque Full acima de 20 com até 1 venda.</p>
                 {!demoMode && !showOps ? <p className="report-prose">A curva A fica na visão de contas próprias.</p> : null}
                 {!demoMode && showOps && !fullAccountId ? <p className="report-prose" data-testid="curve-needs-account">Selecione uma conta. A curva A não soma várias contas.</p> : null}
                 {(demoMode || (showOps && !!fullAccountId)) && (demoMode || fullQuery.isSuccess) ? (
@@ -832,8 +834,10 @@ export default function MarketplaceHealthPage() {
                 <h2>Limitações da API</h2>
                 <p className="limits-note">
                   Visitas, taxa de conversão e qualidade do anúncio não vêm nesta consulta e não são estimadas.
-                  {" "}Reclamações e devoluções também não. A curva A usa 30 dias e uma conta; o resumo segue o período filtrado; os custos extras são do mês calendário.
-                  {" "}Estoque próprio só aparece quando o Full está em zero e a API traz o saldo local. Vendas de Ads só entram quando a campanha devolve <span lang="en">units_quantity</span>.
+                  {" "}Reclamações e devoluções também não. O resumo segue o período filtrado em America/Sao_Paulo. A curva A não usa esse calendário: a janela é móvel, pela data de criação do pedido sincronizado.
+                  {" "}Os custos extras são do mês calendário de faturamento do Mercado Livre. Estoque próprio só aparece quando o Full está em zero e o snapshot traz o saldo local.
+                  {" "}Vendas de Ads só entram quando a campanha devolve <span lang="en">units_quantity</span>. A lista de campanhas para em 1.000 linhas.
+                  {" "}Os envios citados nos alertas são inbounds cadastrados no iHub, no máximo os 30 mais recentes, não a agenda de coleta do Mercado Livre.
                   {view.availability.snapshotHistory ? " O histórico do catálogo começa no primeiro dia em que este painel foi consultado." : ""}
                 </p>
               </section>
