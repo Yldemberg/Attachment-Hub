@@ -41,8 +41,17 @@ export type AdsCampaignRow = {
   impressions: number;
   cpc: number;
   roasTarget: number | null;
+  /** Unidades atribuídas (`units_quantity`). Null se a métrica não veio na resposta. */
+  unitsQuantity: number | null;
   alertBucket: AdsAlertBucketId;
 };
+
+export function unitsQuantityFromMetrics(metrics?: MlCampaignMetrics | null): number | null {
+  const raw = metrics?.units_quantity;
+  if (raw == null) return null;
+  const value = Number(raw);
+  return Number.isFinite(value) ? Math.round(value) : null;
+}
 
 export type AdsDailyPoint = {
   date: string;
@@ -497,6 +506,7 @@ function mapCampaigns(accountId: string, rows: MlCampaignRow[]): AdsCampaignRow[
       const roasTarget = resolveRoasTarget(row);
       const alertBucket = classifyCampaign(cost, revenue, roas, roasTarget);
       const id = row.id != null ? String(row.id) : `${accountId}-${row.name ?? "campaign"}`;
+      const unitsQuantity = unitsQuantityFromMetrics(row.metrics ?? row.metrics_summary);
       return {
         id,
         name: row.name?.trim() || `Campanha ${id}`,
@@ -509,10 +519,11 @@ function mapCampaigns(accountId: string, rows: MlCampaignRow[]): AdsCampaignRow[
         impressions,
         cpc,
         roasTarget,
+        unitsQuantity,
         alertBucket,
       };
     })
-    .filter((c) => c.cost > 0 || c.revenue > 0 || c.clicks > 0 || c.impressions > 0 || Boolean(c.status));
+    .filter((c) => c.cost > 0 || c.revenue > 0 || c.clicks > 0 || c.impressions > 0 || (c.unitsQuantity ?? 0) > 0 || Boolean(c.status));
 }
 
 async function fetchOverviewForAccount(

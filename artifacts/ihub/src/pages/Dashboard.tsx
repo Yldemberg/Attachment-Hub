@@ -137,10 +137,10 @@ interface MlExtraCostsData {
   selectedPeriodKey?: string | null;
   periodFrom?: string | null;
   periodTo?: string | null;
-  productAds?: number;
-  fullShipping?: number;
-  fullStorage?: number;
-  totalExtraCosts?: number;
+  productAds?: number | null;
+  fullShipping?: number | null;
+  fullStorage?: number | null;
+  totalExtraCosts?: number | null;
   available?: boolean;
   message?: string | null;
   availablePeriods?: Array<{
@@ -393,19 +393,19 @@ export default function Dashboard() {
               <div className="rounded-lg border border-border bg-muted/30 px-3 py-2.5">
                 <p className="text-muted-foreground text-xs">Product Ads</p>
                 <p className="text-base font-semibold text-foreground tabular-nums mt-1">
-                  {formatCurrency(extraCosts.productAds ?? 0)}
+                  {formatCurrency(extraCosts.productAds)}
                 </p>
               </div>
               <div className="rounded-lg border border-border bg-muted/30 px-3 py-2.5">
                 <p className="text-muted-foreground text-xs">Full — envios / coleta</p>
                 <p className="text-base font-semibold text-foreground tabular-nums mt-1">
-                  {formatCurrency(extraCosts.fullShipping ?? 0)}
+                  {formatCurrency(extraCosts.fullShipping)}
                 </p>
               </div>
               <div className="rounded-lg border border-border bg-muted/30 px-3 py-2.5">
                 <p className="text-muted-foreground text-xs">Full — armazenamento</p>
                 <p className="text-base font-semibold text-foreground tabular-nums mt-1">
-                  {formatCurrency(extraCosts.fullStorage ?? 0)}
+                  {formatCurrency(extraCosts.fullStorage)}
                 </p>
               </div>
             </div>

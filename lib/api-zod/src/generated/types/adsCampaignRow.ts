@@ -19,5 +19,7 @@ export interface AdsCampaignRow {
   impressions: number;
   cpc: number;
   roasTarget?: number | null;
+  /** Unidades atribuídas (units_quantity). Null se a métrica não veio na resposta. */
+  unitsQuantity?: number | null;
   alertBucket: AdsCampaignRowAlertBucket;
 }

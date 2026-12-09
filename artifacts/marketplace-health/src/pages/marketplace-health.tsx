@@ -5,80 +5,54 @@ import {
   getGetAdsOverviewQueryKey,
   getGetConnectUrlQueryKey,
   getGetDashboardSummaryQueryKey,
-  getGetFullFamiliesQueryKey,
-  getGetLowStockProductsQueryKey,
+  getGetFullOverviewQueryKey,
   getGetMarketplaceHealthSummaryQueryKey,
   getGetMlExtraCostsQueryKey,
   getListAccountsQueryKey,
   getListCriticalAdsQueryKey,
+  getListFullInboundsQueryKey,
   useConsentToMarketplaceDiagnostic,
   useGetAdsOverview,
   useGetConnectUrl,
   useGetDashboardSummary,
-  useGetFullFamilies,
-  useGetLowStockProducts,
+  useGetFullOverview,
   useGetMarketplaceHealthSummary,
   useGetMlExtraCosts,
   useListAccounts,
   useListCriticalAds,
+  useListFullInbounds,
   useRevokeMarketplaceDiagnostic,
   useSyncAccount,
 } from "@workspace/api-client-react";
 import type {
   AdsCampaignRow,
-  CriticalAd,
-  FullFamilyCard,
-  GetFullFamiliesPeriodDays,
+  FullInboundShipment,
+  FullOverviewItem,
   MarketplaceHealthSummary,
-  Product,
 } from "@workspace/api-client-react";
-import { useIsMobile } from "@/hooks/use-mobile";
 import {
-  Activity,
-  AlertTriangle,
-  ArrowDownRight,
-  ArrowUpRight,
-  BarChart3,
+  CURVE_STATE_LABEL,
+  buildCurveRows,
+  type CurveInput,
+  type CurveState,
+} from "@/lib/diagnosis";
+import {
   Check,
   ChevronDown,
   CircleAlert,
-  CircleHelp,
-  Database,
   Download,
   Eye,
-  EyeOff,
   LayoutDashboard,
   Link2,
   LoaderCircle,
-  Lock,
-  Megaphone,
-  Minus,
   Moon,
-  Package,
   Printer,
   RefreshCw,
   ShieldCheck,
-  ShoppingBag,
   Store,
   Sun,
-  Tag,
   X,
 } from "lucide-react";
-import {
-  Area,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ComposedChart,
-  LabelList,
-  Line,
-  LineChart,
-  Legend,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 
 type DemoView = MarketplaceHealthSummary;
 const isoToday = () => {
@@ -110,8 +84,6 @@ const refreshIntervals: { label: string; value: number | false }[] = [
   { label: "A cada 15 minutos", value: 900000 },
   { label: "A cada 1 hora", value: 3600000 },
 ];
-const brl = (value: number) =>
-  new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }).format(value);
 const brlExact = (value: number) =>
   new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", minimumFractionDigits: 2 }).format(value);
 const integer = (value: number) => new Intl.NumberFormat("pt-BR").format(value);
@@ -122,28 +94,59 @@ const monthLabel = (ymd: string) => {
   const label = new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(new Date(year, month - 1, 1));
   return label.charAt(0).toUpperCase() + label.slice(1);
 };
-const fullPeriodDays = (from: string, to: string): GetFullFamiliesPeriodDays => {
-  const days = Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000) + 1;
-  if (days <= 7) return 7;
-  if (days <= 15) return 15;
-  if (days <= 30) return 30;
-  return 60;
-};
 const shortDate = (date: string) => {
   const [year, month, day] = date.slice(0, 10).split("-").map(Number);
   return new Date(year, month - 1, day).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }).replace(".", "");
 };
+const ymdOf = (value: unknown) => {
+  if (typeof value === "string") return value.slice(0, 10);
+  if (value instanceof Date && Number.isFinite(value.getTime())) {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Sao_Paulo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(value);
+    return parts;
+  }
+  return "";
+};
+const finiteNumber = (value: unknown): number | null =>
+  typeof value === "number" && Number.isFinite(value) ? value : null;
+const percentText = (ratioValue: number) =>
+  `${(ratioValue * 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+const percentChange = (current: number | null, previous: number | null) => {
+  if (current == null || previous == null || previous === 0) return null;
+  return ((current - previous) / Math.abs(previous)) * 100;
+};
+const deltaText = (current: number | null, previous: number | null) => {
+  const delta = percentChange(current, previous);
+  if (delta == null) return "—";
+  const abs = Math.abs(delta).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  if (delta > 0) return `+${abs}%`;
+  if (delta < 0) return `−${abs}%`;
+  return "0%";
+};
+const roasText = (cost: number, revenue: number, roas: number) => {
+  if (!(cost > 0)) return "—";
+  const value = roas > 0 ? roas : revenue / cost;
+  return Number.isFinite(value) ? roasLabel(value) : "—";
+};
+const acosText = (cost: number, revenue: number) => (revenue > 0 ? percentText(cost / revenue) : "—");
+const ctrText = (clicks: number, impressions: number) => (impressions > 0 ? percentText(clicks / impressions) : "—");
+const moneyCell = (value: number | null | undefined) => (value == null ? "Indisponível" : brlExact(value));
+
 const demoData: DemoView = {
   period: { dateFrom: dateAgo(29), dateTo: isoToday() },
   accounts: [{ id: "demo-vila", name: "Vila do Norte", accountType: "owner", lastSyncAt: new Date().toISOString() }],
-  sales: { gmv: 184730, orders: 426, units: 583, averageOrderValue: 433.64 },
-  previousSales: { gmv: 162480, orders: 391, units: 521, averageOrderValue: 415.55 },
+  sales: { gmv: 184730.4, orders: 426, units: 583, averageOrderValue: 433.64 },
+  previousSales: { gmv: 162480.2, orders: 391, units: 521, averageOrderValue: 415.55 },
   catalog: {
     activeListings: 1824, pausedListings: 117, fullListings: 642, flexListings: 286, totalListings: 1941,
     uniqueSkus: 1428, averageListingsPerSku: 1.17, missingSkuListings: 83,
     snapshots: Array.from({ length: 12 }, (_, index) => ({
       date: dateAgo((11 - index) * 2),
-      activeListings: 1692 + index * 12 + (index % 3) * 8,
+      activeListings: 1692 + index * 12,
       pausedListings: 154 - index * 3,
       fullListings: 574 + index * 6,
       flexListings: 232 + index * 5,
@@ -157,343 +160,66 @@ const demoData: DemoView = {
     const scale = [0.66, 0.85, 0.76, 1.01, 0.82, 1.19, 1.06, 0.72, 0.89, 0.98, 0.81, 1.15, 1.04, 1.29][index];
     return { date: dateAgo(27 - index), gmv: Math.round(5200 * scale), orders: Math.round(12 * scale), units: Math.round(16 * scale) };
   }),
-  salesByAccount: [{ accountId: "demo-vila", accountName: "Vila do Norte", gmv: 184730, orders: 426, units: 583 }],
+  salesByAccount: [{ accountId: "demo-vila", accountName: "Vila do Norte", gmv: 184730.4, orders: 426, units: 583 }],
   availability: { visits: false, conversionRate: false, listingQuality: false, snapshotHistory: true },
 };
 
-type Tone = "critical" | "attention" | "safe" | "unavailable" | "neutral";
-type HeaderLevel = "critical" | "attention" | "partial" | "clear" | "checking" | "demo" | "info" | "error";
+const demoCurve: CurveInput[] = [
+  { id: "demo-bag", name: "Mochila urbana 20 L", sales: 42, stockFull: 0, localStock: null },
+  { id: "demo-case", name: "Estojo cinza", sales: 18, stockFull: 6, localStock: null },
+  { id: "demo-bottle", name: "Garrafa 500 ml", sales: 11, stockFull: 8, localStock: null },
+  { id: "demo-notebook", name: "Caderno A5", sales: 24, stockFull: 90, localStock: null },
+  { id: "demo-key", name: "Chaveiro", sales: 1, stockFull: 30, localStock: null },
+];
 
-const toneCopy: Record<Exclude<Tone, "neutral">, string> = {
-  critical: "Crítico",
-  attention: "Atenção",
-  safe: "Nenhum",
-  unavailable: "Não verificado",
-};
+const demoCampaigns: AdsCampaignRow[] = [
+  { id: "demo-ads-1", name: "Mochila urbana", accountId: "demo", cost: 210, revenue: 1785, roas: 8.5, clicks: 320, impressions: 8000, cpc: 0.66, unitsQuantity: 40, alertBucket: "on_track" },
+  { id: "demo-ads-2", name: "Caderno A5", accountId: "demo", cost: 86.4, revenue: 972, roas: 11.25, clicks: 140, impressions: 4100, cpc: 0.62, unitsQuantity: 18, alertBucket: "on_track" },
+  { id: "demo-ads-3", name: "Kit demonstração", accountId: "demo", cost: 0, revenue: 0, roas: 0, clicks: 12, impressions: 900, cpc: 0, unitsQuantity: null, alertBucket: "on_track" },
+];
 
-function countTone(loading: boolean, errored: boolean, count: number | null, whenPositive: "critical" | "attention"): Tone {
-  if (loading) return "neutral";
-  if (errored || count === null) return "unavailable";
-  return count === 0 ? "safe" : whenPositive;
+function StateSeal({ state }: { state: CurveState }) {
+  return <span className={`state-seal state-${state}`}>{CURVE_STATE_LABEL[state]}</span>;
 }
 
-function shownCount(tone: Tone, count: number | null) {
-  if (tone === "neutral" || tone === "unavailable" || count === null) return "—";
-  return integer(count);
-}
-
-type MetricFormat = "currency" | "money" | "number" | "roas" | "ratio";
-
-function finiteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-function ratio(numerator: number, denominator: number): number | null {
-  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator === 0) return null;
-  return numerator / denominator;
-}
-
-function percentChange(current: number | null, previous: number | null): number | null {
-  if (current == null || previous == null || previous === 0) return null;
-  return ((current - previous) / Math.abs(previous)) * 100;
-}
-
-function percentText(ratioValue: number): string {
-  return `${(ratioValue * 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
-}
-
-function formatMetric(value: number, format: MetricFormat) {
-  if (format === "currency") return brl(value);
-  if (format === "money") return brlExact(value);
-  if (format === "roas") return roasLabel(value);
-  if (format === "ratio") return percentText(value);
-  return integer(value);
-}
-
-function MetricCard({ label, value, previous, format = "number", detail, deltaPct, loading, comparisonLabel, higherIsBetter = true, missing }: {
-  label: string;
-  value: number | null;
-  previous?: number;
-  format?: MetricFormat;
-  detail?: string;
-  deltaPct?: number | null;
-  loading?: boolean;
-  comparisonLabel?: string;
-  higherIsBetter?: boolean;
-  missing?: boolean;
-}) {
-  const absent = !loading && (missing || value == null);
-  const computed = !absent && value != null && previous && previous !== 0 ? ((value - previous) / previous) * 100 : null;
-  const delta = absent ? null : deltaPct !== undefined ? deltaPct : computed;
-  const improved = delta !== null && delta !== 0 && (higherIsBetter ? delta > 0 : delta < 0);
-  const changeWord = delta === null ? "" : delta === 0 ? "sem mudança" : improved ? "melhora" : "piora";
-  const pct = delta === null ? "" : `${Math.abs(delta).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
-  const deltaClass = delta === null || delta === 0 ? "flat" : improved ? "positive" : "negative";
+function ReportTable({ caption, children }: { caption: string; children: ReactNode }) {
   return (
-    <article className="metric-card" aria-label={label}>
-      <div className="metric-top"><span>{label}</span></div>
-      <div className="metric-value">{loading ? "—" : absent ? "Indisponível" : formatMetric(value as number, format)}</div>
-      <div className="metric-foot">
-        {!absent && delta !== null && !loading ? (
-          <span className={`delta ${deltaClass}`}>
-            {delta > 0 ? <ArrowUpRight size={14} aria-hidden /> : delta < 0 ? <ArrowDownRight size={14} aria-hidden /> : <Minus size={14} aria-hidden />}
-            <span>{pct}</span>
-            <span className="delta-word">{changeWord}</span>
-            {comparisonLabel ? <span className="delta-label">{comparisonLabel}</span> : null}
-          </span>
-        ) : null}
-        {(loading || delta === null || !comparisonLabel) && detail ? <span>{detail}</span> : null}
-      </div>
-    </article>
-  );
-}
-
-function LinkedMetric({ href, label, value, detail, tone, testId, icon, priority = false }: {
-  href: string;
-  label: string;
-  value: string;
-  detail: string;
-  tone: Tone;
-  testId: string;
-  icon: ReactNode;
-  priority?: boolean;
-}) {
-  return (
-    <a className={`metric-card metric-link tone-${tone}${priority ? " is-priority" : ""}`} href={href} data-testid={testId}>
-      <div className="metric-top">
-        <span>{label}</span>
-        <span className="metric-mark" aria-hidden>{icon}</span>
-      </div>
-      <div className="metric-value">{tone === "neutral" || tone === "unavailable" ? "—" : value}</div>
-      <div className="metric-foot">
-        {tone === "neutral" ? <span>Carregando</span> : <span className={`tone-badge tone-${tone}`}>{toneCopy[tone]}</span>}
-        <span>{detail}</span>
-      </div>
-    </a>
-  );
-}
-
-type ActionRow = {
-  key: string;
-  subject: string;
-  problem: string;
-  impact: string;
-  next: string;
-  href: string;
-  rank: number;
-};
-
-const FULL_STATUS_LABEL: Record<string, string> = {
-  ruptura: "Ruptura",
-  critico: "Crítico",
-  saudavel: "Saudável",
-  parado: "Parado",
-};
-
-function stockCriticalQuantity(product: Product): number | null {
-  const lines = (product as Product & { stockLines?: Array<{ quantity?: number | null }> }).stockLines;
-  if (Array.isArray(lines)) {
-    const critical = lines
-      .map((line) => line?.quantity)
-      .filter((qty): qty is number => typeof qty === "number" && Number.isFinite(qty) && qty < 5);
-    if (critical.length > 0) return Math.min(...critical);
-  }
-  if (Number.isFinite(product.availableQuantity) && product.availableQuantity < 5) return product.availableQuantity;
-  return null;
-}
-
-function shareLabel(value: number): string {
-  if (!Number.isFinite(value)) return "Participação indisponível";
-  return `${value.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}% das vendas`;
-}
-
-function buildActionRows(input: {
-  pendingOrders: number | null;
-  unansweredQuestions: number | null;
-  criticalStockCount: number | null;
-  lowStock: Product[] | null;
-  lowStockFailed: boolean;
-  criticalAds: CriticalAd[] | null;
-  criticalAdsTotal: number | null;
-  families: FullFamilyCard[] | null;
-  campaigns: AdsCampaignRow[] | null;
-  adsReady: boolean;
-  spentNoSales: { quantity: number; cost: number } | null;
-}): ActionRow[] {
-  const rows: ActionRow[] = [];
-  if (input.pendingOrders != null && input.pendingOrders > 0) {
-    rows.push({
-      key: "pending-orders",
-      subject: "Pedidos pendentes",
-      problem: "Pedidos confirmados aguardando ação",
-      impact: `${integer(input.pendingOrders)} ${input.pendingOrders === 1 ? "pedido" : "pedidos"}`,
-      next: "Abrir pedidos",
-      href: "/orders",
-      rank: 10,
-    });
-  }
-  if (input.unansweredQuestions != null && input.unansweredQuestions > 0) {
-    rows.push({
-      key: "questions",
-      subject: "Perguntas sem resposta",
-      problem: "Perguntas abertas sem resposta",
-      impact: `${integer(input.unansweredQuestions)} ${input.unansweredQuestions === 1 ? "pergunta" : "perguntas"}`,
-      next: "Responder perguntas",
-      href: "/questions",
-      rank: 20,
-    });
-  }
-  if (input.lowStock && input.lowStock.length > 0) {
-    [...input.lowStock]
-      .sort((left, right) => {
-        const leftQty = stockCriticalQuantity(left);
-        const rightQty = stockCriticalQuantity(right);
-        if (leftQty == null && rightQty == null) return 0;
-        if (leftQty == null) return 1;
-        if (rightQty == null) return -1;
-        return leftQty - rightQty;
-      })
-      .slice(0, 10)
-      .forEach((product, index) => {
-        const qty = stockCriticalQuantity(product);
-        rows.push({
-          key: `stock-${product.id}`,
-          subject: product.title?.trim() || product.mlItemId || product.sku || "Anúncio sem nome",
-          problem: "Estoque crítico",
-          impact: qty == null ? "Quantidade crítica indisponível" : `${integer(qty)} un. abaixo de 5`,
-          next: "Abrir anúncio",
-          href: `/products/${encodeURIComponent(product.id)}`,
-          rank: 30 + index / 100,
-        });
-      });
-  } else if ((input.lowStockFailed || input.lowStock?.length === 0) && input.criticalStockCount != null && input.criticalStockCount > 0) {
-    rows.push({
-      key: "stock-category",
-      subject: "Estoque crítico",
-      problem: "Anúncios com quantidade conhecida abaixo de 5",
-      impact: `${integer(input.criticalStockCount)} anúncios. A lista individual não veio nesta resposta.`,
-      next: "Abrir produtos",
-      href: "/products",
-      rank: 30,
-    });
-  }
-  if (input.criticalAds && input.criticalAds.length > 0) {
-    input.criticalAds.slice(0, 10).forEach((ad, index) => {
-      const firstProblem = ad.problemas?.split("\n").map((line) => line.trim()).find(Boolean);
-      const days = ad.diasSemVend?.trim();
-      rows.push({
-        key: `critical-${ad.itemId}`,
-        subject: ad.titulo?.trim() || ad.itemId,
-        problem: firstProblem || "Problema não descrito nesta resposta",
-        impact: days ? `Sem venda: ${days}` : "Dias sem venda indisponíveis",
-        next: "Abrir anúncios críticos",
-        href: "/critical-ads",
-        rank: 50 + index / 100,
-      });
-    });
-  } else if (input.criticalAds && input.criticalAds.length === 0 && input.criticalAdsTotal != null && input.criticalAdsTotal > 0) {
-    rows.push({
-      key: "critical-category",
-      subject: "Anúncios críticos",
-      problem: "Diagnóstico, sem venda ou pausado com estoque",
-      impact: `${integer(input.criticalAdsTotal)} anúncios. A lista individual não veio nesta resposta.`,
-      next: "Abrir anúncios críticos",
-      href: "/critical-ads",
-      rank: 50,
-    });
-  }
-  if (input.families) {
-    const familyRows: Array<{ family: FullFamilyCard; kind: "risk" | "box" | "promo"; rank: number }> = [];
-    for (const family of input.families) {
-      const atRisk = family.isPareto && (family.status === "ruptura" || family.status === "critico");
-      if (atRisk) familyRows.push({ family, kind: "risk", rank: family.status === "ruptura" ? 60 : 62 });
-      else if (family.boxLocked) familyRows.push({ family, kind: "box", rank: 64 });
-      else if (family.isPareto && family.onPromotionCount === 0) familyRows.push({ family, kind: "promo", rank: 66 });
-    }
-    familyRows
-      .sort((left, right) => left.rank - right.rank || right.family.paretoSharePct - left.family.paretoSharePct)
-      .slice(0, 10)
-      .forEach((row, index) => {
-        const share = shareLabel(row.family.paretoSharePct);
-        const units = Number.isFinite(row.family.unitsSoldPeriod) ? `${integer(row.family.unitsSoldPeriod)} un. no período` : null;
-        const status = FULL_STATUS_LABEL[row.family.status] ?? row.family.status;
-        let problem = "80/20 em risco";
-        let impact = [status, share, units].filter(Boolean).join(" · ");
-        if (row.kind === "box") {
-          problem = "Caixa travada";
-          const coverage = finiteNumber(row.family.winnerCoverageDays);
-          impact = [
-            row.family.boxLockedByLabel?.trim() || "Variação responsável indisponível",
-            coverage == null ? null : `cobertura do vencedor: ${coverage.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} dias`,
-            share,
-          ].filter(Boolean).join(" · ");
-        } else if (row.kind === "promo") {
-          problem = "80/20 sem promoção";
-          impact = [share, units].filter(Boolean).join(" · ");
-        }
-        rows.push({
-          key: `family-${row.family.id}-${row.kind}`,
-          subject: row.family.name?.trim() || "Família sem nome",
-          problem,
-          impact,
-          next: "Abrir anúncios Full",
-          href: "/anuncios-full",
-          rank: row.rank + index / 100,
-        });
-      });
-  }
-  if (input.adsReady && input.campaigns) {
-    const troubled = input.campaigns
-      .filter((campaign) => campaign.alertBucket === "spent_no_sales" || campaign.alertBucket === "below_target")
-      .sort((left, right) => {
-        const weight = (bucket: string) => (bucket === "spent_no_sales" ? 0 : 1);
-        return weight(left.alertBucket) - weight(right.alertBucket) || right.cost - left.cost;
-      })
-      .slice(0, 10);
-    if (troubled.length > 0) {
-      troubled.forEach((campaign, index) => {
-        const noSales = campaign.alertBucket === "spent_no_sales";
-        rows.push({
-          key: `campaign-${campaign.id}`,
-          subject: campaign.name?.trim() || "Campanha sem nome",
-          problem: noSales ? "Ads com gasto e sem venda" : "Ads abaixo da meta",
-          impact: `Gasto ${brlExact(campaign.cost)} · faturamento ${brlExact(campaign.revenue)}`,
-          next: "Abrir Ads",
-          href: "/ads",
-          rank: (noSales ? 80 : 82) + index / 100,
-        });
-      });
-    } else if (input.spentNoSales && input.spentNoSales.quantity > 0) {
-      rows.push({
-        key: "ads-no-sales-category",
-        subject: "Ads sem venda",
-        problem: "Campanhas com gasto e sem venda",
-        impact: `${integer(input.spentNoSales.quantity)} campanhas · ${brlExact(input.spentNoSales.cost)} de gasto. A lista de campanhas não veio nesta resposta.`,
-        next: "Abrir Ads",
-        href: "/ads",
-        rank: 80,
-      });
-    }
-  }
-  return rows.sort((left, right) => left.rank - right.rank).slice(0, 10);
-}
-
-function SkeletonDashboard() {
-  return (
-    <div className="skeleton-stack" aria-busy="true" aria-label="Carregando painel">
-      <div className="metric-grid action-grid">
-        {[0, 1, 2, 3, 4].map((item) => <div className="skeleton-block h-28" key={item} />)}
-      </div>
-      <div className="metric-grid money-grid">
-        {[0, 1, 2, 3, 4, 5].map((item) => <div className="skeleton-block h-24" key={item} />)}
-      </div>
-      <div className="skeleton-block h-72" />
+    <div className="report-scroll">
+      <table className="report-table">
+        <caption className="sr-only">{caption}</caption>
+        {children}
+      </table>
     </div>
   );
 }
 
+function inboundUnits(shipment: FullInboundShipment): number | null {
+  let sum = 0;
+  let any = false;
+  for (const item of shipment.items ?? []) {
+    if (typeof item.quantity === "number" && Number.isFinite(item.quantity)) {
+      sum += item.quantity;
+      any = true;
+    }
+  }
+  return any ? sum : null;
+}
+
+function curveInputsFromOverview(items: FullOverviewItem[]): CurveInput[] {
+  return items.map((item, index) => {
+    const stockFull = finiteNumber(item.stockFull);
+    const local = stockFull === 0 ? finiteNumber(item.localSaleQuantity) : null;
+    return {
+      id: item.sku || item.productId || item.mlItemId || `sku-${index}`,
+      name: item.title?.trim() || item.sku || "Produto sem nome",
+      sales: finiteNumber(item.unitsSoldPeriod),
+      stockFull,
+      localStock: local,
+    };
+  });
+}
+
 export default function MarketplaceHealthPage() {
-  const isMobile = useIsMobile();
   const queryClient = useQueryClient();
   const accountsQuery = useListAccounts({
     query: {
@@ -510,9 +236,7 @@ export default function MarketplaceHealthPage() {
   const [comparisonPeriod, setComparisonPeriod] = useState<"none" | "previous" | "previous_month" | "previous_year" | "custom">("previous");
   const [comparisonFrom, setComparisonFrom] = useState(dateAgo(59));
   const [comparisonTo, setComparisonTo] = useState(dateAgo(30));
-  const [chartGranularity, setChartGranularity] = useState<"day" | "week" | "month">("day");
   const [accountId, setAccountId] = useState("");
-  const [accountChosen, setAccountChosen] = useState(false);
   const [accountType, setAccountType] = useState<"owner" | "prospect">("owner");
   const [listingStatus, setListingStatus] = useState("all");
   const [logisticType, setLogisticType] = useState("all");
@@ -533,18 +257,6 @@ export default function MarketplaceHealthPage() {
   const comparisonRangeIsValid = comparisonPeriod !== "custom"
     || (comparisonFrom <= comparisonTo && comparisonRangeDays === currentRangeDays && comparisonRangeDays < 366);
   const rangeIsValid = dateFrom <= dateTo && currentRangeDays < 366 && comparisonRangeIsValid;
-  const defaultPoolReady = accounts.some((account) => account.platform === "mercadolivre" && account.accountType === accountType);
-  const awaitingDefaultAccount = !demoMode
-    && !accountChosen
-    && !accountsQuery.isError
-    && (accountsQuery.isLoading || (accountId === "" && defaultPoolReady));
-
-  useEffect(() => {
-    if (accountChosen || accountsQuery.isLoading || accountsQuery.isError || accountId !== "") return;
-    const pool = accounts.filter((account) => account.platform === "mercadolivre" && account.accountType === accountType);
-    const first = pool.find((account) => account.isActive) ?? pool[0];
-    if (first) setAccountId(first.id);
-  }, [accountChosen, accountsQuery.isLoading, accountsQuery.isError, accounts, accountId, accountType]);
 
   const queryParams = useMemo(() => ({
     date_from: dateFrom,
@@ -558,7 +270,7 @@ export default function MarketplaceHealthPage() {
   }), [dateFrom, dateTo, comparisonPeriod, comparisonFrom, comparisonTo, accountId, accountType, listingStatus, logisticType]);
   const summaryQuery = useGetMarketplaceHealthSummary(queryParams, {
     query: {
-      enabled: !demoMode && !accountsQuery.isLoading && rangeIsValid && !awaitingDefaultAccount,
+      enabled: !demoMode && !accountsQuery.isLoading && rangeIsValid,
       queryKey: getGetMarketplaceHealthSummaryQueryKey(queryParams),
       staleTime: 5 * 60 * 1000,
       refetchOnWindowFocus: false,
@@ -566,9 +278,11 @@ export default function MarketplaceHealthPage() {
       retry: false,
     },
   });
-  const opsEnabled = !demoMode && accountType === "owner" && rangeIsValid && !accountsQuery.isLoading && !awaitingDefaultAccount;
-  const selectedAccount = accounts.find((account) => account.id === accountId);
-  const paretoDays = fullPeriodDays(dateFrom, dateTo);
+  const opsEnabled = !demoMode && accountType === "owner" && rangeIsValid && !accountsQuery.isLoading;
+  const marketplaceAccounts = demoMode ? [] : accounts.filter((account) => account.platform === "mercadolivre");
+  const filteredAccounts = marketplaceAccounts.filter((account) => account.accountType === accountType);
+  const fullAccountId = accountId || (filteredAccounts.length === 1 ? filteredAccounts[0].id : "");
+  const selectedAccount = accounts.find((account) => account.id === (accountId || fullAccountId));
   const extraCostsPeriodKey = `${dateTo.slice(0, 7)}-01`;
   const dashboardParams = useMemo(() => ({
     ...(accountId ? { account_id: accountId } : {}),
@@ -583,17 +297,14 @@ export default function MarketplaceHealthPage() {
     ...(accountId ? { account_id: accountId } : {}),
   }), [extraCostsPeriodKey, accountId]);
   const criticalParams = useMemo(() => ({
-    limit: 10,
+    limit: 1,
     ...(accountId && selectedAccount?.mlNickname ? { store: selectedAccount.mlNickname } : {}),
   }), [accountId, selectedAccount?.mlNickname]);
-  const lowStockParams = useMemo(() => ({
-    threshold: 5,
-    ...(accountId ? { account_id: accountId } : {}),
-  }), [accountId]);
   const fullParams = useMemo(() => ({
-    account_id: accountId,
-    period_days: paretoDays,
-  }), [accountId, paretoDays]);
+    account_id: fullAccountId || "pending",
+    period_days: 30 as const,
+  }), [fullAccountId]);
+  const inboundParams = useMemo(() => ({ account_id: fullAccountId || "pending" }), [fullAccountId]);
   const liveQueryOptions = {
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false as const,
@@ -612,11 +323,11 @@ export default function MarketplaceHealthPage() {
   const criticalQuery = useListCriticalAds(criticalParams, {
     query: { ...liveQueryOptions, enabled: opsEnabled, queryKey: getListCriticalAdsQueryKey(criticalParams) },
   });
-  const lowStockQuery = useGetLowStockProducts(lowStockParams, {
-    query: { ...liveQueryOptions, enabled: opsEnabled, queryKey: getGetLowStockProductsQueryKey(lowStockParams) },
+  const fullQuery = useGetFullOverview(fullParams, {
+    query: { ...liveQueryOptions, enabled: opsEnabled && !!fullAccountId, queryKey: getGetFullOverviewQueryKey(fullParams) },
   });
-  const fullQuery = useGetFullFamilies(fullParams, {
-    query: { ...liveQueryOptions, enabled: opsEnabled && !!accountId, queryKey: getGetFullFamiliesQueryKey(fullParams) },
+  const inboundQuery = useListFullInbounds(inboundParams, {
+    query: { ...liveQueryOptions, enabled: opsEnabled && !!fullAccountId, queryKey: getListFullInboundsQueryKey(inboundParams) },
   });
   const connectQuery = useGetConnectUrl({
     query: { enabled: connectRequested, queryKey: getGetConnectUrlQueryKey(), retry: false },
@@ -631,19 +342,13 @@ export default function MarketplaceHealthPage() {
 
   const view = demoMode ? demoData : summaryQuery.data;
   const showOps = opsEnabled && !accountsQuery.isLoading;
-  const spentNoSales = adsQuery.data?.alerts.find((alert) => alert.id === "spent_no_sales");
   const adsReady = adsQuery.data?.available === true;
   const costsReady = extraCostsQuery.data?.available === true;
-  const paretoDetail = accountId ? `janela de ${paretoDays} dias` : "Selecione uma conta. Não há cálculo para todas as contas.";
-  const actionBandError = dashboardQuery.isError || criticalQuery.isError || lowStockQuery.isError || adsQuery.isError || (!!accountId && fullQuery.isError);
-  const moneyBandError = dashboardQuery.isError || adsQuery.isError || extraCostsQuery.isError;
-  const marketplaceAccounts = demoMode ? [] : accounts.filter((account) => account.platform === "mercadolivre");
-  const filteredAccounts = marketplaceAccounts.filter((account) => account.accountType === accountType);
   const availableForConsent = marketplaceAccounts.filter((account) => account.accountType === "owner" && account.isActive);
-  const isLoading = !demoMode && (accountsQuery.isLoading || awaitingDefaultAccount || (rangeIsValid && (summaryQuery.isLoading || summaryQuery.isFetching)));
+  const isLoading = !demoMode && (accountsQuery.isLoading || (rangeIsValid && summaryQuery.isLoading && !summaryQuery.data));
   const refreshLoading = accountsQuery.isFetching || summaryQuery.isFetching
     || dashboardQuery.isFetching || adsQuery.isFetching || extraCostsQuery.isFetching
-    || criticalQuery.isFetching || lowStockQuery.isFetching || fullQuery.isFetching;
+    || criticalQuery.isFetching || fullQuery.isFetching || inboundQuery.isFetching;
   const lastRefreshed = summaryQuery.dataUpdatedAt
     ? new Date(summaryQuery.dataUpdatedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })
     : null;
@@ -674,6 +379,7 @@ export default function MarketplaceHealthPage() {
         setConsentAccountId("");
         setConsentChecked(false);
         setAccountType("prospect");
+        setAccountId("");
         setActionMessage("Diagnóstico de oportunidade ativado com consentimento.");
         await queryClient.invalidateQueries({ queryKey: getListAccountsQueryKey() });
       },
@@ -685,7 +391,6 @@ export default function MarketplaceHealthPage() {
     revokeMutation.mutate({ id: revokeAccountId }, {
       onSuccess: async () => {
         setRevokeAccountId("");
-        setAccountChosen(true);
         setAccountId("");
         setActionMessage("Diagnóstico revogado. Os dados locais da conta foram excluídos.");
         await Promise.all([
@@ -710,8 +415,8 @@ export default function MarketplaceHealthPage() {
     setIsSpinning(true);
     const jobs: Promise<unknown>[] = [accountsQuery.refetch(), summaryQuery.refetch()];
     if (opsEnabled) {
-      jobs.push(dashboardQuery.refetch(), adsQuery.refetch(), extraCostsQuery.refetch(), criticalQuery.refetch(), lowStockQuery.refetch());
-      if (accountId) jobs.push(fullQuery.refetch());
+      jobs.push(dashboardQuery.refetch(), adsQuery.refetch(), extraCostsQuery.refetch(), criticalQuery.refetch());
+      if (fullAccountId) jobs.push(fullQuery.refetch(), inboundQuery.refetch());
     }
     await Promise.all(jobs);
     window.setTimeout(() => setIsSpinning(false), 600);
@@ -725,9 +430,7 @@ export default function MarketplaceHealthPage() {
   useEffect(() => {
     if (!refreshMenuOpen) return;
     const closeOnOutsideClick = (event: MouseEvent) => {
-      if (refreshMenuRef.current && !refreshMenuRef.current.contains(event.target as Node)) {
-        setRefreshMenuOpen(false);
-      }
+      if (refreshMenuRef.current && !refreshMenuRef.current.contains(event.target as Node)) setRefreshMenuOpen(false);
     };
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === "Escape") setRefreshMenuOpen(false);
@@ -769,95 +472,7 @@ export default function MarketplaceHealthPage() {
     return () => document.removeEventListener("keydown", onKey);
   }, [consentAccountId, revokeAccountId]);
 
-  const catalogPercent = view?.catalog.totalListings ? Math.round(view.catalog.activeListings / view.catalog.totalListings * 100) : 0;
-  const series = view?.dailySales ?? [];
-  const comparisonSeries = view?.comparisonDailySales ?? [];
-  const accountSeries = [...(view?.salesByAccount ?? [])].sort((left, right) => right.gmv - left.gmv);
-  const snapshotSeries = view?.catalog.snapshots ?? [];
-  const chartAxis = "hsl(var(--muted-foreground))";
-  const activePercent = view?.catalog.totalListings ? Math.round(view.catalog.activeListings / view.catalog.totalListings * 100) : 0;
-  const pausedPercent = view?.catalog.totalListings ? Math.round(view.catalog.pausedListings / view.catalog.totalListings * 100) : 0;
-  const fullPercent = view?.catalog.activeListings ? Math.round(view.catalog.fullListings / view.catalog.activeListings * 100) : 0;
-  const flexPercent = view?.catalog.activeListings ? Math.round(view.catalog.flexListings / view.catalog.activeListings * 100) : 0;
-  const chartSeries = useMemo(() => {
-    const grouped = new Map<string, {
-      label: string;
-      gmv: number;
-      comparisonGmv: number | null;
-      orders: number;
-      units: number;
-    }>();
-
-    series.forEach((row, index) => {
-      const date = new Date(`${row.date}T00:00:00.000Z`);
-      let bucketDate = row.date;
-      if (chartGranularity === "week") {
-        const day = (date.getUTCDay() + 6) % 7;
-        date.setUTCDate(date.getUTCDate() - day);
-        bucketDate = date.toISOString().slice(0, 10);
-      } else if (chartGranularity === "month") {
-        bucketDate = `${row.date.slice(0, 7)}-01`;
-      }
-      const label = chartGranularity === "month"
-        ? new Date(`${bucketDate}T00:00:00.000Z`).toLocaleDateString("pt-BR", { month: "short", year: "2-digit", timeZone: "UTC" }).replace(".", "")
-        : shortDate(bucketDate);
-      const item = grouped.get(bucketDate) ?? { label, gmv: 0, comparisonGmv: null, orders: 0, units: 0 };
-      item.gmv += row.gmv;
-      if (comparisonSeries[index]) item.comparisonGmv = (item.comparisonGmv ?? 0) + comparisonSeries[index].gmv;
-      item.orders += row.orders;
-      item.units += row.units;
-      grouped.set(bucketDate, item);
-    });
-    return [...grouped.values()].map((row) => ({
-      ...row,
-      gmv: Math.round(row.gmv * 100) / 100,
-      comparisonGmv: row.comparisonGmv === null ? null : Math.round(row.comparisonGmv * 100) / 100,
-    }));
-  }, [series, comparisonSeries, chartGranularity]);
-  const hasComparisonLine = comparisonPeriod !== "none" && chartSeries.some((row) => row.comparisonGmv != null);
-  const comparisonLegend = comparisonPeriod === "previous"
-    ? "Período anterior"
-    : comparisonPeriod === "previous_month"
-      ? "Mês anterior"
-      : comparisonPeriod === "previous_year"
-        ? "Ano anterior"
-        : "Período comparado";
-  const adsKpis = adsQuery.data?.available ? adsQuery.data.kpis : null;
-  const adsPreviousKpis = adsQuery.data?.available ? adsQuery.data.previousKpis : null;
-  const ctr = adsKpis ? ratio(adsKpis.clicks, adsKpis.impressions) : null;
-  const previousCtr = adsPreviousKpis ? ratio(adsPreviousKpis.clicks, adsPreviousKpis.impressions) : null;
-  const acos = adsKpis ? ratio(adsKpis.cost, adsKpis.revenue) : null;
-  const previousAcos = adsPreviousKpis ? ratio(adsPreviousKpis.cost, adsPreviousKpis.revenue) : null;
-  const adsMetricsLoading = adsQuery.isLoading || adsQuery.isError;
-  const actionRows = useMemo(() => buildActionRows({
-    pendingOrders: dashboardQuery.isSuccess ? finiteNumber(dashboardQuery.data?.pendingOrders) : null,
-    unansweredQuestions: dashboardQuery.isSuccess ? finiteNumber(dashboardQuery.data?.unansweredQuestions) : null,
-    criticalStockCount: dashboardQuery.isSuccess ? finiteNumber(dashboardQuery.data?.criticalStockCount) : null,
-    lowStock: lowStockQuery.isSuccess ? (lowStockQuery.data?.data ?? []) : null,
-    lowStockFailed: lowStockQuery.isError,
-    criticalAds: criticalQuery.isSuccess ? (criticalQuery.data?.data ?? []) : null,
-    criticalAdsTotal: criticalQuery.isSuccess ? finiteNumber(criticalQuery.data?.pagination.total) : null,
-    families: fullQuery.isSuccess ? (fullQuery.data?.families ?? []) : null,
-    campaigns: adsQuery.isSuccess ? (adsQuery.data?.campaigns ?? []) : null,
-    adsReady,
-    spentNoSales: spentNoSales ? { quantity: spentNoSales.quantity, cost: spentNoSales.cost } : null,
-  }), [
-    dashboardQuery.isSuccess,
-    dashboardQuery.data,
-    lowStockQuery.isSuccess,
-    lowStockQuery.isError,
-    lowStockQuery.data,
-    criticalQuery.isSuccess,
-    criticalQuery.data,
-    fullQuery.isSuccess,
-    fullQuery.data,
-    adsQuery.isSuccess,
-    adsQuery.data,
-    adsReady,
-    spentNoSales,
-  ]);
-  const actionsLoading = showOps && (dashboardQuery.isLoading || criticalQuery.isLoading || lowStockQuery.isLoading || adsQuery.isLoading || (!!accountId && fullQuery.isLoading));
-
+  const compare = comparisonPeriod !== "none";
   const comparisonCaption = comparisonPeriod === "none" ? "sem comparação"
     : comparisonPeriod === "previous" ? "vs período anterior"
     : comparisonPeriod === "previous_month" ? "vs mesmo período do mês anterior"
@@ -867,87 +482,86 @@ export default function MarketplaceHealthPage() {
   const accountLabel = demoMode
     ? "Conta demonstrativa"
     : accountId
-      ? (selectedAccount?.mlNickname || selectedAccount?.amazonStoreName || "Conta selecionada")
+      ? (selectedAccount?.mlNickname || "Conta selecionada")
       : accountType === "prospect" ? "Todas as oportunidades" : "Todas as contas";
   const listingLabel = listingStatus === "active" ? "Anúncios ativos" : listingStatus === "paused" ? "Anúncios pausados" : "Todos os anúncios";
   const logisticLabel = logisticType === "full" ? "Full" : logisticType === "flex" ? "Flex" : logisticType === "other" ? "Outras logísticas" : "Todas as logísticas";
-  const salesComparisonLabel = comparisonPeriod === "none" ? undefined : demoMode ? "vs base sintética" : comparisonCaption;
-  const criticalCount = criticalQuery.data ? criticalQuery.data.pagination.total : null;
-  const pendingCount = dashboardQuery.data ? dashboardQuery.data.pendingOrders : null;
-  const questionCount = dashboardQuery.data ? dashboardQuery.data.unansweredQuestions : null;
-  const stockCount = dashboardQuery.data ? dashboardQuery.data.criticalStockCount : null;
-  const paretoRiskCount = accountId && fullQuery.data ? fullQuery.data.kpis.paretoAtRiskCount : null;
-  const boxCount = accountId && fullQuery.data ? fullQuery.data.kpis.boxLockedCount : null;
-  const promoCount = accountId && fullQuery.data ? fullQuery.data.kpis.paretoWithoutPromotionCount : null;
-  const adsNoSalesCount = adsReady ? (spentNoSales?.quantity ?? 0) : null;
-  const criticalTone = countTone(criticalQuery.isLoading, criticalQuery.isError, criticalCount, "critical");
-  const pendingTone = countTone(dashboardQuery.isLoading, dashboardQuery.isError, pendingCount, "attention");
-  const questionsTone = countTone(dashboardQuery.isLoading, dashboardQuery.isError, questionCount, "attention");
-  const stockTone = countTone(dashboardQuery.isLoading, dashboardQuery.isError, stockCount, "critical");
-  const paretoLoading = !!accountId && fullQuery.isLoading;
-  const paretoError = !!accountId && fullQuery.isError;
-  const paretoRiskTone = countTone(paretoLoading, paretoError, paretoRiskCount, "attention");
-  const boxTone = countTone(paretoLoading, paretoError, boxCount, "critical");
-  const promoTone = countTone(paretoLoading, paretoError, promoCount, "attention");
-  const adsNoSalesTone = countTone(adsQuery.isLoading, adsQuery.isError || (!!adsQuery.data && !adsReady), adsNoSalesCount, "critical");
-  const evidence = [
-    criticalTone === "critical" ? `${integer(criticalCount ?? 0)} anúncios críticos` : "",
-    boxTone === "critical" ? `${integer(boxCount ?? 0)} com caixa travada` : "",
-    adsNoSalesTone === "critical" ? `${integer(adsNoSalesCount ?? 0)} Ads sem venda` : "",
-    stockTone === "critical" ? `${integer(stockCount ?? 0)} com estoque crítico` : "",
-    paretoRiskTone === "attention" ? `${integer(paretoRiskCount ?? 0)} no 80/20 em risco` : "",
-    promoTone === "attention" ? `${integer(promoCount ?? 0)} no 80/20 sem promoção` : "",
-    pendingTone === "attention" ? `${integer(pendingCount ?? 0)} pedidos pendentes` : "",
-    questionsTone === "attention" ? `${integer(questionCount ?? 0)} perguntas sem resposta` : "",
+  const curve = useMemo(() => buildCurveRows(demoMode ? demoCurve : curveInputsFromOverview(fullQuery.data?.items ?? []), demoMode || fullQuery.data?.settings.salesPeriodDays === 30), [demoMode, fullQuery.data]);
+  const campaigns = demoMode ? demoCampaigns : (adsReady ? adsQuery.data?.campaigns ?? [] : []);
+  const showAcos = campaigns.some((campaign) => campaign.revenue > 0);
+  const showCtr = campaigns.some((campaign) => campaign.impressions > 0);
+  const adsFrom = ymdOf(adsQuery.data?.dateFrom);
+  const adsTo = ymdOf(adsQuery.data?.dateTo);
+  const adsWindowDiffers = !demoMode && adsReady && !!adsFrom && !!adsTo && (adsFrom !== dateFrom || adsTo !== dateTo);
+  const openInbounds = (inboundQuery.data?.data ?? []).filter((shipment) => shipment.status === "planned" || shipment.status === "in_transit");
+  const todayInbounds = openInbounds.filter((shipment) => shipment.scheduledDate === isoToday());
+  const overdueInbounds = openInbounds.filter((shipment) => shipment.status === "planned" && shipment.scheduledDate < isoToday());
+  const todayUnits = todayInbounds.reduce((sum, shipment) => sum + (inboundUnits(shipment) ?? 0), 0);
+  const todayUnitsKnown = todayInbounds.every((shipment) => inboundUnits(shipment) != null);
+  const accountSeries = [...(view?.salesByAccount ?? [])].sort((left, right) => right.gmv - left.gmv);
+  const series = view?.dailySales ?? [];
+
+  const alertSentences: ReactNode[] = [];
+  if (demoMode) {
+    const demoReplenish = curve.replenishCount ?? 0;
+    alertSentences.push(
+      <span key="demo-q"><a href="/questions"><strong>3</strong> perguntas sem resposta</a>.</span>,
+      <span key="demo-c"><a href="/critical-ads"><strong>2</strong> anúncios críticos</a>.</span>,
+      <span key="demo-s"><a href="/products"><strong>4</strong> anúncios com estoque abaixo de 5</a>.</span>,
+      <span key="demo-f">Full: <a href="/full"><strong>{integer(demoReplenish)}</strong> {demoReplenish === 1 ? "item" : "itens"} para gerir ou repor</a>.</span>,
+    );
+  } else if (showOps) {
+    if (dashboardQuery.isSuccess && (dashboardQuery.data.unansweredQuestions ?? 0) > 0) {
+      const count = dashboardQuery.data.unansweredQuestions;
+      alertSentences.push(<span key="questions"><a href="/questions"><strong>{integer(count)}</strong> {count === 1 ? "pergunta sem resposta" : "perguntas sem resposta"}</a>.</span>);
+    }
+    if (criticalQuery.isSuccess && (criticalQuery.data.pagination?.total ?? 0) > 0) {
+      const count = criticalQuery.data.pagination.total;
+      alertSentences.push(<span key="critical"><a href="/critical-ads"><strong>{integer(count)}</strong> {count === 1 ? "anúncio crítico" : "anúncios críticos"}</a>.</span>);
+    }
+    if (dashboardQuery.isSuccess && (dashboardQuery.data.criticalStockCount ?? 0) > 0) {
+      const count = dashboardQuery.data.criticalStockCount;
+      alertSentences.push(<span key="stock"><a href="/products"><strong>{integer(count)}</strong> {count === 1 ? "anúncio com estoque abaixo de 5" : "anúncios com estoque abaixo de 5"}</a>.</span>);
+    }
+    if (dashboardQuery.isSuccess && (dashboardQuery.data.pendingOrders ?? 0) > 0) {
+      const count = dashboardQuery.data.pendingOrders;
+      alertSentences.push(<span key="orders"><a href="/orders"><strong>{integer(count)}</strong> {count === 1 ? "pedido confirmado aguardando ação" : "pedidos confirmados aguardando ação"}</a>.</span>);
+    }
+    if (fullAccountId && fullQuery.isSuccess && curve.replenishCount != null && curve.replenishCount > 0) {
+      alertSentences.push(<span key="full">Full: <a href="/full"><strong>{integer(curve.replenishCount)}</strong> {curve.replenishCount === 1 ? "item para gerir ou repor" : "itens para gerir ou repor"}</a>.</span>);
+    }
+    if (fullAccountId && inboundQuery.isSuccess && todayInbounds.length > 0) {
+      alertSentences.push(
+        <span key="today-ship">
+          <a href="/full"><strong>{integer(todayInbounds.length)}</strong> {todayInbounds.length === 1 ? "envio Full previsto para hoje" : "envios Full previstos para hoje"}</a>
+          {todayUnitsKnown ? <>, somando <strong>{integer(todayUnits)}</strong> {todayUnits === 1 ? "unidade" : "unidades"}</> : null}.
+        </span>,
+      );
+    }
+    overdueInbounds.slice(0, 3).forEach((shipment) => {
+      const units = inboundUnits(shipment);
+      const note = shipment.notes?.trim();
+      const shortNote = note && note.length <= 40 ? ` (${note})` : "";
+      alertSentences.push(
+        <span key={shipment.id}>
+          O envio de {shortDate(shipment.scheduledDate)}{shortNote}{units == null ? "" : <> com <strong>{integer(units)}</strong> {units === 1 ? "unidade" : "unidades"}</>} continua por reagendar.
+        </span>,
+      );
+    });
+  }
+  const alertFailures = [
+    showOps && dashboardQuery.isError ? "perguntas, estoque e pedidos" : "",
+    showOps && criticalQuery.isError ? "anúncios críticos" : "",
+    showOps && !!fullAccountId && fullQuery.isError ? "itens Full" : "",
+    showOps && !!fullAccountId && inboundQuery.isError ? "envios Full" : "",
   ].filter(Boolean);
-  const failedBits = [
-    dashboardQuery.isError ? "pedidos, perguntas e estoque" : "",
-    criticalQuery.isError ? "anúncios críticos" : "",
-    adsQuery.isError ? "Product Ads" : "",
-    accountId && fullQuery.isError ? "80/20 e Full" : "",
-    extraCostsQuery.isError ? "custos extras" : "",
-  ].filter(Boolean);
-  const limitationNotes = [
-    !accountId ? "80/20 e Full não verificados sem uma conta" : "",
-    adsQuery.data && !adsReady ? "Product Ads indisponível" : "",
-    extraCostsQuery.data && !costsReady ? "Custos extras indisponíveis" : "",
-  ].filter(Boolean);
-  const actionLoading = showOps && [criticalTone, pendingTone, questionsTone, stockTone, paretoRiskTone, boxTone, promoTone, adsNoSalesTone].includes("neutral");
-  const headerState: { level: HeaderLevel; label: string; summary: string } = (() => {
-    if (demoMode) return { level: "demo", label: "Demonstração", summary: "Números sintéticos, separados das contas conectadas." };
-    if (!rangeIsValid) return { level: "attention", label: "Revisar filtros", summary: "Cada intervalo precisa estar em ordem e ter até 366 dias. A comparação personalizada precisa ter a mesma duração." };
-    if (isLoading) return { level: "checking", label: "Atualizando", summary: "Lendo catálogo, vendas e alertas." };
-    if (authRequired && (summaryQuery.isError || accountsQuery.isError)) return { level: "error", label: "Sessão", summary: "Entre no iHub para ver as contas conectadas." };
-    if (summaryQuery.isError || accountsQuery.isError) return { level: "error", label: "Falha", summary: "Os indicadores de saúde não foram carregados." };
-    if (filteredAccounts.length === 0) return { level: "info", label: accountType === "owner" ? "Sem contas" : "Sem diagnóstico", summary: accountType === "owner" ? "Conecte uma conta do Mercado Livre para ver o diagnóstico." : "Nenhum diagnóstico de oportunidade ativo." };
-    if (!showOps) return { level: "info", label: "Oportunidades", summary: "Diagnóstico somente leitura. Anúncios críticos, 80/20, Ads e custos extras ficam na visão de contas próprias." };
-    if (actionLoading) return { level: "checking", label: "Atualizando", summary: "Lendo alertas de ação, Ads e custos." };
-    const parts = [...evidence, failedBits.length ? `Não carregou: ${failedBits.join(", ")}` : "", ...limitationNotes].filter(Boolean);
-    if ([criticalTone, boxTone, adsNoSalesTone, stockTone].includes("critical")) return { level: "critical", label: "Crítico", summary: parts.join(" · ") };
-    if ([paretoRiskTone, promoTone, pendingTone, questionsTone].includes("attention")) return { level: "attention", label: "Atenção", summary: parts.join(" · ") };
-    if (failedBits.length) return { level: "partial", label: "Parcial", summary: parts.join(" · ") };
-    return { level: "clear", label: "Sem alerta", summary: parts.length ? `Nenhum alerta nos indicadores carregados. ${parts.join(" · ")}` : "Nenhum alerta nos indicadores carregados." };
-  })();
-  const alertItems: { key: string; testId: string; role: "alert" | "status"; tone: "partial" | "info"; title: string; text: string }[] = [];
-  if (showOps && !actionLoading && actionBandError) {
-    const missing = [dashboardQuery.isError ? "pedidos, perguntas e estoque" : "", lowStockQuery.isError ? "lista de estoque crítico" : "", criticalQuery.isError ? "anúncios críticos" : "", adsQuery.isError ? "Ads sem venda" : "", accountId && fullQuery.isError ? "80/20 e Full" : ""].filter(Boolean);
-    alertItems.push({ key: "action", testId: "status-action-band-error", role: "alert", tone: "partial", title: "Parcial", text: `Não carregou: ${missing.join(", ")}. O resumo de saúde continua disponível.` });
-  }
-  if (showOps && !actionLoading && moneyBandError) {
-    const missing = [dashboardQuery.isError ? "vendas de hoje e do mês" : "", adsQuery.isError ? "Product Ads" : "", extraCostsQuery.isError ? "custos extras" : ""].filter(Boolean);
-    alertItems.push({ key: "money", testId: "status-money-band-error", role: "alert", tone: "partial", title: "Parcial", text: `Não carregou: ${missing.join(", ")}. O resumo de saúde continua disponível.` });
-  }
-  if (showOps && adsQuery.data && !adsReady) {
-    alertItems.push({ key: "ads", testId: "status-ads-unavailable", role: "status", tone: "info", title: "Não verificado", text: adsQuery.data.message ?? "Conecte uma conta com Product Ads ativo para ver o desempenho." });
-  }
-  if (showOps && extraCostsQuery.data && !costsReady) {
-    alertItems.push({ key: "costs", testId: "status-extra-costs-unavailable", role: "status", tone: "info", title: "Não verificado", text: extraCostsQuery.data.message ?? "Custos extras indisponíveis neste mês." });
-  }
-  const headerIcon = headerState.level === "clear" ? <ShieldCheck size={15} aria-hidden />
-    : headerState.level === "checking" ? <LoaderCircle size={15} className="spin" aria-hidden />
-    : headerState.level === "critical" || headerState.level === "error" ? <CircleAlert size={15} aria-hidden />
-    : headerState.level === "demo" ? <Eye size={15} aria-hidden />
-    : <AlertTriangle size={15} aria-hidden />;
+
+  const salesRows = view ? [
+    ["Vendas", view.sales.gmv, view.previousSales.gmv, "money"],
+    ["Pedidos", view.sales.orders, view.previousSales.orders, "count"],
+    ["Unidades", view.sales.units, view.previousSales.units, "count"],
+    ["Ticket médio", view.sales.averageOrderValue, view.previousSales.averageOrderValue, "money"],
+  ] as const : [];
 
   return (
     <div className="app-shell min-h-[100dvh]">
@@ -980,21 +594,11 @@ export default function MarketplaceHealthPage() {
             <div className="heading-copy">
               <h1 className="font-display">Saúde do Marketplace</h1>
               <p className="heading-sub">Diagnóstico das contas do Mercado Livre conectadas ao iHub.</p>
-              <div className="ops-status" role="status" aria-live="polite">
-                <span className={`status-pill level-${headerState.level}`}>{headerIcon}{headerState.label}</span>
-                <span className="ops-summary">{headerState.summary}</span>
-                {lastRefreshed && !demoMode ? <time className="last-refreshed" dateTime={new Date(summaryQuery.dataUpdatedAt).toISOString()}>Atualizado {lastRefreshed}</time> : null}
-              </div>
-              <p className="context-line">{demoMode ? "O recorte de período, conta e logística não altera estes números sintéticos." : `${periodLabel} · ${accountLabel} · ${listingLabel} · ${logisticLabel} · ${comparisonCaption}`}</p>
+              <p className="context-line">{demoMode ? "Números sintéticos, separados das contas conectadas." : `${periodLabel} · ${accountLabel} · ${listingLabel} · ${logisticLabel} · ${comparisonCaption}`}</p>
+              {lastRefreshed && !demoMode ? <time className="last-refreshed" dateTime={new Date(summaryQuery.dataUpdatedAt).toISOString()}>Atualizado {lastRefreshed}</time> : null}
             </div>
             <div className="heading-actions print:hidden">
-              <button
-                type="button"
-                className={`demo-toggle ${demoMode ? "demo-on" : ""}`}
-                onClick={() => { setDemoMode((active) => !active); setActionMessage(""); }}
-                aria-pressed={demoMode}
-                data-testid="toggle-demo-mode"
-              >
+              <button type="button" className={`demo-toggle ${demoMode ? "demo-on" : ""}`} onClick={() => { setDemoMode((active) => !active); setActionMessage(""); }} aria-pressed={demoMode} data-testid="toggle-demo-mode">
                 <span className="demo-led" />{demoMode ? "Demonstração ativa" : "Modo demonstração"}
               </button>
               <div className="refresh-control" ref={refreshMenuRef}>
@@ -1002,9 +606,7 @@ export default function MarketplaceHealthPage() {
                   <button onClick={refreshDashboard} disabled={isLoading || demoMode || !rangeIsValid} data-testid="button-refresh-dashboard">
                     <RefreshCw size={14} className={isSpinning || refreshLoading ? "spin" : ""} />Atualizar
                   </button>
-                  <button onClick={() => setRefreshMenuOpen((open) => !open)} aria-label="Opções de atualização" aria-expanded={refreshMenuOpen} data-testid="button-open-refresh-menu">
-                    <ChevronDown size={14} />
-                  </button>
+                  <button onClick={() => setRefreshMenuOpen((open) => !open)} aria-label="Opções de atualização" aria-expanded={refreshMenuOpen} data-testid="button-open-refresh-menu"><ChevronDown size={14} /></button>
                 </div>
                 {refreshMenuOpen && (
                   <div className="refresh-menu" role="menu">
@@ -1041,15 +643,8 @@ export default function MarketplaceHealthPage() {
               <div className="date-control"><label htmlFor="date-to">Até</label><input id="date-to" type="date" value={dateTo} onChange={(event) => { setDateTo(event.target.value); setPeriod("custom"); }} data-testid="input-date-to" /></div>
             </div>
             <div className="filter-divider" />
-            <div className="select-control"><label htmlFor="account-type">Visão</label><div className="select-wrap"><select id="account-type" value={accountType} onChange={(event) => {
-              const next = event.target.value as "owner" | "prospect";
-              const pool = accounts.filter((account) => account.platform === "mercadolivre" && account.accountType === next);
-              const first = pool.find((account) => account.isActive) ?? pool[0];
-              setAccountType(next);
-              setAccountChosen(true);
-              setAccountId(first?.id ?? "");
-            }} data-testid="select-account-type"><option value="owner">Minhas contas</option><option value="prospect">Oportunidades</option></select><ChevronDown size={14} /></div></div>
-            <div className="select-control"><label htmlFor="account-filter">Conta</label><div className="select-wrap"><select id="account-filter" value={accountId} onChange={(event) => { setAccountChosen(true); setAccountId(event.target.value); }} data-testid="select-account-filter"><option value="">Todas as contas</option>{filteredAccounts.map((account) => <option key={account.id} value={account.id}>{account.mlNickname || account.amazonStoreName || account.id}</option>)}</select><ChevronDown size={14} /></div></div>
+            <div className="select-control"><label htmlFor="account-type">Visão</label><div className="select-wrap"><select id="account-type" value={accountType} onChange={(event) => { setAccountType(event.target.value as "owner" | "prospect"); setAccountId(""); }} data-testid="select-account-type"><option value="owner">Minhas contas</option><option value="prospect">Oportunidades</option></select><ChevronDown size={14} /></div></div>
+            <div className="select-control"><label htmlFor="account-filter">Conta</label><div className="select-wrap"><select id="account-filter" value={accountId} onChange={(event) => setAccountId(event.target.value)} data-testid="select-account-filter"><option value="">Todas as contas</option>{filteredAccounts.map((account) => <option key={account.id} value={account.id}>{account.mlNickname || account.amazonStoreName || account.id}</option>)}</select><ChevronDown size={14} /></div></div>
             <div className="select-control small-select"><label htmlFor="listing-status">Anúncios</label><div className="select-wrap"><select id="listing-status" value={listingStatus} onChange={(event) => setListingStatus(event.target.value)} data-testid="select-listing-status"><option value="all">Todos</option><option value="active">Ativos</option><option value="paused">Pausados</option></select><ChevronDown size={14} /></div></div>
             <div className="select-control small-select"><label htmlFor="logistic-type">Logística</label><div className="select-wrap"><select id="logistic-type" value={logisticType} onChange={(event) => setLogisticType(event.target.value)} data-testid="select-logistic-type"><option value="all">Todas</option><option value="full">Full</option><option value="flex">Flex</option><option value="other">Outras</option></select><ChevronDown size={14} /></div></div>
             <div className="select-control compare-select"><label htmlFor="comparison-period">Comparar com</label><div className="select-wrap"><select id="comparison-period" value={comparisonPeriod} onChange={(event) => setComparisonPeriod(event.target.value as typeof comparisonPeriod)} data-testid="select-comparison-period"><option value="none">Sem comparação</option><option value="previous">Período anterior</option><option value="previous_month">Mesmo período do mês anterior</option><option value="previous_year">Mesmo período do ano anterior</option><option value="custom">Período personalizado</option></select><ChevronDown size={14} /></div></div>
@@ -1057,314 +652,228 @@ export default function MarketplaceHealthPage() {
           </section>
           {!rangeIsValid && <div className="filter-warning" role="alert" data-testid="status-invalid-date-range"><CircleAlert size={15} aria-hidden />Confira as datas: cada intervalo deve ter até 366 dias; uma comparação personalizada precisa ter a mesma duração.</div>}
 
-          {!rangeIsValid ? <section className="empty-panel filter-empty"><div className="empty-icon"><CircleAlert size={22} /></div><h2>Revise o intervalo selecionado</h2><p>As datas precisam estar em ordem e cobrir no máximo 366 dias.</p></section> : isLoading ? <SkeletonDashboard /> : (summaryQuery.isError || accountsQuery.isError) && !demoMode ? (
-            <section className="empty-panel error-panel"><div className="empty-icon"><CircleAlert size={22} /></div><h2>{authRequired ? "Entre no iHub para ver seus dados" : "Não foi possível carregar os indicadores"}</h2><p>{authRequired ? "Use a mesma sessão do iHub para acessar suas contas conectadas." : "Confira sua conexão e tente atualizar os dados."}</p>{authRequired ? <a className="button-primary" href="/auth/login" data-testid="link-login-ihub">Entrar no iHub</a> : <button className="button-secondary" onClick={refreshDashboard} data-testid="button-retry-dashboard"><RefreshCw size={15} />Tentar novamente</button>}</section>
+          {!rangeIsValid ? <section className="empty-panel filter-empty"><div className="empty-icon"><CircleAlert size={22} /></div><h2>Revise o intervalo selecionado</h2><p>As datas precisam estar em ordem e cobrir no máximo 366 dias.</p></section> : isLoading ? (
+            <div className="report-loading" aria-busy="true" aria-label="Carregando diagnóstico"><div className="skeleton-block" /><div className="skeleton-block" /><div className="skeleton-block h-28" /></div>
+          ) : (summaryQuery.isError || accountsQuery.isError) && !demoMode ? (
+            <section className="empty-panel error-panel" data-testid="status-load-error"><div className="empty-icon"><CircleAlert size={22} /></div><h2>{authRequired ? "Entre no iHub para ver seus dados" : "Não foi possível carregar os indicadores"}</h2><p>{authRequired ? "Use a mesma sessão do iHub para acessar suas contas conectadas." : "Confira sua conexão e tente atualizar os dados."}</p>{authRequired ? <a className="button-primary" href="/auth/login" data-testid="link-login-ihub">Entrar no iHub</a> : <button className="button-secondary" onClick={refreshDashboard} data-testid="button-retry-dashboard"><RefreshCw size={15} />Tentar novamente</button>}</section>
           ) : !view || (!demoMode && filteredAccounts.length === 0) ? (
-            <section className="empty-panel"><div className="empty-icon">{accountType === "owner" ? <Store size={23} /> : <Eye size={23} />}</div><h2>{accountType === "owner" ? "Conecte uma conta para começar" : "Nenhum diagnóstico ativo"}</h2><p>{accountType === "owner" ? "O painel mostra a saúde do catálogo e as vendas das contas do Mercado Livre já conectadas ao iHub." : "Para começar, selecione uma conta própria e registre o consentimento explícito para o diagnóstico."}</p>{accountType === "owner" ? <button className="button-primary" onClick={() => setConnectRequested(true)} data-testid="button-connect-empty"><Link2 size={16} />Conectar Mercado Livre</button> : <button className="button-secondary" onClick={() => setAccountType("owner")} data-testid="button-back-to-owner">Voltar para minhas contas</button>}<span className="empty-foot"><ShieldCheck size={14} />A autorização acontece no Mercado Livre. O iHub não pede sua senha.</span></section>
+            <section className="empty-panel"><div className="empty-icon">{accountType === "owner" ? <Store size={23} /> : <Eye size={23} />}</div><h2>{accountType === "owner" ? "Conecte uma conta para começar" : "Nenhum diagnóstico ativo"}</h2><p>{accountType === "owner" ? "O diagnóstico mostra vendas, curva A e anúncios das contas do Mercado Livre já conectadas ao iHub." : "Para começar, selecione uma conta própria e registre o consentimento explícito para o diagnóstico."}</p>{accountType === "owner" ? <button className="button-primary" onClick={() => setConnectRequested(true)} data-testid="button-connect-empty"><Link2 size={16} />Conectar Mercado Livre</button> : <button className="button-secondary" onClick={() => { setAccountType("owner"); setAccountId(""); }} data-testid="button-back-to-owner">Voltar para minhas contas</button>}<span className="empty-foot"><ShieldCheck size={14} />A autorização acontece no Mercado Livre. O iHub não pede sua senha.</span></section>
           ) : (
-            <>
-              {showOps && alertItems.length > 0 && (
-                <section className="alert-stack" aria-label="Alertas da consulta">
-                  <h2>Alertas</h2>
-                  <ul>
-                    {alertItems.map((item) => (
-                      <li key={item.key} className={`notice notice-${item.tone}`} role={item.role} data-testid={item.testId}>
-                        {item.tone === "partial" ? <AlertTriangle size={16} aria-hidden /> : <CircleHelp size={16} aria-hidden />}
-                        <span><strong>{item.title}.</strong> {item.text}</span>
-                      </li>
+            <div className="report" data-testid="marketplace-diagnosis">
+              <section className="report-section" aria-label="Alertas imediatos" data-testid="section-alerts">
+                <h2>Alertas imediatos</h2>
+                <p className="report-prose">
+                  {showOps && (dashboardQuery.isLoading || criticalQuery.isLoading || (!!fullAccountId && (fullQuery.isLoading || inboundQuery.isLoading))) && alertSentences.length === 0
+                    ? <span>Lendo a fila de hoje…</span>
+                    : alertSentences.length > 0
+                      ? alertSentences.map((sentence, index) => <span key={index}>{index > 0 ? " " : null}{sentence}</span>)
+                      : <span>{showOps || demoMode ? "Nenhum alerta imediato nesta seleção." : "Alertas de perguntas, anúncios e Full ficam na visão de contas próprias."}</span>}
+                  {alertFailures.length > 0 ? <span> Não carregou: {alertFailures.join(", ")}.</span> : null}
+                </p>
+              </section>
+
+              <section className="report-section" aria-label="Resumo do período" data-testid="section-period">
+                <div className="section-tools print:hidden">
+                  {series.length > 0 && <CSVLink data={series.map((row) => ({ Data: row.date, GMV: row.gmv, Pedidos: row.orders, Unidades: row.units }))} filename="vendas-diarias.csv" separator=";" uFEFF className="chart-export" aria-label="Exportar vendas em CSV" data-testid="export-daily-sales-csv"><Download size={14} /></CSVLink>}
+                </div>
+                <h2>Resumo do período</h2>
+                <p className="report-kicker">{demoMode ? "Período demonstrativo." : `${periodLabel}.`} Pedidos pagos ou confirmados. {compare ? `Variação ${comparisonCaption}.` : "Sem comparação."}</p>
+                <ReportTable caption="Vendas, pedidos, unidades e ticket do período">
+                  <thead>
+                    <tr>
+                      <th>Indicador</th>
+                      <th className="num">Período</th>
+                      {compare ? <th className="num">Anterior</th> : null}
+                      {compare ? <th className="num">Variação</th> : null}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {salesRows.map(([label, current, previous, kind]) => (
+                      <tr key={label}>
+                        <td>{label}</td>
+                        <td className="num">{kind === "money" ? brlExact(current) : integer(current)}</td>
+                        {compare ? <td className="num">{kind === "money" ? brlExact(previous) : integer(previous)}</td> : null}
+                        {compare ? <td className="num">{deltaText(current, previous)}</td> : null}
+                      </tr>
                     ))}
-                  </ul>
-                </section>
-              )}
-
-              {showOps && (
-                <section className="kpi-band" aria-label="Ação imediata">
-                  <div className="band-block">
-                    <div className="band-heading">
-                      <h2>O que fazer agora</h2>
-                      <p className="band-note">Anúncios críticos, 80/20, caixa travada e Ads sem venda. O número abre a tela dona no iHub.</p>
+                  </tbody>
+                </ReportTable>
+                {accountSeries.length > 1 && (
+                  <div className="report-scroll" style={{ marginTop: 18 }}>
+                    <div className="section-tools print:hidden">
+                      <CSVLink data={accountSeries.map((row) => ({ Conta: row.accountName, GMV: row.gmv, Pedidos: row.orders, Unidades: row.units }))} filename="vendas-por-conta.csv" separator=";" uFEFF className="chart-export" aria-label="Exportar vendas por conta em CSV" data-testid="export-sales-by-account-csv"><Download size={14} /></CSVLink>
                     </div>
-                    <div className="metric-grid action-grid">
-                      <LinkedMetric href="/critical-ads" label="Anúncios críticos" testId="kpi-critical-ads" tone={criticalTone} priority icon={<CircleAlert size={15} />} value={shownCount(criticalTone, criticalCount)} detail="diagnóstico do anúncio" />
-                      <LinkedMetric href="/anuncios-full" label="80/20 em risco" testId="kpi-pareto-risk" tone={paretoRiskTone} priority icon={<BarChart3 size={15} />} value={shownCount(paretoRiskTone, paretoRiskCount)} detail={paretoDetail} />
-                      <LinkedMetric href="/anuncios-full" label="Caixa travada" testId="kpi-box-locked" tone={boxTone} priority icon={<Lock size={15} />} value={shownCount(boxTone, boxCount)} detail={paretoDetail} />
-                      <LinkedMetric href="/anuncios-full" label="80/20 sem promoção" testId="kpi-pareto-no-promo" tone={promoTone} priority icon={<Tag size={15} />} value={shownCount(promoTone, promoCount)} detail={paretoDetail} />
-                      <LinkedMetric href="/ads" label="Ads sem venda" testId="kpi-ads-no-sales" tone={adsNoSalesTone} priority icon={<Megaphone size={15} />} value={shownCount(adsNoSalesTone, adsNoSalesCount)} detail={adsQuery.data && !adsReady ? (adsQuery.data.message ?? "Product Ads indisponível") : spentNoSales ? `${brlExact(spentNoSales.cost)} de custo` : "no período selecionado"} />
-                    </div>
-                    <div className="action-board">
-                      <div className="action-glossary">
-                        <p><strong>Anúncios críticos</strong> são o diagnóstico do Mercado Livre, o anúncio ativo sem venda há mais de 2 dias e o pausado ou inativo que ainda tem estoque.</p>
-                        <p><strong>Estoque crítico</strong> é outra fila: anúncio com alguma quantidade conhecida abaixo de 5. O mesmo anúncio pode estar nas duas listas ou em só uma.</p>
-                      </div>
-                      {actionRows.length > 0 ? (
-                        <div className="action-table">
-                          <div className="action-head">
-                            <span>Produto ou anúncio</span>
-                            <span>Problema</span>
-                            <span>Impacto</span>
-                            <span>Próxima ação</span>
-                          </div>
-                          <ol>
-                            {actionRows.map((row) => (
-                              <li key={row.key}>
-                                <a href={row.href} data-testid={`action-row-${row.key}`}>
-                                  <span className="action-subject">{row.subject}</span>
-                                  <span className="action-problem">{row.problem}</span>
-                                  <span className="action-impact">{row.impact}</span>
-                                  <span className="action-next">{row.next}</span>
-                                </a>
-                              </li>
-                            ))}
-                          </ol>
-                        </div>
-                      ) : actionsLoading ? null : (
-                        <p className="action-empty" data-testid="action-list-empty">Nenhuma ação urgente nesta seleção.</p>
-                      )}
-                      {actionsLoading && <p className="action-loading">Carregando ações…</p>}
-                    </div>
-                  </div>
-                  <div className="band-block">
-                    <div className="band-heading">
-                      <h3>Fila operacional</h3>
-                      <p className="band-note">Pedidos pendentes, perguntas sem resposta e estoque abaixo de 5.</p>
-                    </div>
-                    <div className="metric-grid ops-grid">
-                      <LinkedMetric href="/orders" label="Pedidos pendentes" testId="kpi-pending-orders" tone={pendingTone} icon={<ShoppingBag size={15} />} value={shownCount(pendingTone, pendingCount)} detail="aguardando ação" />
-                      <LinkedMetric href="/questions" label="Perguntas sem resposta" testId="kpi-unanswered-questions" tone={questionsTone} icon={<CircleHelp size={15} />} value={shownCount(questionsTone, questionCount)} detail="perguntas abertas" />
-                      <LinkedMetric href="/products" label="Estoque crítico" testId="kpi-critical-stock" tone={stockTone} icon={<Package size={15} />} value={shownCount(stockTone, stockCount)} detail="estoque crítico (< 5)" />
-                    </div>
-                  </div>
-                </section>
-              )}
-
-              {showOps && (
-                <section className="kpi-band" aria-label="Dinheiro e Product Ads">
-                  <div className="band-block">
-                    <div className="band-heading">
-                      <h2>Product Ads</h2>
-                      <p className="band-note">No período selecionado. A variação, quando existe, compara com o período anterior de mesma duração.</p>
-                    </div>
-                    {adsQuery.data && !adsReady ? (
-                      <p className="section-unavailable">Sem números de Product Ads nesta consulta.</p>
-                    ) : (
-                      <div className="metric-grid money-grid">
-                        <MetricCard label="Impressões" value={adsQuery.data?.kpis.impressions ?? 0} loading={adsQuery.isLoading || adsQuery.isError} deltaPct={adsQuery.data?.kpiDeltas.impressions} comparisonLabel="vs período anterior" detail="no período selecionado" />
-                        <MetricCard label="Cliques" value={adsQuery.data?.kpis.clicks ?? 0} loading={adsQuery.isLoading || adsQuery.isError} deltaPct={adsQuery.data?.kpiDeltas.clicks} comparisonLabel="vs período anterior" detail="no período selecionado" />
-                        <MetricCard label="Gasto Ads" value={adsQuery.data?.kpis.cost ?? 0} loading={adsQuery.isLoading || adsQuery.isError} format="money" deltaPct={adsQuery.data?.kpiDeltas.cost} comparisonLabel="vs período anterior" higherIsBetter={false} detail="no período selecionado" />
-                        <MetricCard label="Faturamento Ads" value={adsQuery.data?.kpis.revenue ?? 0} loading={adsQuery.isLoading || adsQuery.isError} format="money" deltaPct={adsQuery.data?.kpiDeltas.revenue} comparisonLabel="vs período anterior" detail="no período selecionado" />
-                        <MetricCard label="CPC" value={adsQuery.data?.kpis.cpc ?? 0} loading={adsQuery.isLoading || adsQuery.isError} format="money" deltaPct={adsQuery.data?.kpiDeltas.cpc} comparisonLabel="vs período anterior" higherIsBetter={false} detail="no período selecionado" />
-                        <MetricCard label="ROAS" value={adsQuery.data?.kpis.roas ?? 0} loading={adsQuery.isLoading || adsQuery.isError} format="roas" deltaPct={adsQuery.data?.kpiDeltas.roas} comparisonLabel="vs período anterior" detail="no período selecionado" />
-                        <MetricCard label="CTR" value={ctr} loading={adsMetricsLoading} missing={!adsMetricsLoading && ctr == null} format="ratio" deltaPct={percentChange(ctr, previousCtr)} comparisonLabel="vs período anterior" detail={!adsMetricsLoading && ctr == null ? "Sem impressões para calcular" : "cliques ÷ impressões"} />
-                        <MetricCard label="ACOS" value={acos} loading={adsMetricsLoading} missing={!adsMetricsLoading && acos == null} format="ratio" deltaPct={percentChange(acos, previousAcos)} comparisonLabel="vs período anterior" higherIsBetter={false} detail={!adsMetricsLoading && acos == null ? "Sem faturamento para calcular" : "gasto ÷ faturamento"} />
-                      </div>
-                    )}
-                  </div>
-                  <div className="band-block">
-                    <div className="band-heading">
-                      <h3>Custos extras</h3>
-                      <p className="band-note">Mês de {monthLabel(dateTo)}, pelo fim do período selecionado.</p>
-                    </div>
-                    {extraCostsQuery.data && !costsReady ? (
-                      <p className="section-unavailable">Sem custos extras nesta consulta.</p>
-                    ) : (
-                      <div className="metric-grid costs-grid">
-                        <MetricCard label="Product Ads" value={finiteNumber(extraCostsQuery.data?.productAds)} loading={extraCostsQuery.isLoading || extraCostsQuery.isError} format="money" detail={`mês de ${monthLabel(dateTo)}`} />
-                        <MetricCard label="Frete Full" value={finiteNumber(extraCostsQuery.data?.fullShipping)} loading={extraCostsQuery.isLoading || extraCostsQuery.isError} format="money" detail={`mês de ${monthLabel(dateTo)}`} />
-                        <MetricCard label="Armazenagem" value={finiteNumber(extraCostsQuery.data?.fullStorage)} loading={extraCostsQuery.isLoading || extraCostsQuery.isError} format="money" detail={`mês de ${monthLabel(dateTo)}`} />
-                      </div>
-                    )}
-                  </div>
-                  <div className="band-block">
-                    <div className="band-heading">
-                      <h3>Vendas de hoje e do mês</h3>
-                      <p className="band-note">Hoje e o mês calendário em Brasília. Este bloco não segue o período filtrado.</p>
-                    </div>
-                    <div className="metric-grid sales-grid">
-                      <MetricCard label="Pedidos hoje" value={dashboardQuery.data?.ordersToday ?? 0} loading={dashboardQuery.isLoading || dashboardQuery.isError} detail="hoje, horário de Brasília" />
-                      <MetricCard label="Vendas hoje" value={dashboardQuery.data?.salesToday ?? 0} loading={dashboardQuery.isLoading || dashboardQuery.isError} format="money" detail="hoje, horário de Brasília" />
-                      <MetricCard label="Pedidos no mês" value={dashboardQuery.data?.ordersMonth ?? 0} loading={dashboardQuery.isLoading || dashboardQuery.isError} detail="mês calendário em Brasília" />
-                      <MetricCard label="Vendas no mês" value={dashboardQuery.data?.salesMonth ?? 0} loading={dashboardQuery.isLoading || dashboardQuery.isError} format="money" detail="mês calendário em Brasília" />
-                    </div>
-                  </div>
-                </section>
-              )}
-
-              <section className="kpi-band" aria-label="Desempenho de vendas">
-                <div className="band-heading">
-                  <h2>Ritmo de vendas</h2>
-                  <p className="band-note">GMV, pedidos, unidades e ticket {demoMode ? "do período demonstrativo" : "no período selecionado"}{salesComparisonLabel ? `. Variação ${salesComparisonLabel}` : ""}.</p>
-                </div>
-                <div className="metric-grid sales-grid">
-                  <MetricCard label="GMV" value={view.sales.gmv} previous={comparisonPeriod === "none" ? undefined : view.previousSales.gmv} format="currency" comparisonLabel={salesComparisonLabel} detail={demoMode ? "período demonstrativo" : "no período selecionado"} />
-                  <MetricCard label="Pedidos" value={view.sales.orders} previous={comparisonPeriod === "none" ? undefined : view.previousSales.orders} comparisonLabel={salesComparisonLabel} detail={demoMode ? "período demonstrativo" : "no período selecionado"} />
-                  <MetricCard label="Unidades vendidas" value={view.sales.units} previous={comparisonPeriod === "none" ? undefined : view.previousSales.units} comparisonLabel={salesComparisonLabel} detail={demoMode ? "período demonstrativo" : "no período selecionado"} />
-                  <MetricCard label="Ticket médio" value={view.sales.averageOrderValue} previous={comparisonPeriod === "none" ? undefined : view.previousSales.averageOrderValue} format="currency" comparisonLabel={salesComparisonLabel} detail={demoMode ? "período demonstrativo" : "no período selecionado"} />
-                </div>
-                <article className="panel sales-panel">
-                  <div className="panel-heading">
-                    <div><h3>GMV por {chartGranularity === "day" ? "dia" : chartGranularity === "week" ? "semana" : "mês"}</h3><p>Pedidos pagos ou confirmados no recorte.</p></div>
-                    <div className="chart-actions">
-                      <div className="select-wrap chart-granularity"><select aria-label="Agrupar vendas por" value={chartGranularity} onChange={(event) => setChartGranularity(event.target.value as typeof chartGranularity)} data-testid="select-chart-granularity"><option value="day">Dia</option><option value="week">Semana</option><option value="month">Mês</option></select><ChevronDown size={13} /></div>
-                      {!isLoading && chartSeries.length > 0 && <CSVLink data={chartSeries.map((row) => ({ Período: row.label, GMV: row.gmv, ...(comparisonPeriod !== "none" ? { Comparação: row.comparisonGmv } : {}), Pedidos: row.orders, Unidades: row.units }))} filename={`vendas-${chartGranularity === "day" ? "diarias" : chartGranularity === "week" ? "semanais" : "mensais"}.csv`} separator=";" uFEFF className="chart-export print:hidden" aria-label="Exportar vendas em CSV" data-testid="export-daily-sales-csv"><Download size={14} /></CSVLink>}
-                      <div className="chart-total"><small>Total do período</small><strong>{brl(view.sales.gmv)}</strong></div>
-                    </div>
-                  </div>
-                  <div className="chart-wrap" role="img" aria-label={chartSeries.length ? `Gráfico de GMV, total ${brl(view.sales.gmv)}` : "Sem vendas registradas neste período"}>
-                    {chartSeries.length ? (
-                      <ResponsiveContainer width="100%" height="100%" debounce={0}>
-                        <ComposedChart data={chartSeries} margin={{ top: 12, right: 12, left: 0, bottom: 4 }}>
-                          <defs><linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--chart-sales)" stopOpacity={0.22} /><stop offset="100%" stopColor="var(--chart-sales)" stopOpacity={0.02} /></linearGradient></defs>
-                          <CartesianGrid vertical={false} stroke="hsl(var(--border))" strokeDasharray="3 5" />
-                          <XAxis dataKey="label" tick={{ fill: chartAxis, fontSize: 12 }} axisLine={false} tickLine={false} minTickGap={28} />
-                          <YAxis tickFormatter={(value: number) => value >= 1000 ? `${(value / 1000).toFixed(0)}k` : `${value}`} tick={{ fill: chartAxis, fontSize: 12 }} axisLine={false} tickLine={false} />
-                          <Tooltip formatter={(value: number, name: string) => [brl(value), name]} contentStyle={{ borderRadius: 10, border: "1px solid hsl(var(--border))", background: "hsl(var(--card))", color: "hsl(var(--foreground))", fontSize: 13 }} />
-                          <Legend wrapperStyle={{ fontSize: 12 }} />
-                          <Area type="monotone" dataKey="gmv" name="Período atual" stroke="var(--chart-sales)" strokeWidth={2.5} fill="url(#salesFill)" isAnimationActive={false} activeDot={{ r: 4, fill: "var(--chart-sales)", stroke: "hsl(var(--card))", strokeWidth: 2 }} />
-                          {hasComparisonLine && <Line type="monotone" dataKey="comparisonGmv" name={comparisonLegend} stroke="var(--chart-compare)" strokeWidth={2.5} dot={false} isAnimationActive={false} />}
-                        </ComposedChart>
-                      </ResponsiveContainer>
-                    ) : <div className="chart-empty">Sem vendas registradas neste período.</div>}
-                  </div>
-                  <div className="chart-foot"><span>{demoMode ? (comparisonPeriod === "none" ? "Valores sintéticos, separados das contas conectadas" : "Linha de comparação sintética, separada das contas conectadas") : comparisonPeriod === "none" ? "Valores agregados das contas selecionadas" : hasComparisonLine ? `Comparação: ${comparisonLegend.charAt(0).toLowerCase()}${comparisonLegend.slice(1)}` : "A linha do período anterior não veio nesta resposta."}</span></div>
-                </article>
-              </section>
-
-              <section className="kpi-band" aria-label="Catálogo">
-                <article className="panel catalog-panel">
-                  <div className="panel-heading"><div><h2>Catálogo Full e Flex</h2><p>Distribuição dos anúncios conectados no recorte selecionado.</p></div></div>
-                  <div className="catalog-layout">
-                    <div className="catalog-heroes">
-                      <div><span>Full</span><strong>{integer(view.catalog.fullListings)}</strong><small>{fullPercent}% dos ativos</small></div>
-                      <div><span>Flex</span><strong>{integer(view.catalog.flexListings)}</strong><small>{flexPercent}% dos ativos</small></div>
-                    </div>
-                    <div className="catalog-side">
-                      <div className="catalog-meter" aria-label={`${catalogPercent}% dos anúncios estão ativos`}><span style={{ width: `${catalogPercent}%` }} /></div>
-                      <p className="meter-caption">{catalogPercent}% dos anúncios estão ativos</p>
-                      <div className="catalog-breakdown">
-                        <div><span className="break-dot active-dot" /><span>Ativos · {activePercent}%</span><strong>{integer(view.catalog.activeListings)}</strong></div>
-                        <div><span className="break-dot paused-dot" /><span>Pausados · {pausedPercent}%</span><strong>{integer(view.catalog.pausedListings)}</strong></div>
-                        <div><span className="break-dot full-dot" /><span>Full · {fullPercent}% dos ativos</span><strong>{integer(view.catalog.fullListings)}</strong></div>
-                        <div><span className="break-dot flex-dot" /><span>Flex · {flexPercent}% dos ativos</span><strong>{integer(view.catalog.flexListings)}</strong></div>
-                      </div>
-                      <div className="catalog-total"><span>Total de anúncios</span><strong>{integer(view.catalog.totalListings)}</strong></div>
-                      <div className="catalog-sku-stats">
-                        <div><span>SKUs únicos</span><strong>{integer(view.catalog.uniqueSkus)}</strong></div>
-                        <div><span>Anúncios sem SKU</span><strong>{integer(view.catalog.missingSkuListings)}</strong></div>
-                        <div><span>Anúncios por SKU, em média</span><strong>{view.catalog.averageListingsPerSku.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}</strong></div>
-                      </div>
-                    </div>
-                  </div>
-                </article>
-              </section>
-
-              <section className="detail-chart-grid">
-                <article className="panel detail-chart-panel">
-                  <div className="panel-heading">
-                    <div><h2>Vendas por conta</h2><p>GMV no mesmo período selecionado.</p></div>
-                    {!isLoading && accountSeries.length > 0 && <CSVLink data={accountSeries.map((row) => ({ Conta: row.accountName, GMV: row.gmv, Pedidos: row.orders, Unidades: row.units }))} filename="vendas-por-conta.csv" separator=";" uFEFF className="chart-export print:hidden" aria-label="Exportar vendas por conta em CSV" data-testid="export-sales-by-account-csv"><Download size={14} /></CSVLink>}
-                  </div>
-                  <div className="detail-chart-wrap" style={{ height: Math.max(230, accountSeries.length * 42) }} role="img" aria-label={accountSeries.length ? "Gráfico de GMV por conta" : "Sem contas no período selecionado"}>
-                    {accountSeries.length ? (
-                      <ResponsiveContainer width="100%" height="100%" debounce={0}>
-                        <BarChart data={accountSeries} layout="vertical" margin={{ top: 4, right: isMobile ? 88 : 116, left: 8, bottom: 4 }}>
-                          <CartesianGrid horizontal={false} stroke="hsl(var(--border))" strokeDasharray="3 5" />
-                          <XAxis type="number" tickFormatter={(value: number) => value >= 1000 ? `${(value / 1000).toFixed(0)}k` : `${value}`} tick={{ fill: chartAxis, fontSize: 12 }} axisLine={false} tickLine={false} />
-                          <YAxis type="category" dataKey="accountName" width={isMobile ? 84 : 128} tickFormatter={(value: string) => value.length > 16 ? `${value.slice(0, 15)}…` : value} tick={{ fill: chartAxis, fontSize: 12 }} axisLine={false} tickLine={false} />
-                          <Tooltip formatter={(value: number) => [brl(value), "GMV"]} contentStyle={{ borderRadius: 10, border: "1px solid hsl(var(--border))", background: "hsl(var(--card))", color: "hsl(var(--foreground))", fontSize: 13 }} />
-                          <Bar dataKey="gmv" name="GMV" fill="var(--chart-sales)" radius={[0, 4, 4, 0]} isAnimationActive={false}>
-                            <LabelList dataKey="gmv" position="right" formatter={(label: unknown) => (typeof label === "number" ? brl(label) : "")} style={{ fontSize: 12, fontWeight: 650, fill: "currentColor" }} />
-                          </Bar>
-                        </BarChart>
-                      </ResponsiveContainer>
-                    ) : <div className="chart-empty">Sem contas no período selecionado.</div>}
-                  </div>
-                  {accountSeries.length > 0 && <div className="account-sales-table">
-                    <table>
-                      <caption className="sr-only">Vendas por conta no período selecionado</caption>
-                      <thead><tr><th>Conta</th><th>GMV</th><th>Pedidos</th><th>Unidades</th></tr></thead>
-                      <tbody>{accountSeries.map((row) => <tr key={row.accountId} data-testid={`sales-account-row-${row.accountId}`}><td>{row.accountName}</td><td>{brl(row.gmv)}</td><td>{integer(row.orders)}</td><td>{integer(row.units)}</td></tr>)}</tbody>
+                    <table className="report-table">
+                      <caption className="sr-only">Vendas por conta no período</caption>
+                      <thead><tr><th>Conta</th><th className="num">Vendas</th><th className="num">Pedidos</th><th className="num">Unidades</th></tr></thead>
+                      <tbody>{accountSeries.map((row) => <tr key={row.accountId} data-testid={`sales-account-row-${row.accountId}`}><td>{row.accountName}</td><td className="num">{brlExact(row.gmv)}</td><td className="num">{integer(row.orders)}</td><td className="num">{integer(row.units)}</td></tr>)}</tbody>
                     </table>
-                  </div>}
-                </article>
-
-                <article className="panel detail-chart-panel">
-                  <div className="panel-heading">
-                    <div><h2>Histórico do catálogo</h2><p>{view.availability.snapshotHistory ? "Série observada nas consultas deste painel. Não há preenchimento retroativo." : "A série começa no primeiro dia observado. Ainda sem histórico."}</p></div>
-                    {!isLoading && snapshotSeries.length > 0 && <CSVLink data={snapshotSeries.map((row) => ({ Data: row.date, Ativos: row.activeListings, Pausados: row.pausedListings, Full: row.fullListings, Flex: row.flexListings }))} filename="historico-catalogo.csv" separator=";" uFEFF className="chart-export print:hidden" aria-label="Exportar histórico do catálogo em CSV" data-testid="export-catalog-history-csv"><Download size={14} /></CSVLink>}
                   </div>
-                  <div className="detail-chart-wrap" role="img" aria-label={snapshotSeries.length ? "Histórico de anúncios ativos, pausados, Full e Flex" : "A série histórica começa após o primeiro acesso"}>
-                    {snapshotSeries.length ? (
-                      <ResponsiveContainer width="100%" height="100%" debounce={0}>
-                        <LineChart data={snapshotSeries} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
-                          <CartesianGrid vertical={false} stroke="hsl(var(--border))" strokeDasharray="3 5" />
-                          <XAxis dataKey="date" tickFormatter={shortDate} tick={{ fill: chartAxis, fontSize: 12 }} axisLine={false} tickLine={false} minTickGap={24} />
-                          <YAxis tick={{ fill: chartAxis, fontSize: 12 }} axisLine={false} tickLine={false} />
-                          <Tooltip labelFormatter={(label) => shortDate(String(label))} contentStyle={{ borderRadius: 10, border: "1px solid hsl(var(--border))", background: "hsl(var(--card))", color: "hsl(var(--foreground))", fontSize: 13 }} />
-                          <Legend wrapperStyle={{ fontSize: 12 }} />
-                          <Line dataKey="activeListings" name="Ativos" stroke="var(--chart-active)" strokeWidth={2} dot={false} isAnimationActive={false} />
-                          <Line dataKey="pausedListings" name="Pausados" stroke="var(--chart-paused)" strokeWidth={2} dot={false} isAnimationActive={false} />
-                          <Line dataKey="fullListings" name="Full" stroke="var(--chart-full)" strokeWidth={2} dot={false} isAnimationActive={false} />
-                          <Line dataKey="flexListings" name="Flex" stroke="var(--chart-flex)" strokeWidth={2} dot={false} isAnimationActive={false} />
-                        </LineChart>
-                      </ResponsiveContainer>
-                    ) : <div className="chart-empty">A série histórica começa após o primeiro acesso.</div>}
-                  </div>
-                </article>
+                )}
               </section>
 
-              <section className="lower-grid">
-                <article className="panel account-panel">
-                  <div className="panel-heading compact-heading"><div><h2>{demoMode ? "Conta demonstrativa" : accountType === "owner" ? "Suas contas" : "Contas de oportunidade"}</h2><p>{demoMode ? "Dados sintéticos, separados das contas conectadas." : accountType === "owner" ? "Contas conectadas ao iHub." : "Diagnósticos somente leitura."}</p></div><span className="count-pill">{demoMode ? "Demonstração" : `${filteredAccounts.length} ${filteredAccounts.length === 1 ? "conta" : "contas"}`}</span></div>
-                  {demoMode ? (
-                    <div className="account-empty"><span className="empty-mini-icon"><Activity size={17} /></span><div><strong>Vila do Norte · conta sintética</strong><p>Nenhuma conta conectada é exibida ou combinada com estes valores demonstrativos.</p></div></div>
-                  ) : accountsQuery.isLoading ? <div className="account-loading"><div className="skeleton-block h-12" /><div className="skeleton-block h-12" /></div> : filteredAccounts.length ? (
-                    <div className="account-list">
-                      {filteredAccounts.map((account) => {
-                        const name = account.mlNickname || account.amazonStoreName || "Conta sem apelido";
-                        return (
-                          <div className="account-row" key={account.id} data-testid={`account-row-${account.id}`}>
-                            <div className="account-monogram">{name.slice(0, 1).toUpperCase()}</div>
-                            <div className="account-main"><strong>{name}</strong><span>{account.platform === "mercadolivre" ? "Mercado Livre" : "Amazon"} · {account.accountType === "prospect" ? "Diagnóstico somente leitura" : "Conta própria"}</span></div>
-                            <div className="account-sync-state"><span className={`state-dot ${account.isActive ? "is-active" : ""}`} />{account.isActive ? "Conectada" : "Inativa"}</div>
-                            <div className="account-last-sync">{account.lastSyncAt ? `Atualizada ${new Date(account.lastSyncAt).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }).replace(".", "")}` : "Sem sincronização"}</div>
-                            {account.accountType === "owner" ? (
-                              <button className="icon-action" title="Sincronizar conta" aria-label={`Sincronizar ${name}`} onClick={() => syncAccount(account.id)} disabled={syncMutation.isPending} data-testid={`button-sync-${account.id}`}><RefreshCw size={15} className={syncMutation.isPending ? "spin" : ""} /></button>
-                            ) : (
-                              <button className="revoke-action" onClick={() => setRevokeAccountId(account.id)} data-testid={`button-revoke-${account.id}`}>Revogar</button>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="account-empty"><span className="empty-mini-icon">{accountType === "owner" ? <Store size={17} /> : <Eye size={17} />}</span><div><strong>{accountType === "owner" ? "Nenhuma conta própria conectada" : "Nenhum diagnóstico ativo"}</strong><p>{accountType === "owner" ? "Conecte sua conta pelo fluxo seguro do Mercado Livre." : "Peça consentimento antes de adicionar uma conta de oportunidade."}</p></div></div>
-                  )}
-                  {accountType === "owner" && availableForConsent.length > 0 && !showProspectPicker && <button className="inline-action" onClick={() => setShowProspectPicker(true)} data-testid="button-open-prospect-consent"><Eye size={15} />Adicionar conta para diagnóstico</button>}
-                  {accountType === "owner" && showProspectPicker && availableForConsent.length > 0 && (
-                    <div className="prospect-picker">
-                      <label htmlFor="prospect-account">Conta conectada autorizada para diagnóstico</label>
-                      <div className="picker-row"><select id="prospect-account" value="" onChange={(event) => { setConsentAccountId(event.target.value); setConsentChecked(false); setShowProspectPicker(false); }} data-testid="select-prospect-account"><option value="">Escolha uma conta própria</option>{availableForConsent.map((account) => <option key={account.id} value={account.id}>{account.mlNickname || account.id}</option>)}</select><span><CircleHelp size={14} />A classificação só muda após consentimento explícito.</span><button onClick={() => setShowProspectPicker(false)} aria-label="Cancelar seleção"><X size={14} /></button></div>
-                    </div>
-                  )}
-                </article>
-
-                <article className="panel availability-panel">
-                  <div className="panel-heading compact-heading"><div><h2>Limitações dos dados</h2><p>O que a consulta informa, sem estimativa.</p></div><Database size={17} className="coverage-icon" aria-hidden /></div>
-                  {([
-                    ["Visitas", "Volume de visitas aos anúncios", view.availability.visits],
-                    ["Conversão", "Visitas convertidas em pedidos", view.availability.conversionRate],
-                    ["Qualidade dos anúncios", "Indicador de qualidade do catálogo", view.availability.listingQuality],
-                  ] as const).map(([title, detail, available]) => (
-                    <div className="coverage-row" key={title}>
-                      <div className="coverage-copy"><strong>{title}</strong><span>{detail}</span></div>
-                      <span className={`availability ${available ? "available" : "unavailable"}`}>{available ? <Check size={13} aria-hidden /> : <EyeOff size={13} aria-hidden />}{available ? "Disponível" : "Indisponível"}</span>
-                    </div>
-                  ))}
-                  <div className="coverage-note"><CircleHelp size={14} aria-hidden /><span>Quando a API não envia visitas, conversão ou qualidade, o painel marca o item como indisponível. Esses números não são estimados.</span></div>
-                </article>
+              <section className="report-section" aria-label="Curva A" data-testid="section-curve">
+                <h2>Curva A / 80-20 — risco de ruptura</h2>
+                <p className="report-kicker">Uma linha por SKU Full, não por anúncio. Vendas dos últimos 30 dias. Cobertura = estoque Full ÷ (vendas 30 dias ÷ 30). Crítico até 7 dias ou Full 0 com venda; Atenção 8 a 15; Vigilância 16 a 30; Seguro acima de 30. Parado é estoque Full acima de 20 com até 1 venda.</p>
+                {!demoMode && !showOps ? <p className="report-prose">A curva A fica na visão de contas próprias.</p> : null}
+                {!demoMode && showOps && !fullAccountId ? <p className="report-prose" data-testid="curve-needs-account">Selecione uma conta. A curva A não soma várias contas.</p> : null}
+                {(demoMode || (showOps && !!fullAccountId)) && (demoMode || fullQuery.isSuccess) ? (
+                  curve.rows.length > 0 ? (
+                    <>
+                      <ReportTable caption="Curva A por SKU, vendas de 30 dias, estoque, cobertura e estado">
+                        <thead>
+                          <tr>
+                            <th>Produto</th>
+                            <th className="num">Vendas 30d</th>
+                            <th className="num">Estoque</th>
+                            <th className="num">Cobertura</th>
+                            <th>Estado</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {curve.rows.map((row) => (
+                            <tr key={row.id} data-testid={`curve-row-${row.id}`}>
+                              <td className="name">{row.name}</td>
+                              <td className="num">{row.salesLabel}</td>
+                              <td className="num">{row.stockLabel}</td>
+                              <td className="num">{row.coverage}</td>
+                              <td><StateSeal state={row.state} /></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </ReportTable>
+                      {curve.hidden > 0 ? <p className="report-note">E mais {integer(curve.hidden)} {curve.hidden === 1 ? "produto" : "produtos"} na mesma ordenação.</p> : null}
+                      {!demoMode && fullQuery.data?.settings.salesPeriodDays !== 30 ? <p className="report-note">A API não confirmou a janela de 30 dias. Cobertura e estado ficam indisponíveis.</p> : null}
+                    </>
+                  ) : <p className="report-prose">Nenhum SKU da curva A nem em risco de ruptura nesta conta.</p>
+                ) : null}
+                {!demoMode && showOps && !!fullAccountId && fullQuery.isLoading ? <p className="report-kicker">Carregando a curva A…</p> : null}
+                {!demoMode && showOps && !!fullAccountId && fullQuery.isError ? <p className="report-prose" role="alert">Curva A indisponível nesta consulta.</p> : null}
               </section>
+
+              <section className="report-section" aria-label="Product Ads" data-testid="section-ads">
+                <h2>Product Ads — período</h2>
+                <p className="report-kicker">{demoMode ? "Período demonstrativo." : `${periodLabel}.`} Investido, vendas atribuídas e ROAS. ACOS é gasto ÷ faturamento e CTR é cliques ÷ impressões, só quando a conta fecha.</p>
+                {!demoMode && !showOps ? <p className="report-prose">Product Ads fica na visão de contas próprias.</p> : null}
+                {!demoMode && showOps && adsQuery.isLoading ? <p className="report-kicker">Carregando Product Ads…</p> : null}
+                {!demoMode && showOps && adsQuery.isError ? <p className="report-prose" role="alert" data-testid="status-ads-error">Product Ads indisponível nesta consulta.</p> : null}
+                {!demoMode && showOps && adsQuery.data && !adsReady ? <p className="report-prose" data-testid="status-ads-unavailable">{adsQuery.data.message ?? "Product Ads indisponível."}</p> : null}
+                {(demoMode || (showOps && adsReady)) && (
+                  campaigns.length > 0 ? (
+                    <ReportTable caption="Campanhas de Product Ads no período">
+                      <thead>
+                        <tr>
+                          <th>Campanha</th>
+                          <th className="num">Investido</th>
+                          <th className="num">Vendas</th>
+                          <th className="num">ROAS</th>
+                          {showAcos ? <th className="num">ACOS</th> : null}
+                          {showCtr ? <th className="num">CTR</th> : null}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {campaigns.map((campaign) => (
+                          <tr key={campaign.id} data-testid={`ads-row-${campaign.id}`}>
+                            <td className="name">{campaign.name?.trim() || "Campanha sem nome"}</td>
+                            <td className="num">{brlExact(campaign.cost)}</td>
+                            <td className="num">{campaign.unitsQuantity == null ? "Indisponível" : integer(campaign.unitsQuantity)}</td>
+                            <td className="num">{roasText(campaign.cost, campaign.revenue, campaign.roas)}</td>
+                            {showAcos ? <td className="num">{acosText(campaign.cost, campaign.revenue)}</td> : null}
+                            {showCtr ? <td className="num">{ctrText(campaign.clicks, campaign.impressions)}</td> : null}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </ReportTable>
+                  ) : <p className="report-prose">Nenhuma campanha com investimento ou venda neste período.</p>
+                )}
+                {adsWindowDiffers ? <p className="report-note">A API de Ads devolveu {shortDate(adsFrom)} a {shortDate(adsTo)}, diferente do período filtrado.</p> : null}
+              </section>
+
+              <section className="report-section" aria-label="Catálogo e custos extras" data-testid="section-catalog">
+                <div className="section-tools print:hidden">
+                  {view.catalog.snapshots.length > 0 && <CSVLink data={view.catalog.snapshots.map((row) => ({ Data: row.date, Ativos: row.activeListings, Pausados: row.pausedListings, Full: row.fullListings, Flex: row.flexListings }))} filename="historico-catalogo.csv" separator=";" uFEFF className="chart-export" aria-label="Exportar histórico do catálogo em CSV" data-testid="export-catalog-history-csv"><Download size={14} /></CSVLink>}
+                </div>
+                <h2>Catálogo Full/Flex e custos extras</h2>
+                <p className="report-kicker">Catálogo no recorte de anúncio e logística. Custos extras são do mês de {monthLabel(dateTo)}, não do intervalo filtrado quando ele atravessa dois meses.</p>
+                <ReportTable caption="Contagem do catálogo">
+                  <thead><tr><th>Catálogo</th><th className="num">Quantidade</th></tr></thead>
+                  <tbody>
+                    <tr><td>Ativos</td><td className="num">{integer(view.catalog.activeListings)}</td></tr>
+                    <tr><td>Pausados</td><td className="num">{integer(view.catalog.pausedListings)}</td></tr>
+                    <tr><td>Full</td><td className="num">{integer(view.catalog.fullListings)}</td></tr>
+                    <tr><td>Flex</td><td className="num">{integer(view.catalog.flexListings)}</td></tr>
+                    <tr><td>Total de anúncios</td><td className="num">{integer(view.catalog.totalListings)}</td></tr>
+                    <tr><td>SKUs únicos</td><td className="num">{integer(view.catalog.uniqueSkus)}</td></tr>
+                    <tr><td>Anúncios sem SKU</td><td className="num">{integer(view.catalog.missingSkuListings)}</td></tr>
+                    <tr><td>Anúncios por SKU, em média</td><td className="num">{view.catalog.averageListingsPerSku.toLocaleString("pt-BR", { maximumFractionDigits: 2 })}</td></tr>
+                  </tbody>
+                </ReportTable>
+                <div style={{ marginTop: 22 }}>
+                  {!demoMode && !showOps ? <p className="report-prose">Custos extras ficam na visão de contas próprias.</p> : null}
+                  {!demoMode && showOps && extraCostsQuery.isLoading ? <p className="report-kicker">Carregando custos extras…</p> : null}
+                  {!demoMode && showOps && extraCostsQuery.isError ? <p className="report-prose" role="alert">Custos extras indisponíveis nesta consulta.</p> : null}
+                  {!demoMode && showOps && extraCostsQuery.data && !costsReady ? <p className="report-prose" data-testid="status-extra-costs-unavailable">{extraCostsQuery.data.message ?? "Custos extras indisponíveis neste mês."}</p> : null}
+                  {(demoMode || (showOps && costsReady)) && (
+                    <ReportTable caption="Custos extras do mês">
+                      <thead><tr><th>Custo extra</th><th className="num">Valor</th></tr></thead>
+                      <tbody>
+                        <tr><td>Product Ads</td><td className="num">{demoMode ? brlExact(296.4) : moneyCell(extraCostsQuery.data?.productAds)}</td></tr>
+                        <tr><td>Frete Full</td><td className="num">{demoMode ? brlExact(140) : moneyCell(extraCostsQuery.data?.fullShipping)}</td></tr>
+                        <tr><td>Armazenagem</td><td className="num">{demoMode ? brlExact(88.15) : moneyCell(extraCostsQuery.data?.fullStorage)}</td></tr>
+                        <tr><td>Total</td><td className="num">{demoMode ? brlExact(524.55) : moneyCell(extraCostsQuery.data?.totalExtraCosts)}</td></tr>
+                      </tbody>
+                    </ReportTable>
+                  )}
+                  {!demoMode && costsReady && extraCostsQuery.data?.message ? <p className="report-note">{extraCostsQuery.data.message}</p> : null}
+                </div>
+              </section>
+
+              <section className="report-section" aria-label="Limitações da API" data-testid="section-limits">
+                <h2>Limitações da API</h2>
+                <p className="limits-note">
+                  Visitas, taxa de conversão e qualidade do anúncio não vêm nesta consulta e não são estimadas.
+                  {" "}Reclamações e devoluções também não. A curva A usa 30 dias e uma conta; o resumo segue o período filtrado; os custos extras são do mês calendário.
+                  {" "}Estoque próprio só aparece quando o Full está em zero e a API traz o saldo local. Vendas de Ads só entram quando a campanha devolve <span lang="en">units_quantity</span>.
+                  {view.availability.snapshotHistory ? " O histórico do catálogo começa no primeiro dia em que este painel foi consultado." : ""}
+                </p>
+              </section>
+
+              <article className="panel account-panel">
+                <div className="panel-heading compact-heading"><div><h2>{demoMode ? "Conta demonstrativa" : accountType === "owner" ? "Suas contas" : "Contas de oportunidade"}</h2><p>{demoMode ? "Dados sintéticos, separados das contas conectadas." : accountType === "owner" ? "Contas conectadas ao iHub." : "Diagnósticos somente leitura."}</p></div><span className="count-pill">{demoMode ? "Demonstração" : `${filteredAccounts.length} ${filteredAccounts.length === 1 ? "conta" : "contas"}`}</span></div>
+                {demoMode ? (
+                  <div className="account-empty"><div><strong>Vila do Norte · conta sintética</strong><p>Nenhuma conta conectada é exibida ou combinada com estes valores demonstrativos.</p></div></div>
+                ) : filteredAccounts.length ? (
+                  <div className="account-list">
+                    {filteredAccounts.map((account) => {
+                      const name = account.mlNickname || account.amazonStoreName || "Conta sem apelido";
+                      return (
+                        <div className="account-row" key={account.id} data-testid={`account-row-${account.id}`}>
+                          <div className="account-monogram">{name.slice(0, 1).toUpperCase()}</div>
+                          <div className="account-main"><strong>{name}</strong><span>{account.platform === "mercadolivre" ? "Mercado Livre" : "Amazon"} · {account.accountType === "prospect" ? "Diagnóstico somente leitura" : "Conta própria"}</span></div>
+                          <div className="account-sync-state"><span className={`state-dot ${account.isActive ? "is-active" : ""}`} />{account.isActive ? "Conectada" : "Inativa"}</div>
+                          <div className="account-last-sync">{account.lastSyncAt ? `Atualizada ${new Date(account.lastSyncAt).toLocaleDateString("pt-BR", { day: "2-digit", month: "short" }).replace(".", "")}` : "Sem sincronização"}</div>
+                          {account.accountType === "owner" ? (
+                            <button className="icon-action" title="Sincronizar conta" aria-label={`Sincronizar ${name}`} onClick={() => syncAccount(account.id)} disabled={syncMutation.isPending} data-testid={`button-sync-${account.id}`}><RefreshCw size={15} className={syncMutation.isPending ? "spin" : ""} /></button>
+                          ) : (
+                            <button className="revoke-action" onClick={() => setRevokeAccountId(account.id)} data-testid={`button-revoke-${account.id}`}>Revogar</button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="account-empty"><div><strong>{accountType === "owner" ? "Nenhuma conta própria conectada" : "Nenhum diagnóstico ativo"}</strong><p>{accountType === "owner" ? "Conecte sua conta pelo fluxo seguro do Mercado Livre." : "Peça consentimento antes de adicionar uma conta de oportunidade."}</p></div></div>
+                )}
+                {accountType === "owner" && availableForConsent.length > 0 && !showProspectPicker && <button className="inline-action" onClick={() => setShowProspectPicker(true)} data-testid="button-open-prospect-consent"><Eye size={15} />Adicionar conta para diagnóstico</button>}
+                {accountType === "owner" && showProspectPicker && availableForConsent.length > 0 && (
+                  <div className="prospect-picker">
+                    <label htmlFor="prospect-account">Conta conectada autorizada para diagnóstico</label>
+                    <div className="picker-row"><select id="prospect-account" value="" onChange={(event) => { setConsentAccountId(event.target.value); setConsentChecked(false); setShowProspectPicker(false); }} data-testid="select-prospect-account"><option value="">Escolha uma conta própria</option>{availableForConsent.map((account) => <option key={account.id} value={account.id}>{account.mlNickname || account.id}</option>)}</select><span>A classificação só muda após consentimento explícito.</span><button onClick={() => setShowProspectPicker(false)} aria-label="Cancelar seleção"><X size={14} /></button></div>
+                  </div>
+                )}
+              </article>
               <footer className="page-footer"><span>Visão somente leitura para indicadores de saúde.</span><span><ShieldCheck size={13} /> Fonte: contas conectadas ao iHub</span></footer>
-            </>
+            </div>
           )}
         </div>
       </main>

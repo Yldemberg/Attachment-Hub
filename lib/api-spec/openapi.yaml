@@ -5232,15 +5232,20 @@ components:
           nullable: true
         productAds:
           type: number
-          description: Campanhas Product Ads (tipo PADS no resumo de faturamento).
+          nullable: true
+          description: Campanhas Product Ads (tipo PADS no resumo de faturamento). Null quando a consulta falha; zero é ausência real de custo.
         fullShipping:
           type: number
-          description: Custos Full de envio/coleta (INBOUND_COLLECT, WITHDRAWAL, etc.).
+          nullable: true
+          description: Custos Full de envio/coleta (INBOUND_COLLECT, WITHDRAWAL, etc.). Null quando a consulta falha; zero é ausência real de custo.
         fullStorage:
           type: number
-          description: Custos Full de armazenamento (WAREHOUSING, AGING, OVERAGE, etc.).
+          nullable: true
+          description: Custos Full de armazenamento (WAREHOUSING, AGING, OVERAGE, etc.). Null quando a consulta falha; zero é ausência real de custo.
         totalExtraCosts:
           type: number
+          nullable: true
+          description: Soma das rubricas conhecidas. Null se alguma rubrica falhou.
         available:
           type: boolean
         message:
@@ -6453,6 +6458,10 @@ components:
         roasTarget:
           type: number
           nullable: true
+        unitsQuantity:
+          type: integer
+          nullable: true
+          description: Unidades atribuídas pelo Product Ads (units_quantity). Null se a métrica não veio na resposta.
         alertBucket:
           type: string
           enum: [spent_no_sales, below_target, on_track]

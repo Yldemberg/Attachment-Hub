@@ -1987,6 +1987,7 @@ export const GetAdsOverviewResponse = zod.object({
       impressions: zod.number(),
       cpc: zod.number(),
       roasTarget: zod.number().nullish(),
+      unitsQuantity: zod.number().nullish(),
       alertBucket: zod.enum(["spent_no_sales", "below_target", "on_track"]),
     }),
   ),
@@ -3489,18 +3490,21 @@ export const GetMlExtraCostsResponse = zod.object({
   periodTo: zod.coerce.date().nullish(),
   productAds: zod
     .number()
-    .describe("Campanhas Product Ads (tipo PADS no resumo de faturamento)."),
+    .nullable()
+    .describe("Campanhas Product Ads (tipo PADS no resumo de faturamento). Null quando a consulta falha."),
   fullShipping: zod
     .number()
+    .nullable()
     .describe(
-      "Custos Full de envio\/coleta (INBOUND_COLLECT, WITHDRAWAL, etc.).",
+      "Custos Full de envio\/coleta (INBOUND_COLLECT, WITHDRAWAL, etc.). Null quando a consulta falha.",
     ),
   fullStorage: zod
     .number()
+    .nullable()
     .describe(
-      "Custos Full de armazenamento (WAREHOUSING, AGING, OVERAGE, etc.).",
+      "Custos Full de armazenamento (WAREHOUSING, AGING, OVERAGE, etc.). Null quando a consulta falha.",
     ),
-  totalExtraCosts: zod.number(),
+  totalExtraCosts: zod.number().nullable(),
   available: zod.boolean(),
   message: zod.string().nullish(),
   availablePeriods: zod.array(
