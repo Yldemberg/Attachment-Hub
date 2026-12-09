@@ -45,11 +45,22 @@ function inclusiveDaySpan(dateFrom: string, dateTo: string): number {
 
 const MAX_REPORT_SPAN_DAYS = 366;
 
+async function onlyMercadoLivre(accountIds: string[]): Promise<string[]> {
+  if (accountIds.length === 0) return accountIds;
+  const db = getDb();
+  const rows = await db
+    .select({ id: accountsTable.id })
+    .from(accountsTable)
+    .where(and(inArray(accountsTable.id, accountIds), eq(accountsTable.platform, "mercadolivre")));
+  return rows.map((row) => row.id);
+}
+
 router.get("/dashboard/summary", ...auth, async (req, res) => {
   try {
     const db = getDb();
-    const { account_id } = req.query as Record<string, string>;
-    const accountIds = await getUserAccountIds(req.user!.id, account_id);
+    const { account_id, platform } = req.query as Record<string, string>;
+    const scoped = await getUserAccountIds(req.user!.id, account_id);
+    const accountIds = platform === "mercadolivre" ? await onlyMercadoLivre(scoped) : scoped;
 
     if (accountIds.length === 0) {
       res.json({
@@ -136,8 +147,9 @@ router.get("/dashboard/summary", ...auth, async (req, res) => {
 
 router.get("/dashboard/ml-extra-costs", ...auth, async (req, res) => {
   try {
-    const { account_id, period_key } = req.query as Record<string, string>;
-    const accountIds = await getUserAccountIds(req.user!.id, account_id);
+    const { account_id, period_key, platform } = req.query as Record<string, string>;
+    const scoped = await getUserAccountIds(req.user!.id, account_id);
+    const accountIds = platform === "mercadolivre" ? await onlyMercadoLivre(scoped) : scoped;
     const data = await fetchMlExtraCostsAggregated(accountIds, period_key);
     res.json(data);
   } catch (err) {

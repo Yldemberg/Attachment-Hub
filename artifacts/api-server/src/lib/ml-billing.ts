@@ -95,10 +95,14 @@ export type MlExtraCostsBreakdown = {
   selectedPeriodKey: string | null;
   periodFrom: string | null;
   periodTo: string | null;
-  productAds: number;
-  fullShipping: number;
-  fullStorage: number;
-  totalExtraCosts: number;
+  /** Null quando a consulta dessa rubrica falhou. Zero é ausência real de custo. */
+  productAds: number | null;
+  /** Null quando a consulta dessa rubrica falhou. Zero é ausência real de custo. */
+  fullShipping: number | null;
+  /** Null quando a consulta dessa rubrica falhou. Zero é ausência real de custo. */
+  fullStorage: number | null;
+  /** Null se alguma rubrica falhou. Não soma zero no lugar da falha. */
+  totalExtraCosts: number | null;
   available: boolean;
   message: string | null;
   availablePeriods: MlBillingPeriodOption[];
@@ -470,26 +474,29 @@ async function fetchFullFulfillmentTotals(
   accountId: string,
   periodKeys: string[],
   calendar: { dateFrom: string; dateTo: string },
-): Promise<{ fullShipping: number; fullStorage: number }> {
+): Promise<{ fullShipping: number | null; fullStorage: number | null }> {
   let fullShipping = 0;
   let fullStorage = 0;
+  let read = false;
+
+  const assign = (totals: { fullShipping: number; fullStorage: number }) => {
+    read = true;
+    fullShipping = totals.fullShipping;
+    fullStorage = totals.fullStorage;
+  };
 
   for (const periodKey of periodKeys) {
     if (fullShipping > 0 || fullStorage > 0) break;
 
     try {
-      const fromFull = await fetchFullFromDetailsEndpoint(accountId, periodKey, calendar);
-      fullShipping = fromFull.fullShipping;
-      fullStorage = fromFull.fullStorage;
+      assign(await fetchFullFromDetailsEndpoint(accountId, periodKey, calendar));
     } catch (err) {
       logger.warn({ err, accountId, periodKey }, "ML full/details fetch failed");
     }
 
     if (fullShipping === 0 && fullStorage === 0) {
       try {
-        const fromGeneral = await fetchFullFromGeneralDetails(accountId, periodKey, calendar);
-        fullShipping = fromGeneral.fullShipping;
-        fullStorage = fromGeneral.fullStorage;
+        assign(await fetchFullFromGeneralDetails(accountId, periodKey, calendar));
       } catch (err) {
         logger.warn({ err, accountId, periodKey }, "ML general details full fetch failed");
       }
@@ -498,16 +505,21 @@ async function fetchFullFulfillmentTotals(
     if (fullShipping === 0 && fullStorage === 0) {
       try {
         const summary = await fetchBillingSummary(accountId, periodKey);
-        const fromSummary = sumFullFromSummary(summary);
-        fullShipping = fromSummary.fullShipping;
-        fullStorage = fromSummary.fullStorage;
+        assign(sumFullFromSummary(summary));
       } catch (err) {
         logger.warn({ err, accountId, periodKey }, "ML billing summary full fetch failed");
       }
     }
   }
 
+  if (!read) return { fullShipping: null, fullStorage: null };
   return { fullShipping, fullStorage };
+}
+
+function sumNullable(values: Array<number | null>): number | null {
+  if (values.some((value) => value == null)) return null;
+  const numbers = values.filter((value): value is number => value != null);
+  return roundMoney(numbers.reduce((sum, value) => sum + value, 0));
 }
 
 function mergeAvailablePeriods(lists: MlBillingPeriodOption[][]): MlBillingPeriodOption[] {
@@ -557,39 +569,41 @@ async function resolveExtraCostsForPeriod(
   const calendar = calendarRangeForPeriodKey(selectedPeriodKey);
   const mlPeriodKeys = resolveMlPeriodKeysForCalendarMonth(billingRows, selectedPeriodKey);
 
-  let productAds = 0;
+  let productAds: number | null = null;
+  let productAdsRead = false;
   let resolvedKey = selectedPeriodKey;
-  let gotSummary = false;
+
+  const rememberAds = (amount: number, periodKey: string) => {
+    productAds = amount;
+    productAdsRead = true;
+    resolvedKey = periodKey;
+  };
 
   for (const periodKey of mlPeriodKeys) {
     try {
       const summary = await fetchBillingSummary(accountId, periodKey);
-      gotSummary = true;
-      productAds = sumProductAdsFromSummary(summary);
-      resolvedKey = summary.period?.key ?? periodKey;
-      if (productAds > 0) break;
+      const amount = sumProductAdsFromSummary(summary);
+      rememberAds(amount, summary.period?.key ?? periodKey);
+      if (amount > 0) break;
     } catch (err) {
       logger.warn({ err, accountId, periodKey }, "ML billing summary fetch failed");
     }
   }
 
-  if (productAds === 0) {
+  if (!productAdsRead || productAds === 0) {
     for (const periodKey of mlPeriodKeys) {
       try {
-        productAds = await aggregateProductAdsFromMlDetails(accountId, periodKey);
-        if (productAds > 0) {
-          gotSummary = true;
-          resolvedKey = periodKey;
-          break;
-        }
+        const amount = await aggregateProductAdsFromMlDetails(accountId, periodKey);
+        rememberAds(amount, periodKey);
+        if (amount > 0) break;
       } catch (detailsErr) {
         logger.warn({ err: detailsErr, accountId, periodKey }, "ML billing details ads fetch failed");
       }
     }
   }
 
-  let fullShipping = 0;
-  let fullStorage = 0;
+  let fullShipping: number | null = null;
+  let fullStorage: number | null = null;
   try {
     const fullTotals = await fetchFullFulfillmentTotals(
       accountId,
@@ -598,26 +612,24 @@ async function resolveExtraCostsForPeriod(
     );
     fullShipping = fullTotals.fullShipping;
     fullStorage = fullTotals.fullStorage;
-    if (fullShipping > 0 || fullStorage > 0) gotSummary = true;
   } catch (err) {
     logger.warn({ err, accountId, periodKey: selectedPeriodKey }, "ML full billing fetch failed");
   }
 
-  if (productAds === 0) {
+  if (!productAdsRead || productAds === 0) {
     const adsFallback = await fetchProductAdsSpendFallback(
       accountId,
       calendar.dateFrom,
       calendar.dateTo,
     );
-    if (adsFallback != null) {
-      productAds = adsFallback;
-      gotSummary = true;
-    }
+    if (adsFallback != null) rememberAds(adsFallback, selectedPeriodKey);
   }
 
-  if (!gotSummary) return null;
+  if (!productAdsRead) productAds = null;
+  const anyKnown = productAds != null || fullShipping != null || fullStorage != null;
+  if (!anyKnown) return null;
 
-  const totalExtraCosts = roundMoney(productAds + fullShipping + fullStorage);
+  const missingPiece = productAds == null || fullShipping == null || fullStorage == null;
   return {
     periodKey: resolvedKey,
     selectedPeriodKey,
@@ -626,9 +638,9 @@ async function resolveExtraCostsForPeriod(
     productAds,
     fullShipping,
     fullStorage,
-    totalExtraCosts,
+    totalExtraCosts: sumNullable([productAds, fullShipping, fullStorage]),
     available: true,
-    message: null,
+    message: missingPiece ? "Parte dos custos extras não veio nesta consulta." : null,
     availablePeriods: [],
   };
 }
@@ -649,10 +661,10 @@ export async function fetchMlExtraCostsForAccount(
     selectedPeriodKey,
     periodFrom: null,
     periodTo: null,
-    productAds: 0,
-    fullShipping: 0,
-    fullStorage: 0,
-    totalExtraCosts: 0,
+    productAds: null,
+    fullShipping: null,
+    fullStorage: null,
+    totalExtraCosts: null,
     available: false,
     message:
       "Não foi possível obter custos extras para este mês. Verifique a integração ML ou tente outro período.",
@@ -683,10 +695,10 @@ export async function fetchMlExtraCostsAggregated(
       selectedPeriodKey,
       periodFrom: null,
       periodTo: null,
-      productAds: 0,
-      fullShipping: 0,
-      fullStorage: 0,
-      totalExtraCosts: 0,
+      productAds: null,
+      fullShipping: null,
+      fullStorage: null,
+      totalExtraCosts: null,
       available: false,
       message: "Conecte uma conta do Mercado Livre para ver custos extras.",
       availablePeriods: buildCalendarMonthOptions(),
@@ -706,20 +718,22 @@ export async function fetchMlExtraCostsAggregated(
       selectedPeriodKey,
       periodFrom: calendar.dateFrom,
       periodTo: calendar.dateTo,
-      productAds: 0,
-      fullShipping: 0,
-      fullStorage: 0,
-      totalExtraCosts: 0,
+      productAds: null,
+      fullShipping: null,
+      fullStorage: null,
+      totalExtraCosts: null,
       available: false,
       message: parts[0]?.message ?? "Custos extras indisponíveis no momento.",
       availablePeriods,
     };
   }
 
-  const productAds = roundMoney(availableParts.reduce((s, p) => s + p.productAds, 0));
-  const fullShipping = roundMoney(availableParts.reduce((s, p) => s + p.fullShipping, 0));
-  const fullStorage = roundMoney(availableParts.reduce((s, p) => s + p.fullStorage, 0));
+  const productAds = sumNullable(availableParts.map((part) => part.productAds));
+  const fullShipping = sumNullable(availableParts.map((part) => part.fullShipping));
+  const fullStorage = sumNullable(availableParts.map((part) => part.fullStorage));
   const ref = availableParts[0];
+  const missingPiece = productAds == null || fullShipping == null || fullStorage == null;
+  const missingAccount = availableParts.length < parts.length;
 
   return {
     periodKey: ref.periodKey,
@@ -729,11 +743,12 @@ export async function fetchMlExtraCostsAggregated(
     productAds,
     fullShipping,
     fullStorage,
-    totalExtraCosts: roundMoney(productAds + fullShipping + fullStorage),
+    totalExtraCosts: sumNullable([productAds, fullShipping, fullStorage]),
     available: true,
-    message:
-      availableParts.length < parts.length
-        ? "Algumas contas não retornaram dados de faturamento."
+    message: missingAccount
+      ? "Algumas contas não retornaram dados de faturamento."
+      : missingPiece
+        ? "Parte dos custos extras não veio nesta consulta."
         : null,
     availablePeriods,
   };

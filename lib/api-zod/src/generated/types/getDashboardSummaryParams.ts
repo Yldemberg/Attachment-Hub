@@ -8,4 +8,6 @@
 
 export type GetDashboardSummaryParams = {
   account_id?: string;
+  /** Quando mercadolivre, ignora contas Amazon. */
+  platform?: "mercadolivre";
 };

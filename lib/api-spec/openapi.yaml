@@ -2766,6 +2766,12 @@ paths:
           in: query
           schema:
             type: string
+        - name: platform
+          in: query
+          description: Quando mercadolivre, o resumo ignora contas Amazon. Sem o parâmetro, o comportamento do dashboard do iHub não muda.
+          schema:
+            type: string
+            enum: [mercadolivre]
       responses:
         "200":
           description: Dashboard KPI summary
@@ -2797,6 +2803,12 @@ paths:
           schema:
             type: string
             example: "2026-05-01"
+        - name: platform
+          in: query
+          description: Quando mercadolivre, custos extras ignoram contas Amazon. Sem o parâmetro, o dashboard do iHub não muda.
+          schema:
+            type: string
+            enum: [mercadolivre]
       responses:
         "200":
           description: Breakdown de custos extras ML
@@ -5232,15 +5244,20 @@ components:
           nullable: true
         productAds:
           type: number
-          description: Campanhas Product Ads (tipo PADS no resumo de faturamento).
+          nullable: true
+          description: Campanhas Product Ads (tipo PADS no resumo de faturamento). Null quando a consulta falha; zero é ausência real de custo.
         fullShipping:
           type: number
-          description: Custos Full de envio/coleta (INBOUND_COLLECT, WITHDRAWAL, etc.).
+          nullable: true
+          description: Custos Full de envio/coleta (INBOUND_COLLECT, WITHDRAWAL, etc.). Null quando a consulta falha; zero é ausência real de custo.
         fullStorage:
           type: number
-          description: Custos Full de armazenamento (WAREHOUSING, AGING, OVERAGE, etc.).
+          nullable: true
+          description: Custos Full de armazenamento (WAREHOUSING, AGING, OVERAGE, etc.). Null quando a consulta falha; zero é ausência real de custo.
         totalExtraCosts:
           type: number
+          nullable: true
+          description: Soma das rubricas conhecidas. Null se alguma rubrica falhou.
         available:
           type: boolean
         message:
@@ -6453,6 +6470,10 @@ components:
         roasTarget:
           type: number
           nullable: true
+        unitsQuantity:
+          type: integer
+          nullable: true
+          description: Unidades atribuídas pelo Product Ads (units_quantity). Null se a métrica não veio na resposta.
         alertBucket:
           type: string
           enum: [spent_no_sales, below_target, on_track]

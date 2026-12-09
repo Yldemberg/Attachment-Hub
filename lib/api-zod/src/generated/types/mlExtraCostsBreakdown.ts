@@ -13,13 +13,14 @@ export interface MlExtraCostsBreakdown {
   selectedPeriodKey?: string | null;
   periodFrom?: Date | null;
   periodTo?: Date | null;
-  /** Campanhas Product Ads (tipo PADS no resumo de faturamento). */
-  productAds: number;
-  /** Custos Full de envio/coleta (INBOUND_COLLECT, WITHDRAWAL, etc.). */
-  fullShipping: number;
-  /** Custos Full de armazenamento (WAREHOUSING, AGING, OVERAGE, etc.). */
-  fullStorage: number;
-  totalExtraCosts: number;
+  /** Campanhas Product Ads (tipo PADS no resumo de faturamento). Null quando a consulta falha. */
+  productAds: number | null;
+  /** Custos Full de envio/coleta (INBOUND_COLLECT, WITHDRAWAL, etc.). Null quando a consulta falha. */
+  fullShipping: number | null;
+  /** Custos Full de armazenamento (WAREHOUSING, AGING, OVERAGE, etc.). Null quando a consulta falha. */
+  fullStorage: number | null;
+  /** Null se alguma rubrica falhou. */
+  totalExtraCosts: number | null;
   available: boolean;
   message?: string | null;
   availablePeriods: MlBillingPeriodOption[];

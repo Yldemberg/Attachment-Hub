@@ -1187,13 +1187,14 @@ export interface MlExtraCostsBreakdown {
   selectedPeriodKey?: string | null;
   periodFrom?: string | null;
   periodTo?: string | null;
-  /** Campanhas Product Ads (tipo PADS no resumo de faturamento). */
-  productAds: number;
-  /** Custos Full de envio/coleta (INBOUND_COLLECT, WITHDRAWAL, etc.). */
-  fullShipping: number;
-  /** Custos Full de armazenamento (WAREHOUSING, AGING, OVERAGE, etc.). */
-  fullStorage: number;
-  totalExtraCosts: number;
+  /** Campanhas Product Ads (tipo PADS no resumo de faturamento). Null quando a consulta falha. */
+  productAds: number | null;
+  /** Custos Full de envio/coleta (INBOUND_COLLECT, WITHDRAWAL, etc.). Null quando a consulta falha. */
+  fullShipping: number | null;
+  /** Custos Full de armazenamento (WAREHOUSING, AGING, OVERAGE, etc.). Null quando a consulta falha. */
+  fullStorage: number | null;
+  /** Null se alguma rubrica falhou. */
+  totalExtraCosts: number | null;
   available: boolean;
   message?: string | null;
   availablePeriods: MlBillingPeriodOption[];
@@ -1864,6 +1865,8 @@ export interface AdsCampaignRow {
   impressions: number;
   cpc: number;
   roasTarget?: number | null;
+  /** Unidades atribuídas (units_quantity). Null se a métrica não veio na resposta. */
+  unitsQuantity?: number | null;
   alertBucket: AdsCampaignRowAlertBucket;
 }
 
@@ -2383,6 +2386,8 @@ export type MarkAllNotificationsRead200 = {
 
 export type GetDashboardSummaryParams = {
   account_id?: string;
+  /** Quando mercadolivre, ignora contas Amazon. */
+  platform?: "mercadolivre";
 };
 
 export type GetMlExtraCostsParams = {
@@ -2391,6 +2396,8 @@ export type GetMlExtraCostsParams = {
    * Chave do mês calendário (YYYY-MM-01). Padrão = mês atual (America/Sao_Paulo).
    */
   period_key?: string;
+  /** Quando mercadolivre, ignora contas Amazon. */
+  platform?: "mercadolivre";
 };
 
 export type GetSalesChartParams = {
