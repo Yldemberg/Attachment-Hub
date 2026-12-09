@@ -8,6 +8,7 @@ import {
   getGetFullFamiliesQueryKey,
   getGetMarketplaceHealthSummaryQueryKey,
   getGetMlExtraCostsQueryKey,
+  getGetLowStockProductsQueryKey,
   getListAccountsQueryKey,
   getListCriticalAdsQueryKey,
   useConsentToMarketplaceDiagnostic,
@@ -15,6 +16,7 @@ import {
   useGetConnectUrl,
   useGetDashboardSummary,
   useGetFullFamilies,
+  useGetLowStockProducts,
   useGetMarketplaceHealthSummary,
   useGetMlExtraCosts,
   useListAccounts,
@@ -22,7 +24,14 @@ import {
   useRevokeMarketplaceDiagnostic,
   useSyncAccount,
 } from "@workspace/api-client-react";
-import type { GetFullFamiliesPeriodDays, MarketplaceHealthSummary } from "@workspace/api-client-react";
+import type {
+  AdsCampaignRow,
+  CriticalAd,
+  FullFamilyCard,
+  GetFullFamiliesPeriodDays,
+  MarketplaceHealthSummary,
+  Product,
+} from "@workspace/api-client-react";
 import {
   Activity,
   ArrowDownRight,
@@ -49,13 +58,13 @@ import {
 } from "lucide-react";
 import {
   Area,
-  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
+  ComposedChart,
+  LabelList,
   Line,
   LineChart,
-  Legend,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -143,30 +152,53 @@ const demoData: DemoView = {
   availability: { visits: false, conversionRate: false, listingQuality: false, snapshotHistory: true },
 };
 
-function formatMetric(value: number, format: "currency" | "money" | "number" | "roas") {
+type MetricFormat = "currency" | "money" | "number" | "roas" | "ratio";
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function ratio(numerator: number, denominator: number): number | null {
+  if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator === 0) return null;
+  return numerator / denominator;
+}
+
+function percentChange(current: number | null, previous: number | null): number | null {
+  if (current == null || previous == null || previous === 0) return null;
+  return ((current - previous) / Math.abs(previous)) * 100;
+}
+
+function percentText(ratioValue: number): string {
+  return `${(ratioValue * 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+}
+
+function formatMetric(value: number, format: MetricFormat) {
   if (format === "currency") return brl(value);
   if (format === "money") return brlExact(value);
   if (format === "roas") return roasLabel(value);
+  if (format === "ratio") return percentText(value);
   return integer(value);
 }
 
-function MetricCard({ label, value, previous, format = "number", detail, deltaPct, loading }: {
+function MetricCard({ label, value, previous, format = "number", detail, deltaPct, loading, missing }: {
   label: string;
-  value: number;
+  value: number | null;
   previous?: number;
-  format?: "currency" | "money" | "number" | "roas";
+  format?: MetricFormat;
   detail?: string;
   deltaPct?: number | null;
   loading?: boolean;
+  missing?: boolean;
 }) {
-  const computed = previous && previous !== 0 ? ((value - previous) / previous) * 100 : null;
+  const absent = !loading && (missing || value == null);
+  const computed = !absent && value != null && previous && previous !== 0 ? ((value - previous) / previous) * 100 : null;
   const delta = deltaPct !== undefined ? deltaPct : computed;
   return (
     <article className="metric-card">
       <div className="metric-top"><span>{label}</span><span className="metric-mark"><Activity size={15} /></span></div>
-      <div className="metric-value">{loading ? "—" : formatMetric(value, format)}</div>
+      <div className={`metric-value${absent ? " metric-unavailable" : ""}`}>{loading ? "—" : absent ? "Indisponível" : formatMetric(value as number, format)}</div>
       <div className="metric-foot">
-        {delta !== null && !loading ? (
+        {!absent && delta !== null && !loading ? (
           <span className={`delta ${delta >= 0 ? "positive" : "negative"}`}>
             {delta >= 0 ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}
             {Math.abs(delta).toFixed(1).replace(".", ",")}%
@@ -176,6 +208,226 @@ function MetricCard({ label, value, previous, format = "number", detail, deltaPc
       </div>
     </article>
   );
+}
+
+function SeriesLegend({ items }: { items: { label: string; color: string }[] }) {
+  return (
+    <ul className="series-legend">
+      {items.map((item) => (
+        <li key={item.label}><i style={{ background: item.color }} />{item.label}</li>
+      ))}
+    </ul>
+  );
+}
+
+type ActionRow = {
+  key: string;
+  subject: string;
+  problem: string;
+  impact: string;
+  next: string;
+  href: string;
+  rank: number;
+};
+
+const FULL_STATUS_LABEL: Record<string, string> = {
+  ruptura: "Ruptura",
+  critico: "Crítico",
+  saudavel: "Saudável",
+  parado: "Parado",
+};
+
+function stockCriticalQuantity(product: Product): number | null {
+  const lines = (product as Product & { stockLines?: Array<{ quantity?: number | null }> }).stockLines;
+  if (Array.isArray(lines)) {
+    const critical = lines
+      .map((line) => line?.quantity)
+      .filter((qty): qty is number => typeof qty === "number" && Number.isFinite(qty) && qty < 5);
+    if (critical.length > 0) return Math.min(...critical);
+  }
+  if (Number.isFinite(product.availableQuantity) && product.availableQuantity < 5) return product.availableQuantity;
+  return null;
+}
+
+function shareLabel(value: number): string {
+  if (!Number.isFinite(value)) return "Participação indisponível";
+  return `${value.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}% das vendas`;
+}
+
+function buildActionRows(input: {
+  pendingOrders: number | null;
+  unansweredQuestions: number | null;
+  criticalStockCount: number | null;
+  lowStock: Product[] | null;
+  lowStockFailed: boolean;
+  criticalAds: CriticalAd[] | null;
+  criticalAdsTotal: number | null;
+  families: FullFamilyCard[] | null;
+  campaigns: AdsCampaignRow[] | null;
+  adsReady: boolean;
+  spentNoSales: { quantity: number; cost: number } | null;
+}): ActionRow[] {
+  const rows: ActionRow[] = [];
+  if (input.pendingOrders != null && input.pendingOrders > 0) {
+    rows.push({
+      key: "pending-orders",
+      subject: "Pedidos pendentes",
+      problem: "Pedidos confirmados aguardando ação",
+      impact: `${integer(input.pendingOrders)} ${input.pendingOrders === 1 ? "pedido" : "pedidos"}`,
+      next: "Abrir pedidos",
+      href: "/orders",
+      rank: 10,
+    });
+  }
+  if (input.unansweredQuestions != null && input.unansweredQuestions > 0) {
+    rows.push({
+      key: "questions",
+      subject: "Perguntas sem resposta",
+      problem: "Perguntas abertas sem resposta",
+      impact: `${integer(input.unansweredQuestions)} ${input.unansweredQuestions === 1 ? "pergunta" : "perguntas"}`,
+      next: "Responder perguntas",
+      href: "/questions",
+      rank: 20,
+    });
+  }
+
+  if (input.lowStock && input.lowStock.length > 0) {
+    [...input.lowStock]
+      .sort((left, right) => {
+        const leftQty = stockCriticalQuantity(left);
+        const rightQty = stockCriticalQuantity(right);
+        if (leftQty == null && rightQty == null) return 0;
+        if (leftQty == null) return 1;
+        if (rightQty == null) return -1;
+        return leftQty - rightQty;
+      })
+      .slice(0, 10)
+      .forEach((product, index) => {
+        const qty = stockCriticalQuantity(product);
+        rows.push({
+          key: `stock-${product.id}`,
+          subject: product.title?.trim() || product.mlItemId || product.sku || "Anúncio sem nome",
+          problem: "Estoque crítico",
+          impact: qty == null ? "Quantidade crítica indisponível" : `${integer(qty)} un. abaixo de 5`,
+          next: "Abrir anúncio",
+          href: `/products/${encodeURIComponent(product.id)}`,
+          rank: 30 + index / 100,
+        });
+      });
+  } else if ((input.lowStockFailed || input.lowStock?.length === 0) && input.criticalStockCount != null && input.criticalStockCount > 0) {
+    rows.push({
+      key: "stock-category",
+      subject: "Estoque crítico",
+      problem: "Anúncios com quantidade conhecida abaixo de 5",
+      impact: `${integer(input.criticalStockCount)} anúncios. A lista individual não veio nesta resposta.`,
+      next: "Abrir produtos",
+      href: "/products",
+      rank: 30,
+    });
+  }
+
+  if (input.criticalAds && input.criticalAds.length > 0) {
+    input.criticalAds.slice(0, 10).forEach((ad, index) => {
+      const firstProblem = ad.problemas?.split("\n").map((line) => line.trim()).find(Boolean);
+      const days = ad.diasSemVend?.trim();
+      rows.push({
+        key: `critical-${ad.itemId}`,
+        subject: ad.titulo?.trim() || ad.itemId,
+        problem: firstProblem || "Problema não descrito nesta resposta",
+        impact: days ? `Sem venda: ${days}` : "Dias sem venda indisponíveis",
+        next: "Abrir anúncios críticos",
+        href: "/critical-ads",
+        rank: 50 + index / 100,
+      });
+    });
+  } else if (input.criticalAds && input.criticalAds.length === 0 && input.criticalAdsTotal != null && input.criticalAdsTotal > 0) {
+    rows.push({
+      key: "critical-category",
+      subject: "Anúncios críticos",
+      problem: "Diagnóstico, sem venda ou pausado com estoque",
+      impact: `${integer(input.criticalAdsTotal)} anúncios. A lista individual não veio nesta resposta.`,
+      next: "Abrir anúncios críticos",
+      href: "/critical-ads",
+      rank: 50,
+    });
+  }
+
+  if (input.families) {
+    const familyRows: Array<{ family: FullFamilyCard; kind: "risk" | "box" | "promo"; rank: number }> = [];
+    for (const family of input.families) {
+      const atRisk = family.isPareto && (family.status === "ruptura" || family.status === "critico");
+      if (atRisk) familyRows.push({ family, kind: "risk", rank: family.status === "ruptura" ? 60 : 62 });
+      else if (family.boxLocked) familyRows.push({ family, kind: "box", rank: 64 });
+      else if (family.isPareto && family.onPromotionCount === 0) familyRows.push({ family, kind: "promo", rank: 66 });
+    }
+    familyRows
+      .sort((left, right) => left.rank - right.rank || right.family.paretoSharePct - left.family.paretoSharePct)
+      .slice(0, 10)
+      .forEach((row, index) => {
+        const share = shareLabel(row.family.paretoSharePct);
+        const units = Number.isFinite(row.family.unitsSoldPeriod) ? `${integer(row.family.unitsSoldPeriod)} un. no período` : null;
+        const status = FULL_STATUS_LABEL[row.family.status] ?? row.family.status;
+        let problem = "80/20 em risco";
+        let impact = [status, share, units].filter(Boolean).join(" · ");
+        if (row.kind === "box") {
+          problem = "Caixa travada";
+          const coverage = finiteNumber(row.family.winnerCoverageDays);
+          impact = [
+            row.family.boxLockedByLabel?.trim() || "Variação responsável indisponível",
+            coverage == null ? null : `cobertura do vencedor: ${coverage.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} dias`,
+            share,
+          ].filter(Boolean).join(" · ");
+        } else if (row.kind === "promo") {
+          problem = "80/20 sem promoção";
+          impact = [share, units].filter(Boolean).join(" · ");
+        }
+        rows.push({
+          key: `family-${row.family.id}-${row.kind}`,
+          subject: row.family.name?.trim() || "Família sem nome",
+          problem,
+          impact,
+          next: "Abrir anúncios Full",
+          href: "/anuncios-full",
+          rank: row.rank + index / 100,
+        });
+      });
+  }
+
+  if (input.adsReady && input.campaigns) {
+    const troubled = input.campaigns
+      .filter((campaign) => campaign.alertBucket === "spent_no_sales" || campaign.alertBucket === "below_target")
+      .sort((left, right) => {
+        const weight = (bucket: string) => (bucket === "spent_no_sales" ? 0 : 1);
+        return weight(left.alertBucket) - weight(right.alertBucket) || right.cost - left.cost;
+      })
+      .slice(0, 10);
+    if (troubled.length > 0) {
+      troubled.forEach((campaign, index) => {
+        const noSales = campaign.alertBucket === "spent_no_sales";
+        rows.push({
+          key: `campaign-${campaign.id}`,
+          subject: campaign.name?.trim() || "Campanha sem nome",
+          problem: noSales ? "Ads com gasto e sem venda" : "Ads abaixo da meta",
+          impact: `Gasto ${brlExact(campaign.cost)} · faturamento ${brlExact(campaign.revenue)}`,
+          next: "Abrir Ads",
+          href: "/ads",
+          rank: (noSales ? 80 : 82) + index / 100,
+        });
+      });
+    } else if (input.spentNoSales && input.spentNoSales.quantity > 0) {
+      rows.push({
+        key: "ads-no-sales-category",
+        subject: "Ads sem venda",
+        problem: "Campanhas com gasto e sem venda",
+        impact: `${integer(input.spentNoSales.quantity)} campanhas · ${brlExact(input.spentNoSales.cost)} de gasto. A lista de campanhas não veio nesta resposta.`,
+        next: "Abrir Ads",
+        href: "/ads",
+        rank: 80,
+      });
+    }
+  }
+
+  return rows.sort((left, right) => left.rank - right.rank).slice(0, 10);
 }
 
 function LinkedMetric({ href, label, value, detail, loading, testId }: {
@@ -189,7 +441,7 @@ function LinkedMetric({ href, label, value, detail, loading, testId }: {
   return (
     <a className="metric-card metric-link" href={href} data-testid={testId}>
       <div className="metric-top"><span>{label}</span><span className="metric-mark"><Activity size={15} /></span></div>
-      <div className="metric-value">{loading ? "—" : value}</div>
+      <div className={`metric-value${value === "Indisponível" ? " metric-unavailable" : ""}`}>{loading ? "—" : value}</div>
       <div className="metric-foot"><span>{detail}</span></div>
     </a>
   );
@@ -226,6 +478,7 @@ export default function MarketplaceHealthPage() {
   const [comparisonTo, setComparisonTo] = useState(dateAgo(30));
   const [chartGranularity, setChartGranularity] = useState<"day" | "week" | "month">("day");
   const [accountId, setAccountId] = useState("");
+  const [accountChosen, setAccountChosen] = useState(false);
   const [accountType, setAccountType] = useState<"owner" | "prospect">("owner");
   const [listingStatus, setListingStatus] = useState("all");
   const [logisticType, setLogisticType] = useState("all");
@@ -246,6 +499,19 @@ export default function MarketplaceHealthPage() {
   const comparisonRangeIsValid = comparisonPeriod !== "custom"
     || (comparisonFrom <= comparisonTo && comparisonRangeDays === currentRangeDays && comparisonRangeDays < 366);
   const rangeIsValid = dateFrom <= dateTo && currentRangeDays < 366 && comparisonRangeIsValid;
+  const marketplaceAccounts = demoMode ? [] : accounts.filter((account) => account.platform === "mercadolivre");
+  const filteredAccounts = marketplaceAccounts.filter((account) => account.accountType === accountType);
+  const awaitingDefaultAccount = !demoMode
+    && !accountChosen
+    && !accountsQuery.isError
+    && (accountsQuery.isLoading || (accountId === "" && filteredAccounts.length > 0));
+
+  useEffect(() => {
+    if (accountChosen || accountsQuery.isLoading || accountsQuery.isError || accountId !== "") return;
+    const pool = accounts.filter((account) => account.platform === "mercadolivre" && account.accountType === accountType);
+    const first = pool.find((account) => account.isActive) ?? pool[0];
+    if (first) setAccountId(first.id);
+  }, [accountChosen, accountsQuery.isLoading, accountsQuery.isError, accounts, accountId, accountType]);
 
   const queryParams = useMemo(() => ({
     date_from: dateFrom,
@@ -259,7 +525,7 @@ export default function MarketplaceHealthPage() {
   }), [dateFrom, dateTo, comparisonPeriod, comparisonFrom, comparisonTo, accountId, accountType, listingStatus, logisticType]);
   const summaryQuery = useGetMarketplaceHealthSummary(queryParams, {
     query: {
-      enabled: !demoMode && !accountsQuery.isLoading && rangeIsValid,
+      enabled: !demoMode && !accountsQuery.isLoading && rangeIsValid && !awaitingDefaultAccount,
       queryKey: getGetMarketplaceHealthSummaryQueryKey(queryParams),
       staleTime: 5 * 60 * 1000,
       refetchOnWindowFocus: false,
@@ -267,7 +533,7 @@ export default function MarketplaceHealthPage() {
       retry: false,
     },
   });
-  const opsEnabled = !demoMode && accountType === "owner" && rangeIsValid && !accountsQuery.isLoading;
+  const opsEnabled = !demoMode && accountType === "owner" && rangeIsValid && !accountsQuery.isLoading && !awaitingDefaultAccount;
   const selectedAccount = accounts.find((account) => account.id === accountId);
   const paretoDays = fullPeriodDays(dateFrom, dateTo);
   const extraCostsPeriodKey = `${dateTo.slice(0, 7)}-01`;
@@ -284,9 +550,13 @@ export default function MarketplaceHealthPage() {
     ...(accountId ? { account_id: accountId } : {}),
   }), [extraCostsPeriodKey, accountId]);
   const criticalParams = useMemo(() => ({
-    limit: 1,
+    limit: 10,
     ...(accountId && selectedAccount?.mlNickname ? { store: selectedAccount.mlNickname } : {}),
   }), [accountId, selectedAccount?.mlNickname]);
+  const lowStockParams = useMemo(() => ({
+    threshold: 5,
+    ...(accountId ? { account_id: accountId } : {}),
+  }), [accountId]);
   const fullParams = useMemo(() => ({
     account_id: accountId,
     period_days: paretoDays,
@@ -309,6 +579,9 @@ export default function MarketplaceHealthPage() {
   const criticalQuery = useListCriticalAds(criticalParams, {
     query: { ...liveQueryOptions, enabled: opsEnabled, queryKey: getListCriticalAdsQueryKey(criticalParams) },
   });
+  const lowStockQuery = useGetLowStockProducts(lowStockParams, {
+    query: { ...liveQueryOptions, enabled: opsEnabled, queryKey: getGetLowStockProductsQueryKey(lowStockParams) },
+  });
   const fullQuery = useGetFullFamilies(fullParams, {
     query: { ...liveQueryOptions, enabled: opsEnabled && !!accountId, queryKey: getGetFullFamiliesQueryKey(fullParams) },
   });
@@ -328,16 +601,14 @@ export default function MarketplaceHealthPage() {
   const spentNoSales = adsQuery.data?.alerts.find((alert) => alert.id === "spent_no_sales");
   const adsReady = adsQuery.data?.available === true;
   const costsReady = extraCostsQuery.data?.available === true;
-  const paretoDetail = accountId ? `janela de ${paretoDays} dias` : "Selecione uma conta";
-  const actionBandError = dashboardQuery.isError || criticalQuery.isError || adsQuery.isError || (!!accountId && fullQuery.isError);
+  const paretoDetail = accountId ? `janela de ${paretoDays} dias` : "Selecione uma conta. Não há cálculo para todas as contas.";
+  const actionBandError = dashboardQuery.isError || criticalQuery.isError || lowStockQuery.isError || adsQuery.isError || (!!accountId && fullQuery.isError);
   const moneyBandError = dashboardQuery.isError || adsQuery.isError || extraCostsQuery.isError;
-  const marketplaceAccounts = demoMode ? [] : accounts.filter((account) => account.platform === "mercadolivre");
-  const filteredAccounts = marketplaceAccounts.filter((account) => account.accountType === accountType);
   const availableForConsent = marketplaceAccounts.filter((account) => account.accountType === "owner" && account.isActive);
-  const isLoading = !demoMode && (accountsQuery.isLoading || (rangeIsValid && (summaryQuery.isLoading || summaryQuery.isFetching)));
+  const isLoading = !demoMode && (accountsQuery.isLoading || awaitingDefaultAccount || (rangeIsValid && (summaryQuery.isLoading || summaryQuery.isFetching)));
   const refreshLoading = accountsQuery.isFetching || summaryQuery.isFetching
     || dashboardQuery.isFetching || adsQuery.isFetching || extraCostsQuery.isFetching
-    || criticalQuery.isFetching || fullQuery.isFetching;
+    || criticalQuery.isFetching || lowStockQuery.isFetching || fullQuery.isFetching;
   const lastRefreshed = summaryQuery.dataUpdatedAt
     ? new Date(summaryQuery.dataUpdatedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })
     : null;
@@ -379,6 +650,7 @@ export default function MarketplaceHealthPage() {
     revokeMutation.mutate({ id: revokeAccountId }, {
       onSuccess: async () => {
         setRevokeAccountId("");
+        setAccountChosen(true);
         setAccountId("");
         setActionMessage("Diagnóstico revogado. Os dados locais da conta foram excluídos.");
         await Promise.all([
@@ -403,7 +675,7 @@ export default function MarketplaceHealthPage() {
     setIsSpinning(true);
     const jobs: Promise<unknown>[] = [accountsQuery.refetch(), summaryQuery.refetch()];
     if (opsEnabled) {
-      jobs.push(dashboardQuery.refetch(), adsQuery.refetch(), extraCostsQuery.refetch(), criticalQuery.refetch());
+      jobs.push(dashboardQuery.refetch(), adsQuery.refetch(), extraCostsQuery.refetch(), criticalQuery.refetch(), lowStockQuery.refetch());
       if (accountId) jobs.push(fullQuery.refetch());
     }
     await Promise.all(jobs);
@@ -471,6 +743,51 @@ export default function MarketplaceHealthPage() {
       comparisonGmv: row.comparisonGmv === null ? null : Math.round(row.comparisonGmv * 100) / 100,
     }));
   }, [series, comparisonSeries, chartGranularity]);
+  const hasComparisonLine = comparisonPeriod !== "none" && chartSeries.some((row) => row.comparisonGmv != null);
+  const comparisonLegend = comparisonPeriod === "previous"
+    ? "Período anterior"
+    : comparisonPeriod === "previous_month"
+      ? "Mês anterior"
+      : comparisonPeriod === "previous_year"
+        ? "Ano anterior"
+        : comparisonPeriod === "custom"
+          ? "Período comparado"
+          : "Período anterior";
+  const adsKpis = adsQuery.data?.available ? adsQuery.data.kpis : null;
+  const adsPreviousKpis = adsQuery.data?.available ? adsQuery.data.previousKpis : null;
+  const ctr = adsKpis ? ratio(adsKpis.clicks, adsKpis.impressions) : null;
+  const previousCtr = adsPreviousKpis ? ratio(adsPreviousKpis.clicks, adsPreviousKpis.impressions) : null;
+  const acos = adsKpis ? ratio(adsKpis.cost, adsKpis.revenue) : null;
+  const previousAcos = adsPreviousKpis ? ratio(adsPreviousKpis.cost, adsPreviousKpis.revenue) : null;
+  const adsMetricsLoading = adsQuery.isLoading || adsQuery.isError;
+  const actionRows = useMemo(() => buildActionRows({
+    pendingOrders: dashboardQuery.isSuccess ? finiteNumber(dashboardQuery.data?.pendingOrders) : null,
+    unansweredQuestions: dashboardQuery.isSuccess ? finiteNumber(dashboardQuery.data?.unansweredQuestions) : null,
+    criticalStockCount: dashboardQuery.isSuccess ? finiteNumber(dashboardQuery.data?.criticalStockCount) : null,
+    lowStock: lowStockQuery.isSuccess ? (lowStockQuery.data?.data ?? []) : null,
+    lowStockFailed: lowStockQuery.isError,
+    criticalAds: criticalQuery.isSuccess ? (criticalQuery.data?.data ?? []) : null,
+    criticalAdsTotal: criticalQuery.isSuccess ? finiteNumber(criticalQuery.data?.pagination.total) : null,
+    families: fullQuery.isSuccess ? (fullQuery.data?.families ?? []) : null,
+    campaigns: adsQuery.isSuccess ? (adsQuery.data?.campaigns ?? []) : null,
+    adsReady,
+    spentNoSales: spentNoSales ? { quantity: spentNoSales.quantity, cost: spentNoSales.cost } : null,
+  }), [
+    dashboardQuery.isSuccess,
+    dashboardQuery.data,
+    lowStockQuery.isSuccess,
+    lowStockQuery.isError,
+    lowStockQuery.data,
+    criticalQuery.isSuccess,
+    criticalQuery.data,
+    fullQuery.isSuccess,
+    fullQuery.data,
+    adsQuery.isSuccess,
+    adsQuery.data,
+    adsReady,
+    spentNoSales,
+  ]);
+  const actionsLoading = showOps && (dashboardQuery.isLoading || criticalQuery.isLoading || lowStockQuery.isLoading || adsQuery.isLoading || (!!accountId && fullQuery.isLoading));
 
   return (
     <div className="app-shell min-h-[100dvh]">
@@ -558,8 +875,15 @@ export default function MarketplaceHealthPage() {
               <div className="date-control"><label htmlFor="date-to">Até</label><input id="date-to" type="date" value={dateTo} onChange={(event) => { setDateTo(event.target.value); setPeriod("custom"); }} data-testid="input-date-to" /></div>
             </div>
             <div className="filter-divider" />
-            <div className="select-control"><label htmlFor="account-type">Visão</label><div className="select-wrap"><select id="account-type" value={accountType} onChange={(event) => { setAccountType(event.target.value as "owner" | "prospect"); setAccountId(""); }} data-testid="select-account-type"><option value="owner">Minhas contas</option><option value="prospect">Oportunidades</option></select><ChevronDown size={14} /></div></div>
-            <div className="select-control"><label htmlFor="account-filter">Conta</label><div className="select-wrap"><select id="account-filter" value={accountId} onChange={(event) => setAccountId(event.target.value)} data-testid="select-account-filter"><option value="">Todas as contas</option>{filteredAccounts.map((account) => <option key={account.id} value={account.id}>{account.mlNickname || account.amazonStoreName || account.id}</option>)}</select><ChevronDown size={14} /></div></div>
+            <div className="select-control"><label htmlFor="account-type">Visão</label><div className="select-wrap"><select id="account-type" value={accountType} onChange={(event) => {
+              const next = event.target.value as "owner" | "prospect";
+              const pool = accounts.filter((account) => account.platform === "mercadolivre" && account.accountType === next);
+              const first = pool.find((account) => account.isActive) ?? pool[0];
+              setAccountType(next);
+              setAccountChosen(true);
+              setAccountId(first?.id ?? "");
+            }} data-testid="select-account-type"><option value="owner">Minhas contas</option><option value="prospect">Oportunidades</option></select><ChevronDown size={14} /></div></div>
+            <div className="select-control"><label htmlFor="account-filter">Conta</label><div className="select-wrap"><select id="account-filter" value={accountId} onChange={(event) => { setAccountChosen(true); setAccountId(event.target.value); }} data-testid="select-account-filter"><option value="">Todas as contas</option>{filteredAccounts.map((account) => <option key={account.id} value={account.id}>{account.mlNickname || account.amazonStoreName || account.id}</option>)}</select><ChevronDown size={14} /></div></div>
             <div className="select-control small-select"><label htmlFor="listing-status">Anúncios</label><div className="select-wrap"><select id="listing-status" value={listingStatus} onChange={(event) => setListingStatus(event.target.value)} data-testid="select-listing-status"><option value="all">Todos</option><option value="active">Ativos</option><option value="paused">Pausados</option></select><ChevronDown size={14} /></div></div>
             <div className="select-control small-select"><label htmlFor="logistic-type">Logística</label><div className="select-wrap"><select id="logistic-type" value={logisticType} onChange={(event) => setLogisticType(event.target.value)} data-testid="select-logistic-type"><option value="all">Todas</option><option value="full">Full</option><option value="flex">Flex</option><option value="other">Outras</option></select><ChevronDown size={14} /></div></div>
             <div className="select-control compare-select"><label htmlFor="comparison-period">Comparar com</label><div className="select-wrap"><select id="comparison-period" value={comparisonPeriod} onChange={(event) => setComparisonPeriod(event.target.value as typeof comparisonPeriod)} data-testid="select-comparison-period"><option value="none">Sem comparação</option><option value="previous">Período anterior</option><option value="previous_month">Mesmo período do mês anterior</option><option value="previous_year">Mesmo período do ano anterior</option><option value="custom">Período personalizado</option></select><ChevronDown size={14} /></div></div>
@@ -577,7 +901,7 @@ export default function MarketplaceHealthPage() {
                 <section className="kpi-band" aria-label="Ação imediata">
                   <div className="band-heading">
                     <div className="panel-kicker">AGORA</div>
-                    <h2>O que fazer</h2>
+                    <h2>O que fazer agora</h2>
                   </div>
                   {actionBandError && <div className="filter-warning" role="alert" data-testid="status-action-band-error">Parte dos indicadores de ação não carregou. O resumo de saúde continua disponível.</div>}
                   <div className="metric-grid">
@@ -585,9 +909,9 @@ export default function MarketplaceHealthPage() {
                     <LinkedMetric href="/questions" label="Perguntas sem resposta" testId="kpi-unanswered-questions" loading={dashboardQuery.isLoading || dashboardQuery.isError} value={integer(dashboardQuery.data?.unansweredQuestions ?? 0)} detail="perguntas abertas" />
                     <LinkedMetric href="/products" label="Estoque crítico" testId="kpi-critical-stock" loading={dashboardQuery.isLoading || dashboardQuery.isError} value={integer(dashboardQuery.data?.criticalStockCount ?? 0)} detail="estoque crítico (< 5)" />
                     <LinkedMetric href="/critical-ads" label="Anúncios críticos" testId="kpi-critical-ads" loading={criticalQuery.isLoading || criticalQuery.isError} value={integer(criticalQuery.data?.pagination.total ?? 0)} detail="diagnóstico do anúncio" />
-                    <LinkedMetric href="/anuncios-full" label="80/20 em risco" testId="kpi-pareto-risk" loading={!!accountId && (fullQuery.isLoading || fullQuery.isError)} value={accountId ? integer(fullQuery.data?.kpis.paretoAtRiskCount ?? 0) : "—"} detail={paretoDetail} />
-                    <LinkedMetric href="/anuncios-full" label="Caixa travada" testId="kpi-box-locked" loading={!!accountId && (fullQuery.isLoading || fullQuery.isError)} value={accountId ? integer(fullQuery.data?.kpis.boxLockedCount ?? 0) : "—"} detail={paretoDetail} />
-                    <LinkedMetric href="/anuncios-full" label="80/20 sem promoção" testId="kpi-pareto-no-promo" loading={!!accountId && (fullQuery.isLoading || fullQuery.isError)} value={accountId ? integer(fullQuery.data?.kpis.paretoWithoutPromotionCount ?? 0) : "—"} detail={paretoDetail} />
+                    <LinkedMetric href="/anuncios-full" label="80/20 em risco" testId="kpi-pareto-risk" loading={!!accountId && (fullQuery.isLoading || fullQuery.isError)} value={accountId ? integer(fullQuery.data?.kpis.paretoAtRiskCount ?? 0) : "Indisponível"} detail={paretoDetail} />
+                    <LinkedMetric href="/anuncios-full" label="Caixa travada" testId="kpi-box-locked" loading={!!accountId && (fullQuery.isLoading || fullQuery.isError)} value={accountId ? integer(fullQuery.data?.kpis.boxLockedCount ?? 0) : "Indisponível"} detail={paretoDetail} />
+                    <LinkedMetric href="/anuncios-full" label="80/20 sem promoção" testId="kpi-pareto-no-promo" loading={!!accountId && (fullQuery.isLoading || fullQuery.isError)} value={accountId ? integer(fullQuery.data?.kpis.paretoWithoutPromotionCount ?? 0) : "Indisponível"} detail={paretoDetail} />
                     <LinkedMetric
                       href="/ads"
                       label="Ads sem venda"
@@ -596,6 +920,38 @@ export default function MarketplaceHealthPage() {
                       value={!adsQuery.data || adsReady ? integer(spentNoSales?.quantity ?? 0) : "—"}
                       detail={adsQuery.data && !adsReady ? (adsQuery.data.message ?? "Product Ads indisponível") : spentNoSales ? `${brlExact(spentNoSales.cost)} de custo` : "no período selecionado"}
                     />
+                  </div>
+                  <div className="action-board">
+                    <div className="action-glossary">
+                      <p><strong>Anúncios críticos</strong> são o diagnóstico do Mercado Livre, o anúncio ativo sem venda há mais de 2 dias e o pausado ou inativo que ainda tem estoque.</p>
+                      <p><strong>Estoque crítico</strong> é outra fila: anúncio com alguma quantidade conhecida abaixo de 5. O mesmo anúncio pode estar nas duas listas ou em só uma.</p>
+                      <p>80/20 em risco, caixa travada e 80/20 sem promoção são calculados por conta. Em Todas as contas, esses cards pedem uma conta.</p>
+                    </div>
+                    {actionRows.length > 0 ? (
+                      <div className="action-table">
+                        <div className="action-head">
+                          <span>Produto ou anúncio</span>
+                          <span>Problema</span>
+                          <span>Impacto</span>
+                          <span>Próxima ação</span>
+                        </div>
+                        <ol>
+                          {actionRows.map((row) => (
+                            <li key={row.key}>
+                              <a href={row.href} data-testid={`action-row-${row.key}`}>
+                                <span className="action-subject">{row.subject}</span>
+                                <span className="action-problem">{row.problem}</span>
+                                <span className="action-impact">{row.impact}</span>
+                                <span className="action-next">{row.next}</span>
+                              </a>
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+                    ) : actionsLoading ? null : (
+                      <p className="action-empty" data-testid="action-list-empty">Nenhuma ação urgente nesta seleção.</p>
+                    )}
+                    {actionsLoading && <p className="action-loading">Carregando ações…</p>}
                   </div>
                 </section>
               )}
@@ -630,15 +986,17 @@ export default function MarketplaceHealthPage() {
                       <MetricCard label="Faturamento Ads" value={adsQuery.data?.kpis.revenue ?? 0} loading={adsQuery.isLoading || adsQuery.isError} format="money" deltaPct={adsQuery.data?.kpiDeltas.revenue} detail="no período selecionado" />
                       <MetricCard label="CPC" value={adsQuery.data?.kpis.cpc ?? 0} loading={adsQuery.isLoading || adsQuery.isError} format="money" deltaPct={adsQuery.data?.kpiDeltas.cpc} detail="no período selecionado" />
                       <MetricCard label="ROAS" value={adsQuery.data?.kpis.roas ?? 0} loading={adsQuery.isLoading || adsQuery.isError} format="roas" deltaPct={adsQuery.data?.kpiDeltas.roas} detail="no período selecionado" />
+                      <MetricCard label="CTR" value={ctr} loading={adsMetricsLoading} missing={!adsMetricsLoading && ctr == null} format="ratio" deltaPct={percentChange(ctr, previousCtr)} detail={!adsMetricsLoading && ctr == null ? "Sem impressões para calcular" : "cliques ÷ impressões"} />
+                      <MetricCard label="ACOS" value={acos} loading={adsMetricsLoading} missing={!adsMetricsLoading && acos == null} format="ratio" deltaPct={percentChange(acos, previousAcos)} detail={!adsMetricsLoading && acos == null ? "Sem faturamento para calcular" : "gasto ÷ faturamento"} />
                     </div>
                   )}
                   {extraCostsQuery.data && !costsReady ? (
                     <div className="filter-warning" role="status" data-testid="status-extra-costs-unavailable">{extraCostsQuery.data.message ?? "Custos extras indisponíveis neste mês."}</div>
                   ) : (
                     <div className="metric-grid">
-                      <MetricCard label="Product Ads" value={extraCostsQuery.data?.productAds ?? 0} loading={extraCostsQuery.isLoading || extraCostsQuery.isError} format="money" detail={`mês de ${monthLabel(dateTo)}`} />
-                      <MetricCard label="Frete Full" value={extraCostsQuery.data?.fullShipping ?? 0} loading={extraCostsQuery.isLoading || extraCostsQuery.isError} format="money" detail={`mês de ${monthLabel(dateTo)}`} />
-                      <MetricCard label="Armazenagem" value={extraCostsQuery.data?.fullStorage ?? 0} loading={extraCostsQuery.isLoading || extraCostsQuery.isError} format="money" detail={`mês de ${monthLabel(dateTo)}`} />
+                      <MetricCard label="Product Ads" value={finiteNumber(extraCostsQuery.data?.productAds)} loading={extraCostsQuery.isLoading || extraCostsQuery.isError} format="money" detail={`mês de ${monthLabel(dateTo)}`} />
+                      <MetricCard label="Frete Full" value={finiteNumber(extraCostsQuery.data?.fullShipping)} loading={extraCostsQuery.isLoading || extraCostsQuery.isError} format="money" detail={`mês de ${monthLabel(dateTo)}`} />
+                      <MetricCard label="Armazenagem" value={finiteNumber(extraCostsQuery.data?.fullStorage)} loading={extraCostsQuery.isLoading || extraCostsQuery.isError} format="money" detail={`mês de ${monthLabel(dateTo)}`} />
                     </div>
                   )}
                 </section>
@@ -657,20 +1015,23 @@ export default function MarketplaceHealthPage() {
                   <div className="chart-wrap">
                     {chartSeries.length ? (
                       <ResponsiveContainer width="100%" height="100%" debounce={0}>
-                        <AreaChart data={chartSeries} margin={{ top: 12, right: 8, left: -12, bottom: 0 }}>
+                        <ComposedChart data={chartSeries} margin={{ top: 12, right: 12, left: 0, bottom: 0 }}>
                           <defs><linearGradient id="salesFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#24766d" stopOpacity={0.22} /><stop offset="100%" stopColor="#24766d" stopOpacity={0.01} /></linearGradient></defs>
                           <CartesianGrid vertical={false} stroke="hsl(var(--border))" strokeDasharray="3 5" />
-                          <XAxis dataKey="label" tick={{ fill: chartAxis, fontSize: 11 }} axisLine={false} tickLine={false} minTickGap={28} />
-                          <YAxis tickFormatter={(value: number) => value >= 1000 ? `${(value / 1000).toFixed(0)}k` : `${value}`} tick={{ fill: chartAxis, fontSize: 11 }} axisLine={false} tickLine={false} />
-                          <Tooltip formatter={(value: number, name: string) => [brl(value), name]} contentStyle={{ borderRadius: 10, border: "1px solid hsl(var(--border))", background: "hsl(var(--card))", color: "hsl(var(--foreground))", fontSize: 12 }} />
-                          <Legend />
-                          <Area type="monotone" dataKey="gmv" name="Período atual" stroke="#24766d" strokeWidth={2.5} fill="url(#salesFill)" isAnimationActive={false} activeDot={{ r: 4, fill: "#24766d", stroke: "hsl(var(--card))", strokeWidth: 2 }} />
-                          {comparisonPeriod !== "none" && <Line type="monotone" dataKey="comparisonGmv" name="Período comparado" stroke="#d8a548" strokeWidth={2} dot={false} isAnimationActive={false} />}
-                        </AreaChart>
+                          <XAxis dataKey="label" tick={{ fill: chartAxis, fontSize: 12 }} axisLine={false} tickLine={false} minTickGap={28} />
+                          <YAxis tickFormatter={(value: number) => value >= 1000 ? `${(value / 1000).toFixed(0)}k` : `${value}`} tick={{ fill: chartAxis, fontSize: 12 }} axisLine={false} tickLine={false} />
+                          <Tooltip formatter={(value: number, name: string) => [brl(value), name]} contentStyle={{ borderRadius: 10, border: "1px solid hsl(var(--border))", background: "hsl(var(--card))", color: "hsl(var(--foreground))", fontSize: 13 }} />
+                          <Area type="monotone" dataKey="gmv" name="Período atual" stroke="var(--series-current)" strokeWidth={2.5} fill="url(#salesFill)" isAnimationActive={false} activeDot={{ r: 4, fill: "var(--series-current)", stroke: "hsl(var(--card))", strokeWidth: 2 }} />
+                          {hasComparisonLine && <Line type="monotone" dataKey="comparisonGmv" name={comparisonLegend} stroke="var(--series-previous)" strokeWidth={2.5} dot={false} isAnimationActive={false} />}
+                        </ComposedChart>
                       </ResponsiveContainer>
                     ) : <div className="chart-empty">Sem vendas registradas neste período.</div>}
                   </div>
-                  <div className="chart-foot"><span><i className="legend-dot" />GMV</span><span>{comparisonPeriod === "none" ? "Valores agregados das contas selecionadas" : `Comparação: ${comparisonPeriod === "previous" ? "período anterior" : comparisonPeriod === "previous_month" ? "mês anterior" : comparisonPeriod === "previous_year" ? "ano anterior" : "período personalizado"}`}</span></div>
+                  <SeriesLegend items={[
+                    { label: "Período atual", color: "var(--series-current)" },
+                    ...(hasComparisonLine ? [{ label: comparisonLegend, color: "var(--series-previous)" }] : []),
+                  ]} />
+                  {comparisonPeriod !== "none" && !hasComparisonLine && <p className="legend-note">A linha do período anterior não veio nesta resposta.</p>}
                 </article>
 
                 <article className="panel catalog-panel">
@@ -698,15 +1059,17 @@ export default function MarketplaceHealthPage() {
                     <div><div className="panel-kicker">CONTAS</div><h2>Vendas por conta</h2><p>GMV no mesmo período selecionado</p></div>
                     {!isLoading && accountSeries.length > 0 && <CSVLink data={accountSeries.map((row) => ({ Conta: row.accountName, GMV: row.gmv, Pedidos: row.orders, Unidades: row.units }))} filename="vendas-por-conta.csv" separator=";" uFEFF className="chart-export print:hidden" aria-label="Exportar vendas por conta em CSV" data-testid="export-sales-by-account-csv"><Download size={14} /></CSVLink>}
                   </div>
-                  <div className="detail-chart-wrap">
+                  <div className="detail-chart-wrap" style={{ height: Math.max(220, accountSeries.length * 42) }}>
                     {accountSeries.length ? (
                       <ResponsiveContainer width="100%" height="100%" debounce={0}>
-                        <BarChart data={accountSeries} layout="vertical" margin={{ top: 4, right: 18, left: 16, bottom: 4 }}>
+                        <BarChart data={accountSeries} layout="vertical" margin={{ top: 4, right: 112, left: 8, bottom: 4 }}>
                           <CartesianGrid horizontal={false} stroke="hsl(var(--border))" strokeDasharray="3 5" />
-                          <XAxis type="number" tickFormatter={(value: number) => value >= 1000 ? `${(value / 1000).toFixed(0)}k` : `${value}`} tick={{ fill: chartAxis, fontSize: 11 }} axisLine={false} tickLine={false} />
-                          <YAxis type="category" dataKey="accountName" width={112} tick={{ fill: chartAxis, fontSize: 11 }} axisLine={false} tickLine={false} />
-                          <Tooltip formatter={(value: number) => [brl(value), "GMV"]} contentStyle={{ borderRadius: 10, border: "1px solid hsl(var(--border))", background: "hsl(var(--card))", color: "hsl(var(--foreground))", fontSize: 12 }} />
-                          <Bar dataKey="gmv" name="GMV" fill="#24766d" radius={[0, 4, 4, 0]} isAnimationActive={false} />
+                          <XAxis type="number" tickFormatter={(value: number) => value >= 1000 ? `${(value / 1000).toFixed(0)}k` : `${value}`} tick={{ fill: chartAxis, fontSize: 12 }} axisLine={false} tickLine={false} />
+                          <YAxis type="category" dataKey="accountName" width={128} tickFormatter={(value: string) => value.length > 18 ? `${value.slice(0, 17)}…` : value} tick={{ fill: chartAxis, fontSize: 12 }} axisLine={false} tickLine={false} />
+                          <Tooltip formatter={(value: number) => [brl(value), "GMV"]} contentStyle={{ borderRadius: 10, border: "1px solid hsl(var(--border))", background: "hsl(var(--card))", color: "hsl(var(--foreground))", fontSize: 13 }} />
+                          <Bar dataKey="gmv" name="GMV" fill="var(--series-current)" radius={[0, 4, 4, 0]} isAnimationActive={false}>
+                            <LabelList dataKey="gmv" position="right" formatter={(label: unknown) => (typeof label === "number" ? brl(label) : "")} style={{ fontSize: 12, fontWeight: 650, fill: "currentColor" }} />
+                          </Bar>
                         </BarChart>
                       </ResponsiveContainer>
                     ) : <div className="chart-empty">Sem contas no período selecionado.</div>}
@@ -727,20 +1090,27 @@ export default function MarketplaceHealthPage() {
                   <div className="detail-chart-wrap">
                     {snapshotSeries.length ? (
                       <ResponsiveContainer width="100%" height="100%" debounce={0}>
-                        <LineChart data={snapshotSeries} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+                        <LineChart data={snapshotSeries} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
                           <CartesianGrid vertical={false} stroke="hsl(var(--border))" strokeDasharray="3 5" />
-                          <XAxis dataKey="date" tickFormatter={shortDate} tick={{ fill: chartAxis, fontSize: 11 }} axisLine={false} tickLine={false} minTickGap={24} />
-                          <YAxis tick={{ fill: chartAxis, fontSize: 11 }} axisLine={false} tickLine={false} />
-                          <Tooltip labelFormatter={(label) => shortDate(String(label))} contentStyle={{ borderRadius: 10, border: "1px solid hsl(var(--border))", background: "hsl(var(--card))", color: "hsl(var(--foreground))", fontSize: 12 }} />
-                          <Legend />
-                          <Line dataKey="activeListings" name="Ativos" stroke="#24766d" strokeWidth={2} dot={false} isAnimationActive={false} />
-                          <Line dataKey="pausedListings" name="Pausados" stroke="#b9a782" strokeWidth={2} dot={false} isAnimationActive={false} />
-                          <Line dataKey="fullListings" name="Full" stroke="#d8a548" strokeWidth={2} dot={false} isAnimationActive={false} />
-                          <Line dataKey="flexListings" name="Flex" stroke="#699bb2" strokeWidth={2} dot={false} isAnimationActive={false} />
+                          <XAxis dataKey="date" tickFormatter={shortDate} tick={{ fill: chartAxis, fontSize: 12 }} axisLine={false} tickLine={false} minTickGap={24} />
+                          <YAxis tick={{ fill: chartAxis, fontSize: 12 }} axisLine={false} tickLine={false} />
+                          <Tooltip labelFormatter={(label) => shortDate(String(label))} contentStyle={{ borderRadius: 10, border: "1px solid hsl(var(--border))", background: "hsl(var(--card))", color: "hsl(var(--foreground))", fontSize: 13 }} />
+                          <Line dataKey="activeListings" name="Ativos" stroke="var(--series-current)" strokeWidth={2.5} dot={false} isAnimationActive={false} />
+                          <Line dataKey="pausedListings" name="Pausados" stroke="var(--series-paused)" strokeWidth={2.5} dot={false} isAnimationActive={false} />
+                          <Line dataKey="fullListings" name="Full" stroke="var(--series-full)" strokeWidth={2.5} dot={false} isAnimationActive={false} />
+                          <Line dataKey="flexListings" name="Flex" stroke="var(--series-flex)" strokeWidth={2.5} dot={false} isAnimationActive={false} />
                         </LineChart>
                       </ResponsiveContainer>
                     ) : <div className="chart-empty">A série histórica começa após o primeiro acesso.</div>}
                   </div>
+                  {snapshotSeries.length > 0 && (
+                    <SeriesLegend items={[
+                      { label: "Ativos", color: "var(--series-current)" },
+                      { label: "Pausados", color: "var(--series-paused)" },
+                      { label: "Full", color: "var(--series-full)" },
+                      { label: "Flex", color: "var(--series-flex)" },
+                    ]} />
+                  )}
                 </article>
               </section>
 
