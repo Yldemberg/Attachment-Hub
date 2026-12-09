@@ -679,7 +679,7 @@ export default function MarketplaceHealthPage() {
                   {series.length > 0 && <CSVLink data={series.map((row) => ({ Data: row.date, GMV: row.gmv, Pedidos: row.orders, Unidades: row.units }))} filename="vendas-diarias.csv" separator=";" uFEFF className="chart-export" aria-label="Exportar vendas em CSV" data-testid="export-daily-sales-csv"><Download size={14} /></CSVLink>}
                 </div>
                 <h2>Resumo do período</h2>
-                <p className="report-kicker">{demoMode ? "Período demonstrativo." : `${periodLabel}.`} Pedidos pagos ou confirmados. {compare ? `Variação ${comparisonCaption}.` : "Sem comparação."}</p>
+                <p className="report-kicker">{demoMode ? "Período demonstrativo." : `${periodLabel}, horário de Brasília.`} Pedidos pagos ou confirmados, pela data de fechamento ou, se faltar, de criação. {listingStatus !== "all" || logisticType !== "all" ? "Com filtro de anúncio ou logística, vendas e unidades saem do preço × quantidade desses itens, não do total do pedido." : "Sem esses filtros, a venda é o total do pedido."} {compare ? `Variação ${comparisonCaption}.` : "Sem comparação."}</p>
                 <ReportTable caption="Vendas, pedidos, unidades e ticket do período">
                   <thead>
                     <tr>
