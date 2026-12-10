@@ -748,6 +748,7 @@
 .report-table td { padding: 11px 10px; border-bottom: 1px solid hsl(var(--border)); color: hsl(var(--foreground)); vertical-align: baseline; }
 .report-table th.num, .report-table td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .report-table td.name { overflow-wrap: anywhere; }
+.report-table .cell-meta { display: block; margin-top: 2px; color: hsl(var(--muted-foreground)); font-size: 12px; line-height: 1.35; }
 .report-table tbody tr:last-child td { border-bottom: 0; }
 .state-seal { display: inline-flex; align-items: center; min-height: 24px; padding: 0 8px; border-radius: 999px; border: 1px solid transparent; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .state-critical { color: var(--critical-fg); background: var(--critical-bg); border-color: var(--critical-line); }
