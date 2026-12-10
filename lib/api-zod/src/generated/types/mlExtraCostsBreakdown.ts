@@ -13,13 +13,13 @@ export interface MlExtraCostsBreakdown {
   selectedPeriodKey?: string | null;
   periodFrom?: Date | null;
   periodTo?: Date | null;
-  /** Campanhas Product Ads (tipo PADS no resumo de faturamento). Null quando a consulta falha. */
+  /** Campanhas Product Ads (tipo PADS no resumo de faturamento). Null quando a consulta falha; zero é ausência real de custo. */
   productAds: number | null;
-  /** Custos Full de envio/coleta (INBOUND_COLLECT, WITHDRAWAL, etc.). Null quando a consulta falha. */
+  /** Custos Full de envio/coleta (INBOUND_COLLECT, WITHDRAWAL, etc.). Null quando a consulta falha; zero é ausência real de custo. */
   fullShipping: number | null;
-  /** Custos Full de armazenamento (WAREHOUSING, AGING, OVERAGE, etc.). Null quando a consulta falha. */
+  /** Custos Full de armazenamento (WAREHOUSING, AGING, OVERAGE, etc.). Null quando a consulta falha; zero é ausência real de custo. */
   fullStorage: number | null;
-  /** Null se alguma rubrica falhou. */
+  /** Soma das rubricas conhecidas. Null se alguma rubrica falhou. */
   totalExtraCosts: number | null;
   available: boolean;
   message?: string | null;

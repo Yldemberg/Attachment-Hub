@@ -1187,13 +1187,13 @@ export interface MlExtraCostsBreakdown {
   selectedPeriodKey?: string | null;
   periodFrom?: string | null;
   periodTo?: string | null;
-  /** Campanhas Product Ads (tipo PADS no resumo de faturamento). Null quando a consulta falha. */
+  /** Campanhas Product Ads (tipo PADS no resumo de faturamento). Null quando a consulta falha; zero é ausência real de custo. */
   productAds: number | null;
-  /** Custos Full de envio/coleta (INBOUND_COLLECT, WITHDRAWAL, etc.). Null quando a consulta falha. */
+  /** Custos Full de envio/coleta (INBOUND_COLLECT, WITHDRAWAL, etc.). Null quando a consulta falha; zero é ausência real de custo. */
   fullShipping: number | null;
-  /** Custos Full de armazenamento (WAREHOUSING, AGING, OVERAGE, etc.). Null quando a consulta falha. */
+  /** Custos Full de armazenamento (WAREHOUSING, AGING, OVERAGE, etc.). Null quando a consulta falha; zero é ausência real de custo. */
   fullStorage: number | null;
-  /** Null se alguma rubrica falhou. */
+  /** Soma das rubricas conhecidas. Null se alguma rubrica falhou. */
   totalExtraCosts: number | null;
   available: boolean;
   message?: string | null;
@@ -1297,6 +1297,136 @@ export interface MarketplaceHealthSummary {
   comparisonDailySales: MarketplaceHealthSummaryComparisonDailySalesItem[];
   salesByAccount: MarketplaceHealthSummarySalesByAccountItem[];
   availability: MarketplaceHealthSummaryAvailability;
+}
+
+export type MarketplaceHealthReputationMetricExcluded = {
+  realRate: number | null;
+  realValue: number | null;
+} | null;
+
+export interface MarketplaceHealthReputationMetric {
+  period: string | null;
+  rate: number | null;
+  value: number | null;
+  excluded?: MarketplaceHealthReputationMetricExcluded;
+}
+
+export interface MarketplaceHealthReputation {
+  accountId: string;
+  accountName: string;
+  available: boolean;
+  reputationPresent: boolean;
+  medal?: string | null;
+  medalKnown: boolean;
+  levelId?: string | null;
+  levelKnown: boolean;
+  realLevel?: string | null;
+  realLevelKnown: boolean;
+  protectionEndDate?: string | null;
+  protectionKnown: boolean;
+  claims?: MarketplaceHealthReputationMetric | null;
+  cancellations?: MarketplaceHealthReputationMetric | null;
+  delayedHandlingTime?: MarketplaceHealthReputationMetric | null;
+}
+
+export interface MarketplaceHealthShipmentRow {
+  accountId: string;
+  accountName: string;
+  orderId: string;
+  shipmentId: string;
+  shippingStatus?: string | null;
+  expectedDate?: string | null;
+  slaStatus?: string | null;
+  service?: string | null;
+  delayTypes?: string[] | null;
+}
+
+export interface MarketplaceHealthShipments {
+  /** Valor full quando o filtro é Full e o SLA de despacho não se aplica. */
+  unavailableReason?: string | null;
+  truncated: boolean;
+  pendingExact: boolean;
+  consulted: number;
+  pendingNonFull: number;
+  skippedUnknownLogistic: number;
+  rows: MarketplaceHealthShipmentRow[];
+}
+
+export interface MarketplaceHealthClaimRow {
+  accountId: string;
+  accountName: string;
+  claimId: string;
+  type?: string | null;
+  status?: string | null;
+  dueDate?: string | null;
+  dueDateKnown: boolean;
+  returnStatus?: string | null;
+  returnShippingStatus?: string | null;
+  returnFound?: boolean | null;
+}
+
+export interface MarketplaceHealthClaims {
+  available: boolean;
+  countComplete: boolean;
+  truncated: boolean;
+  returnsTruncated: boolean;
+  openCount?: number | null;
+  accountsFailed: number;
+  rows: MarketplaceHealthClaimRow[];
+}
+
+export interface MarketplaceHealthVisitAccount {
+  accountId: string;
+  accountName: string;
+  available: boolean;
+  totalVisits?: number | null;
+  dateFrom?: string | null;
+  dateTo?: string | null;
+}
+
+export interface MarketplaceHealthVisitItem {
+  accountId: string;
+  accountName: string;
+  itemId: string;
+  title?: string | null;
+  totalVisits?: number | null;
+  dateFrom?: string | null;
+  dateTo?: string | null;
+}
+
+export interface MarketplaceHealthVisits {
+  capped: boolean;
+  queriedLast: number;
+  ending: string;
+  delayHours: number;
+  maxDays: number;
+  totalVisits?: number | null;
+  itemsTruncated: boolean;
+  itemsConsulted: number;
+  itemsNotConsulted: number;
+  accounts: MarketplaceHealthVisitAccount[];
+  items: MarketplaceHealthVisitItem[];
+}
+
+export interface MarketplaceHealthSignalLimits {
+  concurrency: number;
+  slaMax: number;
+  shipmentCandidatesMax: number;
+  claimsPageSize: number;
+  claimsMaxPages: number;
+  returnsMax: number;
+  itemVisitsMax: number;
+  visitsMaxDays: number;
+  visitsDelayHours: number;
+  adsMetricsMaxDays: number;
+}
+
+export interface MarketplaceHealthSignals {
+  limits: MarketplaceHealthSignalLimits;
+  reputations: MarketplaceHealthReputation[];
+  shipments: MarketplaceHealthShipments;
+  claims: MarketplaceHealthClaims;
+  visits: MarketplaceHealthVisits;
 }
 
 export interface SalesReportSummary {
@@ -1865,8 +1995,18 @@ export interface AdsCampaignRow {
   impressions: number;
   cpc: number;
   roasTarget?: number | null;
-  /** Unidades atribuídas (units_quantity). Null se a métrica não veio na resposta. */
+  /** Unidades atribuídas pelo Product Ads (units_quantity). Null se a métrica não veio na resposta. */
   unitsQuantity?: number | null;
+  /** Orçamento diário da campanha. Null se o campo não veio. */
+  budget?: number | null;
+  /** automatic_budget. Null se não veio como boolean. */
+  automaticBudget?: boolean | null;
+  /** Estratégia crua da campanha (profitability, increase, visibility). */
+  strategy?: string | null;
+  /** ACOS em pontos percentuais. Null quando não há faturamento. */
+  acosPercent?: number | null;
+  /** CTR em pontos percentuais. Null quando não há impressões. */
+  ctrPercent?: number | null;
   alertBucket: AdsCampaignRowAlertBucket;
 }
 
@@ -1875,6 +2015,10 @@ export interface AdsOverview {
   message?: string | null;
   dateFrom: string;
   dateTo: string;
+  requestedDateFrom: string;
+  requestedDateTo: string;
+  dateRangeClipped: boolean;
+  campaignsTruncated: boolean;
   previousDateFrom: string;
   previousDateTo: string;
   kpis: AdsKpis;
@@ -2386,9 +2530,18 @@ export type MarkAllNotificationsRead200 = {
 
 export type GetDashboardSummaryParams = {
   account_id?: string;
-  /** Quando mercadolivre, ignora contas Amazon. */
-  platform?: "mercadolivre";
+  /**
+   * Quando mercadolivre, o resumo ignora contas Amazon. Sem o parâmetro, o comportamento do dashboard do iHub não muda.
+   */
+  platform?: GetDashboardSummaryPlatform;
 };
+
+export type GetDashboardSummaryPlatform =
+  (typeof GetDashboardSummaryPlatform)[keyof typeof GetDashboardSummaryPlatform];
+
+export const GetDashboardSummaryPlatform = {
+  mercadolivre: "mercadolivre",
+} as const;
 
 export type GetMlExtraCostsParams = {
   account_id?: string;
@@ -2396,9 +2549,18 @@ export type GetMlExtraCostsParams = {
    * Chave do mês calendário (YYYY-MM-01). Padrão = mês atual (America/Sao_Paulo).
    */
   period_key?: string;
-  /** Quando mercadolivre, ignora contas Amazon. */
-  platform?: "mercadolivre";
+  /**
+   * Quando mercadolivre, custos extras ignoram contas Amazon. Sem o parâmetro, o dashboard do iHub não muda.
+   */
+  platform?: GetMlExtraCostsPlatform;
 };
+
+export type GetMlExtraCostsPlatform =
+  (typeof GetMlExtraCostsPlatform)[keyof typeof GetMlExtraCostsPlatform];
+
+export const GetMlExtraCostsPlatform = {
+  mercadolivre: "mercadolivre",
+} as const;
 
 export type GetSalesChartParams = {
   period?: GetSalesChartPeriod;
@@ -2479,6 +2641,49 @@ export const GetMarketplaceHealthSummaryComparisonPeriod = {
   previous_month: "previous_month",
   previous_year: "previous_year",
   custom: "custom",
+} as const;
+
+export type GetMarketplaceHealthSignalsParams = {
+  account_id?: string;
+  /**
+   * @pattern ^\d{4}-\d{2}-\d{2}$
+   */
+  date_from: string;
+  /**
+   * @pattern ^\d{4}-\d{2}-\d{2}$
+   */
+  date_to: string;
+  listing_status?: GetMarketplaceHealthSignalsListingStatus;
+  logistic_type?: GetMarketplaceHealthSignalsLogisticType;
+  account_type?: GetMarketplaceHealthSignalsAccountType;
+};
+
+export type GetMarketplaceHealthSignalsListingStatus =
+  (typeof GetMarketplaceHealthSignalsListingStatus)[keyof typeof GetMarketplaceHealthSignalsListingStatus];
+
+export const GetMarketplaceHealthSignalsListingStatus = {
+  all: "all",
+  active: "active",
+  paused: "paused",
+} as const;
+
+export type GetMarketplaceHealthSignalsLogisticType =
+  (typeof GetMarketplaceHealthSignalsLogisticType)[keyof typeof GetMarketplaceHealthSignalsLogisticType];
+
+export const GetMarketplaceHealthSignalsLogisticType = {
+  all: "all",
+  full: "full",
+  flex: "flex",
+  other: "other",
+} as const;
+
+export type GetMarketplaceHealthSignalsAccountType =
+  (typeof GetMarketplaceHealthSignalsAccountType)[keyof typeof GetMarketplaceHealthSignalsAccountType];
+
+export const GetMarketplaceHealthSignalsAccountType = {
+  all: "all",
+  owner: "owner",
+  prospect: "prospect",
 } as const;
 
 export type GetSalesReportParams = {

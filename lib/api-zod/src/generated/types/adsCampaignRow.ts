@@ -19,7 +19,17 @@ export interface AdsCampaignRow {
   impressions: number;
   cpc: number;
   roasTarget?: number | null;
-  /** Unidades atribuídas (units_quantity). Null se a métrica não veio na resposta. */
+  /** Unidades atribuídas pelo Product Ads (units_quantity). Null se a métrica não veio na resposta. */
   unitsQuantity?: number | null;
+  /** Orçamento diário da campanha. Null se o campo não veio. */
+  budget?: number | null;
+  /** automatic_budget. Null se não veio como boolean. */
+  automaticBudget?: boolean | null;
+  /** Estratégia crua da campanha (profitability, increase, visibility). */
+  strategy?: string | null;
+  /** ACOS em pontos percentuais. Null quando não há faturamento. */
+  acosPercent?: number | null;
+  /** CTR em pontos percentuais. Null quando não há impressões. */
+  ctrPercent?: number | null;
   alertBucket: AdsCampaignRowAlertBucket;
 }

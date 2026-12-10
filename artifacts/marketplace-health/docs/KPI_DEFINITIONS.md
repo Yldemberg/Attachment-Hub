@@ -22,8 +22,20 @@ O diagnóstico lê, nesta ordem: alertas imediatos, resumo do período, curva A 
 ## Product Ads e custos
 
 - Vendas atribuídas = `unitsQuantity` (`units_quantity`). Se a métrica não veio, Indisponível.
-- ROAS só é exibido quando o investimento é maior que zero. ACOS = gasto ÷ faturamento, quando há faturamento. CTR = cliques ÷ impressões, quando há impressões.
+- Estratégia, orçamento diário e orçamento automático vêm dos campos `strategy`, `budget` e `automatic_budget` da campanha. Campo ausente = Indisponível. Orçamento 0 é zero real.
+- ROAS só é exibido quando o investimento é maior que zero.
+- ACOS e CTR usam `metrics.acos` e `metrics.ctr` quando a resposta os traz. A escala (relação ou percentual) é a que mais se aproxima de custo ÷ faturamento ou cliques ÷ impressões na mesma campanha. Sem o campo oficial, a razão é calculada com esses mesmos números. Sem faturamento ou sem impressão, a célula é —.
+- Se o filtro passa de 90 dias, a consulta usa os últimos 90 até `date_to` e a tela declara essas datas. O período anterior comparado segue essa janela de 90, não o filtro original.
 - Custos extras (`productAds`, `fullShipping`, `fullStorage`, `totalExtraCosts`) são `null` quando a consulta da rubrica falha. Zero é custo realmente ausente. O total fica `null` se alguma rubrica falhou.
+
+## Reputação, envios, reclamações e visitas
+
+Leitura ao vivo em `GET /marketplace-health/signals`, só contas Mercado Livre da visão, com o token OAuth já gravado. No máximo 4 chamadas simultâneas.
+
+- Reputação: `GET /users/{id}`. Medalha = `power_seller_status` (null conhecido = sem medalha). Termômetro = `level_id`. Reclamações, cancelamentos e atrasos = `seller_reputation.metrics` com `period`, `rate`, `value` e, se vier, `excluded.real_rate` / `real_value`. `real_level` e `protection_end_date` só aparecem quando a chave veio. Falha do GET = indisponível, não zero.
+- Envios: pedidos locais `pending`, `handling` ou `ready_to_ship`, que não são Full. `GET /shipments/{id}/sla` traz `expected_date` e `status`. `GET /shipments/{id}/delays` só quando o status é `delayed`; 404 nesse recurso é ausência de atraso. Full e pedido sem modalidade ficam de fora. Teto de 40 SLAs.
+- Reclamações: `GET /post-purchase/v1/claims/search?status=opened`. Prazo = menor `due_date` em `players[].available_actions[]` do vendedor. Devolução = `GET /post-purchase/v2/claims/{id}/returns` quando o tipo é return/change ou `related_entities` contém return. 404 = sem devolução. Busca até 200 por conta; devolução até 40.
+- Visitas: `GET /users/{id}/items_visits/time_window` e `GET /items/{id}/visits/time_window`, com `last` (teto 150) e `ending` = `date_to`. Atraso de até 48 horas é limite do recurso, não um campo. Até 80 anúncios por abertura, os de maior `sold_quantity` sincronizado. O total da conta não é a soma desses anúncios. Conversão da Central não é calculada.
 
 ## Vendas
 
@@ -45,6 +57,6 @@ O diagnóstico lê, nesta ordem: alertas imediatos, resumo do período, curva A 
 
 ## Limites dos dados
 
-Visitas, taxa de conversão e qualidade do anúncio não são inferidas. Se o iHub não tiver esses dados disponíveis, o painel os identifica como indisponíveis.
+Qualidade do anúncio não é inferida. Visitas não viram taxa de conversão. Se a leitura da API falhar, o painel mostra indisponível, não zero.
 
 O modo de demonstração usa valores sintéticos, fica claramente identificado e nunca é somado aos dados conectados.

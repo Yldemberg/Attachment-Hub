@@ -6,6 +6,7 @@ import {
   getGetConnectUrlQueryKey,
   getGetDashboardSummaryQueryKey,
   getGetFullOverviewQueryKey,
+  getGetMarketplaceHealthSignalsQueryKey,
   getGetMarketplaceHealthSummaryQueryKey,
   getGetMlExtraCostsQueryKey,
   getListAccountsQueryKey,
@@ -16,6 +17,7 @@ import {
   useGetConnectUrl,
   useGetDashboardSummary,
   useGetFullOverview,
+  useGetMarketplaceHealthSignals,
   useGetMarketplaceHealthSummary,
   useGetMlExtraCosts,
   useListAccounts,
@@ -30,12 +32,21 @@ import type {
   FullOverviewItem,
   MarketplaceHealthSummary,
 } from "@workspace/api-client-react";
+import { DiagnosisSignals, demoMarketplaceSignals, isMarketplaceSignals } from "@/components/diagnosis-signals";
 import {
   CURVE_STATE_LABEL,
   buildCurveRows,
   type CurveInput,
   type CurveState,
 } from "@/lib/diagnosis";
+import {
+  budgetLabel,
+  claimAlert,
+  percentPoints,
+  reputationSentence,
+  shipmentAlert,
+  strategyLabel,
+} from "@/lib/signals-copy";
 import {
   Check,
   ChevronDown,
@@ -132,8 +143,16 @@ const roasText = (cost: number, revenue: number, roas: number) => {
   const value = roas > 0 ? roas : revenue / cost;
   return Number.isFinite(value) ? roasLabel(value) : "—";
 };
-const acosText = (cost: number, revenue: number) => (revenue > 0 ? percentText(cost / revenue) : "—");
-const ctrText = (clicks: number, impressions: number) => (impressions > 0 ? percentText(clicks / impressions) : "—");
+const acosCell = (revenue: number, cost: number, official: number | null | undefined) => {
+  if (!(revenue > 0)) return "—";
+  if (official != null) return percentPoints(official);
+  return percentText(cost / revenue);
+};
+const ctrCell = (impressions: number, clicks: number, official: number | null | undefined) => {
+  if (!(impressions > 0)) return "—";
+  if (official != null) return percentPoints(official);
+  return percentText(clicks / impressions);
+};
 const moneyCell = (value: number | null | undefined) => (value == null ? "Indisponível" : brlExact(value));
 
 const demoData: DemoView = {
@@ -173,9 +192,9 @@ const demoCurve: CurveInput[] = [
 ];
 
 const demoCampaigns: AdsCampaignRow[] = [
-  { id: "demo-ads-1", name: "Mochila urbana", accountId: "demo", cost: 210, revenue: 1785, roas: 8.5, clicks: 320, impressions: 8000, cpc: 0.66, unitsQuantity: 40, alertBucket: "on_track" },
-  { id: "demo-ads-2", name: "Caderno A5", accountId: "demo", cost: 86.4, revenue: 972, roas: 11.25, clicks: 140, impressions: 4100, cpc: 0.62, unitsQuantity: 18, alertBucket: "on_track" },
-  { id: "demo-ads-3", name: "Kit demonstração", accountId: "demo", cost: 0, revenue: 0, roas: 0, clicks: 12, impressions: 900, cpc: 0, unitsQuantity: null, alertBucket: "on_track" },
+  { id: "demo-ads-1", name: "Mochila urbana", accountId: "demo", cost: 210, revenue: 1785, roas: 8.5, clicks: 320, impressions: 8000, cpc: 0.66, unitsQuantity: 40, strategy: "profitability", budget: 80, automaticBudget: false, acosPercent: 11.76, ctrPercent: 4, alertBucket: "on_track" },
+  { id: "demo-ads-2", name: "Caderno A5", accountId: "demo", cost: 86.4, revenue: 972, roas: 11.25, clicks: 140, impressions: 4100, cpc: 0.62, unitsQuantity: 18, strategy: "increase", budget: 40, automaticBudget: true, acosPercent: 8.89, ctrPercent: 3.41, alertBucket: "on_track" },
+  { id: "demo-ads-3", name: "Kit demonstração", accountId: "demo", cost: 0, revenue: 0, roas: 0, clicks: 12, impressions: 900, cpc: 0, unitsQuantity: null, strategy: null, budget: null, automaticBudget: null, acosPercent: null, ctrPercent: 1.33, alertBucket: "on_track" },
 ];
 
 function StateSeal({ state }: { state: CurveState }) {
@@ -293,6 +312,14 @@ export default function MarketplaceHealthPage() {
     date_to: dateTo,
     ...(accountId ? { account_id: accountId } : {}),
   }), [dateFrom, dateTo, accountId]);
+  const signalsParams = useMemo(() => ({
+    date_from: dateFrom,
+    date_to: dateTo,
+    account_type: accountType,
+    listing_status: listingStatus as "all" | "active" | "paused",
+    logistic_type: logisticType as "all" | "full" | "flex" | "other",
+    ...(accountId ? { account_id: accountId } : {}),
+  }), [dateFrom, dateTo, accountType, listingStatus, logisticType, accountId]);
   const extraCostsParams = useMemo(() => ({
     period_key: extraCostsPeriodKey,
     platform: "mercadolivre" as const,
@@ -319,6 +346,9 @@ export default function MarketplaceHealthPage() {
   const adsQuery = useGetAdsOverview(adsParams, {
     query: { ...liveQueryOptions, enabled: opsEnabled, queryKey: getGetAdsOverviewQueryKey(adsParams) },
   });
+  const signalsQuery = useGetMarketplaceHealthSignals(signalsParams, {
+    query: { ...liveQueryOptions, enabled: opsEnabled, queryKey: getGetMarketplaceHealthSignalsQueryKey(signalsParams) },
+  });
   const extraCostsQuery = useGetMlExtraCosts(extraCostsParams, {
     query: { ...liveQueryOptions, enabled: opsEnabled, queryKey: getGetMlExtraCostsQueryKey(extraCostsParams) },
   });
@@ -342,14 +372,17 @@ export default function MarketplaceHealthPage() {
     if (connectRequested && connectQuery.data?.url) window.location.assign(connectQuery.data.url);
   }, [connectRequested, connectQuery.data]);
 
-  const view = demoMode ? demoData : summaryQuery.data;
+  const summary = summaryQuery.data && typeof summaryQuery.data === "object" && "sales" in summaryQuery.data
+    ? summaryQuery.data
+    : undefined;
+  const view = demoMode ? demoData : summary;
   const showOps = opsEnabled && !accountsQuery.isLoading;
   const adsReady = adsQuery.data?.available === true;
   const costsReady = extraCostsQuery.data?.available === true;
   const availableForConsent = marketplaceAccounts.filter((account) => account.accountType === "owner" && account.isActive);
   const isLoading = !demoMode && (accountsQuery.isLoading || (rangeIsValid && summaryQuery.isLoading && !summaryQuery.data));
   const refreshLoading = accountsQuery.isFetching || summaryQuery.isFetching
-    || dashboardQuery.isFetching || adsQuery.isFetching || extraCostsQuery.isFetching
+    || dashboardQuery.isFetching || adsQuery.isFetching || signalsQuery.isFetching || extraCostsQuery.isFetching
     || criticalQuery.isFetching || fullQuery.isFetching || inboundQuery.isFetching;
   const lastRefreshed = summaryQuery.dataUpdatedAt
     ? new Date(summaryQuery.dataUpdatedAt).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })
@@ -417,7 +450,7 @@ export default function MarketplaceHealthPage() {
     setIsSpinning(true);
     const jobs: Promise<unknown>[] = [accountsQuery.refetch(), summaryQuery.refetch()];
     if (opsEnabled) {
-      jobs.push(dashboardQuery.refetch(), adsQuery.refetch(), extraCostsQuery.refetch(), criticalQuery.refetch());
+      jobs.push(dashboardQuery.refetch(), adsQuery.refetch(), signalsQuery.refetch(), extraCostsQuery.refetch(), criticalQuery.refetch());
       if (fullAccountId) jobs.push(fullQuery.refetch(), inboundQuery.refetch());
     }
     await Promise.all(jobs);
@@ -494,6 +527,8 @@ export default function MarketplaceHealthPage() {
   const showCtr = campaigns.some((campaign) => campaign.impressions > 0);
   const adsFrom = ymdOf(adsQuery.data?.dateFrom);
   const adsTo = ymdOf(adsQuery.data?.dateTo);
+  const adsRequestedFrom = ymdOf(adsQuery.data?.requestedDateFrom);
+  const adsRequestedTo = ymdOf(adsQuery.data?.requestedDateTo);
   const adsWindowDiffers = !demoMode && adsReady && !!adsFrom && !!adsTo && (adsFrom !== dateFrom || adsTo !== dateTo);
   const openInbounds = (inboundQuery.data?.data ?? []).filter((shipment) => shipment.status === "planned" || shipment.status === "in_transit");
   const todayInbounds = openInbounds.filter((shipment) => shipment.scheduledDate === isoToday());
@@ -506,6 +541,13 @@ export default function MarketplaceHealthPage() {
   const alertSentences: ReactNode[] = [];
   if (demoMode) {
     const demoReplenish = curve.replenishCount ?? 0;
+    const demoShip = shipmentAlert(demoMarketplaceSignals.shipments);
+    const demoClaim = claimAlert(demoMarketplaceSignals.claims);
+    alertSentences.push(
+      <span key="demo-rep">{reputationSentence(demoMarketplaceSignals.reputations[0]!)}</span>,
+    );
+    if (demoShip) alertSentences.push(<span key="demo-ship"><a href="/orders">{demoShip}</a></span>);
+    if (demoClaim) alertSentences.push(<span key="demo-claim">{demoClaim}</span>);
     alertSentences.push(
       <span key="demo-q"><a href="/questions"><strong>3</strong> perguntas sem resposta</a>.</span>,
       <span key="demo-c"><a href="/critical-ads"><strong>2</strong> anúncios críticos</a>.</span>,
@@ -513,6 +555,15 @@ export default function MarketplaceHealthPage() {
       <span key="demo-f">Full: <a href="/full"><strong>{integer(demoReplenish)}</strong> {demoReplenish === 1 ? "item" : "itens"} para gerir ou repor</a>.</span>,
     );
   } else if (showOps) {
+    if (isMarketplaceSignals(signalsQuery.data)) {
+      for (const row of signalsQuery.data.reputations) {
+        alertSentences.push(<span key={`rep-${row.accountId}`}>{reputationSentence(row)}</span>);
+      }
+      const ship = shipmentAlert(signalsQuery.data.shipments);
+      const claim = claimAlert(signalsQuery.data.claims);
+      if (ship) alertSentences.push(<span key="ship"><a href="/orders">{ship}</a></span>);
+      if (claim) alertSentences.push(<span key="claims">{claim}</span>);
+    }
     if (dashboardQuery.isSuccess && (dashboardQuery.data.unansweredQuestions ?? 0) > 0) {
       const count = dashboardQuery.data.unansweredQuestions;
       alertSentences.push(<span key="questions"><a href="/questions"><strong>{integer(count)}</strong> {count === 1 ? "pergunta sem resposta" : "perguntas sem resposta"}</a>.</span>);
@@ -556,6 +607,7 @@ export default function MarketplaceHealthPage() {
     showOps && criticalQuery.isError ? "anúncios críticos" : "",
     showOps && !!fullAccountId && fullQuery.isError ? "itens Full" : "",
     showOps && !!fullAccountId && inboundQuery.isError ? "envios Full" : "",
+    showOps && (signalsQuery.isError || (signalsQuery.isSuccess && !isMarketplaceSignals(signalsQuery.data))) ? "reputação, envios, reclamações e visitas" : "",
   ].filter(Boolean);
 
   const salesRows = view ? [
@@ -656,7 +708,7 @@ export default function MarketplaceHealthPage() {
 
           {!rangeIsValid ? <section className="empty-panel filter-empty"><div className="empty-icon"><CircleAlert size={22} /></div><h2>Revise o intervalo selecionado</h2><p>As datas precisam estar em ordem e cobrir no máximo 366 dias.</p></section> : isLoading ? (
             <div className="report-loading" aria-busy="true" aria-label="Carregando diagnóstico"><div className="skeleton-block" /><div className="skeleton-block" /><div className="skeleton-block h-28" /></div>
-          ) : (summaryQuery.isError || accountsQuery.isError) && !demoMode ? (
+          ) : ((summaryQuery.isError || (summaryQuery.isSuccess && !summary) || accountsQuery.isError) && !demoMode) ? (
             <section className="empty-panel error-panel" data-testid="status-load-error"><div className="empty-icon"><CircleAlert size={22} /></div><h2>{authRequired ? "Entre no iHub para ver seus dados" : "Não foi possível carregar os indicadores"}</h2><p>{authRequired ? "Use a mesma sessão do iHub para acessar suas contas conectadas." : "Confira sua conexão e tente atualizar os dados."}</p>{authRequired ? <a className="button-primary" href="/auth/login" data-testid="link-login-ihub">Entrar no iHub</a> : <button className="button-secondary" onClick={refreshDashboard} data-testid="button-retry-dashboard"><RefreshCw size={15} />Tentar novamente</button>}</section>
           ) : !view || (!demoMode && filteredAccounts.length === 0) ? (
             <section className="empty-panel"><div className="empty-icon">{accountType === "owner" ? <Store size={23} /> : <Eye size={23} />}</div><h2>{accountType === "owner" ? "Conecte uma conta para começar" : "Nenhum diagnóstico ativo"}</h2><p>{accountType === "owner" ? "O diagnóstico mostra vendas, curva A e anúncios das contas do Mercado Livre já conectadas ao iHub." : "Para começar, selecione uma conta própria e registre o consentimento explícito para o diagnóstico."}</p>{accountType === "owner" ? <button className="button-primary" onClick={() => setConnectRequested(true)} data-testid="button-connect-empty"><Link2 size={16} />Conectar Mercado Livre</button> : <button className="button-secondary" onClick={() => { setAccountType("owner"); setAccountId(""); }} data-testid="button-back-to-owner">Voltar para minhas contas</button>}<span className="empty-foot"><ShieldCheck size={14} />A autorização acontece no Mercado Livre. O iHub não pede sua senha.</span></section>
@@ -665,7 +717,7 @@ export default function MarketplaceHealthPage() {
               <section className="report-section" aria-label="Alertas imediatos" data-testid="section-alerts">
                 <h2>Alertas imediatos</h2>
                 <p className="report-prose">
-                  {showOps && (dashboardQuery.isLoading || criticalQuery.isLoading || (!!fullAccountId && (fullQuery.isLoading || inboundQuery.isLoading))) && alertSentences.length === 0
+                  {showOps && (dashboardQuery.isLoading || criticalQuery.isLoading || signalsQuery.isLoading || (!!fullAccountId && (fullQuery.isLoading || inboundQuery.isLoading))) && alertSentences.length === 0
                     ? <span>Lendo a fila de hoje…</span>
                     : alertSentences.length > 0
                       ? alertSentences.map((sentence, index) => <span key={index}>{index > 0 ? " " : null}{sentence}</span>)
@@ -673,6 +725,12 @@ export default function MarketplaceHealthPage() {
                   {alertFailures.length > 0 ? <span> Não carregou: {alertFailures.join(", ")}.</span> : null}
                 </p>
               </section>
+
+              {!demoMode && showOps && signalsQuery.isLoading ? <p className="report-kicker">Lendo reputação, envios, reclamações e visitas…</p> : null}
+              {demoMode ? <DiagnosisSignals ownerView data={demoMarketplaceSignals} /> : null}
+              {!demoMode && showOps && isMarketplaceSignals(signalsQuery.data) ? <DiagnosisSignals ownerView data={signalsQuery.data} /> : null}
+              {!demoMode && !showOps ? <DiagnosisSignals ownerView={false} data={null} /> : null}
+              {!demoMode && showOps && (signalsQuery.isError || (signalsQuery.isSuccess && !isMarketplaceSignals(signalsQuery.data))) ? <p className="report-prose" role="alert">Reputação, envios, reclamações e visitas indisponíveis nesta consulta.</p> : null}
 
               <section className="report-section" aria-label="Resumo do período" data-testid="section-period">
                 <div className="section-tools print:hidden">
@@ -755,7 +813,7 @@ export default function MarketplaceHealthPage() {
 
               <section className="report-section" aria-label="Product Ads" data-testid="section-ads">
                 <h2>Product Ads — período</h2>
-                <p className="report-kicker">{demoMode ? "Período demonstrativo." : `${periodLabel}.`} Investido, vendas atribuídas e ROAS. ACOS é gasto ÷ faturamento e CTR é cliques ÷ impressões, só quando a conta fecha.</p>
+                <p className="report-kicker">{demoMode ? "Período demonstrativo." : `${periodLabel}.`} Investido, vendas atribuídas e ROAS. ACOS e CTR usam o campo oficial quando a campanha o devolve; sem faturamento ou impressão, a razão fica em branco.</p>
                 {!demoMode && !showOps ? <p className="report-prose">Product Ads fica na visão de contas próprias.</p> : null}
                 {!demoMode && showOps && adsQuery.isLoading ? <p className="report-kicker">Carregando Product Ads…</p> : null}
                 {!demoMode && showOps && adsQuery.isError ? <p className="report-prose" role="alert" data-testid="status-ads-error">Product Ads indisponível nesta consulta.</p> : null}
@@ -776,19 +834,21 @@ export default function MarketplaceHealthPage() {
                       <tbody>
                         {campaigns.map((campaign) => (
                           <tr key={campaign.id} data-testid={`ads-row-${campaign.id}`}>
-                            <td className="name">{campaign.name?.trim() || "Campanha sem nome"}</td>
+                            <td className="name">{campaign.name?.trim() || "Campanha sem nome"}<span className="cell-meta">{strategyLabel(campaign.strategy)} · {budgetLabel(campaign.budget, campaign.automaticBudget)}</span></td>
                             <td className="num">{brlExact(campaign.cost)}</td>
                             <td className="num">{campaign.unitsQuantity == null ? "Indisponível" : integer(campaign.unitsQuantity)}</td>
                             <td className="num">{roasText(campaign.cost, campaign.revenue, campaign.roas)}</td>
-                            {showAcos ? <td className="num">{acosText(campaign.cost, campaign.revenue)}</td> : null}
-                            {showCtr ? <td className="num">{ctrText(campaign.clicks, campaign.impressions)}</td> : null}
+                            {showAcos ? <td className="num">{acosCell(campaign.revenue, campaign.cost, campaign.acosPercent)}</td> : null}
+                            {showCtr ? <td className="num">{ctrCell(campaign.impressions, campaign.clicks, campaign.ctrPercent)}</td> : null}
                           </tr>
                         ))}
                       </tbody>
                     </ReportTable>
                   ) : <p className="report-prose">Nenhuma campanha com investimento ou venda neste período.</p>
                 )}
-                {adsWindowDiffers ? <p className="report-note">A API de Ads devolveu {shortDate(adsFrom)} a {shortDate(adsTo)}, diferente do período filtrado.</p> : null}
+                {!demoMode && adsReady && adsQuery.data?.dateRangeClipped && adsRequestedFrom && adsRequestedTo ? <p className="report-note">O filtro vai de {shortDate(adsRequestedFrom)} a {shortDate(adsRequestedTo)}. A API de Product Ads aceita no máximo 90 dias: a consulta foi de {shortDate(adsFrom)} a {shortDate(adsTo)}.</p> : null}
+                {!demoMode && adsReady && !adsQuery.data?.dateRangeClipped && adsWindowDiffers ? <p className="report-note">A API de Ads devolveu {shortDate(adsFrom)} a {shortDate(adsTo)}, diferente do período filtrado.</p> : null}
+                {!demoMode && adsQuery.data?.campaignsTruncated ? <p className="report-note">A lista de campanhas parou em 1.000 linhas. O restante não entra como zero.</p> : null}
               </section>
 
               <section className="report-section" aria-label="Catálogo e custos extras" data-testid="section-catalog">
@@ -833,11 +893,13 @@ export default function MarketplaceHealthPage() {
               <section className="report-section" aria-label="Limitações da API" data-testid="section-limits">
                 <h2>Limitações da API</h2>
                 <p className="limits-note">
-                  Visitas, taxa de conversão e qualidade do anúncio não vêm nesta consulta e não são estimadas.
-                  {" "}Reclamações e devoluções também não. O resumo segue o período filtrado em America/Sao_Paulo. A curva A não usa esse calendário: a janela é móvel, pela data de criação do pedido sincronizado.
-                  {" "}Os custos extras são do mês calendário de faturamento do Mercado Livre. Estoque próprio só aparece quando o Full está em zero e o snapshot traz o saldo local.
-                  {" "}Vendas de Ads só entram quando a campanha devolve <span lang="en">units_quantity</span>. A lista de campanhas para em 1.000 linhas.
-                  {" "}Os envios citados nos alertas são inbounds cadastrados no iHub, no máximo os 30 mais recentes, não a agenda de coleta do Mercado Livre.
+                  O resumo segue o período filtrado em America/Sao_Paulo. A curva A não usa esse calendário: a janela é móvel, pela data de criação do pedido sincronizado.
+                  {" "}Visitas vêm de time_window, com atraso de até 48 horas e teto de 150 dias. A taxa de conversão da Central não é calculada a partir delas. Qualidade do anúncio continua sem fonte nesta consulta.
+                  {" "}Reclamações abertas e o prazo do vendedor vêm da busca de claims; a devolução só é lida quando a reclamação aponta return. A busca para em 200 por conta e a devolução em 40.
+                  {" "}O SLA de despacho vale para envio que não é Full e cuja modalidade já está no pedido. No máximo 40 prazos por abertura, com até 4 leituras simultâneas na API.
+                  {" "}Os envios Full citados nos alertas continuam sendo inbounds cadastrados no iHub, no máximo os 30 mais recentes, não a agenda de coleta do Mercado Livre.
+                  {" "}Os custos extras são do mês calendário de faturamento. Estoque próprio só aparece quando o Full está em zero e o snapshot traz o saldo local.
+                  {" "}Vendas de Ads só entram quando a campanha devolve <span lang="en">units_quantity</span>. Acima de 90 dias, Product Ads consulta os últimos 90. A lista de campanhas para em 1.000 linhas.
                   {view.availability.snapshotHistory ? " O histórico do catálogo começa no primeiro dia em que este painel foi consultado." : ""}
                 </p>
               </section>

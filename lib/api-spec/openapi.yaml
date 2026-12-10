@@ -2923,6 +2923,63 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
 
+  /marketplace-health/signals:
+    get:
+      operationId: getMarketplaceHealthSignals
+      tags: [dashboard]
+      summary: Reputação, SLA de envio, reclamações e visitas do Mercado Livre
+      description: >-
+        Leitura ao vivo, somente GET, das contas Mercado Livre já conectadas.
+        Falha de leitura volta null. Não grava pedido, não altera anúncio e não mistura Amazon.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: account_id
+          in: query
+          schema:
+            type: string
+        - name: date_from
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}-\d{2}$'
+        - name: date_to
+          in: query
+          required: true
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}-\d{2}$'
+        - name: listing_status
+          in: query
+          schema:
+            type: string
+            enum: [all, active, paused]
+            default: all
+        - name: logistic_type
+          in: query
+          schema:
+            type: string
+            enum: [all, full, flex, other]
+            default: all
+        - name: account_type
+          in: query
+          schema:
+            type: string
+            enum: [all, owner, prospect]
+            default: all
+      responses:
+        "200":
+          description: Sinais oficiais do Mercado Livre para o diagnóstico
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MarketplaceHealthSignals"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
   /dashboard/sales-report:
     get:
       operationId: getSalesReport
@@ -5421,6 +5478,307 @@ components:
           required: [visits, conversionRate, listingQuality, snapshotHistory]
       required: [period, accounts, sales, previousSales, catalog, dailySales, comparisonDailySales, salesByAccount, availability]
 
+    MarketplaceHealthReputationMetric:
+      type: object
+      properties:
+        period:
+          type: string
+          nullable: true
+        rate:
+          type: number
+          nullable: true
+        value:
+          type: number
+          nullable: true
+        excluded:
+          type: object
+          nullable: true
+          properties:
+            realRate:
+              type: number
+              nullable: true
+            realValue:
+              type: number
+              nullable: true
+          required: [realRate, realValue]
+      required: [period, rate, value]
+
+    MarketplaceHealthReputation:
+      type: object
+      properties:
+        accountId:
+          type: string
+        accountName:
+          type: string
+        available:
+          type: boolean
+        reputationPresent:
+          type: boolean
+        medal:
+          type: string
+          nullable: true
+        medalKnown:
+          type: boolean
+        levelId:
+          type: string
+          nullable: true
+        levelKnown:
+          type: boolean
+        realLevel:
+          type: string
+          nullable: true
+        realLevelKnown:
+          type: boolean
+        protectionEndDate:
+          type: string
+          nullable: true
+        protectionKnown:
+          type: boolean
+        claims:
+          allOf:
+            - $ref: "#/components/schemas/MarketplaceHealthReputationMetric"
+          nullable: true
+        cancellations:
+          allOf:
+            - $ref: "#/components/schemas/MarketplaceHealthReputationMetric"
+          nullable: true
+        delayedHandlingTime:
+          allOf:
+            - $ref: "#/components/schemas/MarketplaceHealthReputationMetric"
+          nullable: true
+      required:
+        - accountId
+        - accountName
+        - available
+        - reputationPresent
+        - medalKnown
+        - levelKnown
+        - realLevelKnown
+        - protectionKnown
+
+    MarketplaceHealthShipmentRow:
+      type: object
+      properties:
+        accountId:
+          type: string
+        accountName:
+          type: string
+        orderId:
+          type: string
+        shipmentId:
+          type: string
+        shippingStatus:
+          type: string
+          nullable: true
+        expectedDate:
+          type: string
+          nullable: true
+        slaStatus:
+          type: string
+          nullable: true
+        service:
+          type: string
+          nullable: true
+        delayTypes:
+          type: array
+          nullable: true
+          items:
+            type: string
+      required: [accountId, accountName, orderId, shipmentId]
+
+    MarketplaceHealthShipments:
+      type: object
+      properties:
+        unavailableReason:
+          type: string
+          nullable: true
+          description: 'Valor full quando o filtro é Full e o SLA de despacho não se aplica.'
+        truncated:
+          type: boolean
+        pendingExact:
+          type: boolean
+        consulted:
+          type: integer
+        pendingNonFull:
+          type: integer
+        skippedUnknownLogistic:
+          type: integer
+        rows:
+          type: array
+          items:
+            $ref: "#/components/schemas/MarketplaceHealthShipmentRow"
+      required: [truncated, pendingExact, consulted, pendingNonFull, skippedUnknownLogistic, rows]
+
+    MarketplaceHealthClaimRow:
+      type: object
+      properties:
+        accountId:
+          type: string
+        accountName:
+          type: string
+        claimId:
+          type: string
+        type:
+          type: string
+          nullable: true
+        status:
+          type: string
+          nullable: true
+        dueDate:
+          type: string
+          nullable: true
+        dueDateKnown:
+          type: boolean
+        returnStatus:
+          type: string
+          nullable: true
+        returnShippingStatus:
+          type: string
+          nullable: true
+        returnFound:
+          type: boolean
+          nullable: true
+      required: [accountId, accountName, claimId, dueDateKnown]
+
+    MarketplaceHealthClaims:
+      type: object
+      properties:
+        available:
+          type: boolean
+        countComplete:
+          type: boolean
+        truncated:
+          type: boolean
+        returnsTruncated:
+          type: boolean
+        openCount:
+          type: integer
+          nullable: true
+        accountsFailed:
+          type: integer
+        rows:
+          type: array
+          items:
+            $ref: "#/components/schemas/MarketplaceHealthClaimRow"
+      required: [available, countComplete, truncated, returnsTruncated, accountsFailed, rows]
+
+    MarketplaceHealthVisitAccount:
+      type: object
+      properties:
+        accountId:
+          type: string
+        accountName:
+          type: string
+        available:
+          type: boolean
+        totalVisits:
+          type: integer
+          nullable: true
+        dateFrom:
+          type: string
+          nullable: true
+        dateTo:
+          type: string
+          nullable: true
+      required: [accountId, accountName, available]
+
+    MarketplaceHealthVisitItem:
+      type: object
+      properties:
+        accountId:
+          type: string
+        accountName:
+          type: string
+        itemId:
+          type: string
+        title:
+          type: string
+          nullable: true
+        totalVisits:
+          type: integer
+          nullable: true
+        dateFrom:
+          type: string
+          nullable: true
+        dateTo:
+          type: string
+          nullable: true
+      required: [accountId, accountName, itemId]
+
+    MarketplaceHealthVisits:
+      type: object
+      properties:
+        capped:
+          type: boolean
+        queriedLast:
+          type: integer
+        ending:
+          type: string
+        delayHours:
+          type: integer
+        maxDays:
+          type: integer
+        totalVisits:
+          type: integer
+          nullable: true
+        itemsTruncated:
+          type: boolean
+        itemsConsulted:
+          type: integer
+        itemsNotConsulted:
+          type: integer
+        accounts:
+          type: array
+          items:
+            $ref: "#/components/schemas/MarketplaceHealthVisitAccount"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/MarketplaceHealthVisitItem"
+      required: [capped, queriedLast, ending, delayHours, maxDays, itemsTruncated, itemsConsulted, itemsNotConsulted, accounts, items]
+
+    MarketplaceHealthSignalLimits:
+      type: object
+      properties:
+        concurrency:
+          type: integer
+        slaMax:
+          type: integer
+        shipmentCandidatesMax:
+          type: integer
+        claimsPageSize:
+          type: integer
+        claimsMaxPages:
+          type: integer
+        returnsMax:
+          type: integer
+        itemVisitsMax:
+          type: integer
+        visitsMaxDays:
+          type: integer
+        visitsDelayHours:
+          type: integer
+        adsMetricsMaxDays:
+          type: integer
+      required: [concurrency, slaMax, shipmentCandidatesMax, claimsPageSize, claimsMaxPages, returnsMax, itemVisitsMax, visitsMaxDays, visitsDelayHours, adsMetricsMaxDays]
+
+    MarketplaceHealthSignals:
+      type: object
+      properties:
+        limits:
+          $ref: "#/components/schemas/MarketplaceHealthSignalLimits"
+        reputations:
+          type: array
+          items:
+            $ref: "#/components/schemas/MarketplaceHealthReputation"
+        shipments:
+          $ref: "#/components/schemas/MarketplaceHealthShipments"
+        claims:
+          $ref: "#/components/schemas/MarketplaceHealthClaims"
+        visits:
+          $ref: "#/components/schemas/MarketplaceHealthVisits"
+      required: [limits, reputations, shipments, claims, visits]
+
     MarketplaceHealthMetrics:
       type: object
       properties:
@@ -6474,6 +6832,26 @@ components:
           type: integer
           nullable: true
           description: Unidades atribuídas pelo Product Ads (units_quantity). Null se a métrica não veio na resposta.
+        budget:
+          type: number
+          nullable: true
+          description: Orçamento diário da campanha. Null se o campo não veio.
+        automaticBudget:
+          type: boolean
+          nullable: true
+          description: automatic_budget. Null se não veio como boolean.
+        strategy:
+          type: string
+          nullable: true
+          description: Estratégia crua da campanha (profitability, increase, visibility).
+        acosPercent:
+          type: number
+          nullable: true
+          description: ACOS em pontos percentuais. Null quando não há faturamento.
+        ctrPercent:
+          type: number
+          nullable: true
+          description: CTR em pontos percentuais. Null quando não há impressões.
         alertBucket:
           type: string
           enum: [spent_no_sales, below_target, on_track]
@@ -6503,6 +6881,16 @@ components:
         dateTo:
           type: string
           format: date
+        requestedDateFrom:
+          type: string
+          format: date
+        requestedDateTo:
+          type: string
+          format: date
+        dateRangeClipped:
+          type: boolean
+        campaignsTruncated:
+          type: boolean
         previousDateFrom:
           type: string
           format: date
@@ -6533,6 +6921,10 @@ components:
         - available
         - dateFrom
         - dateTo
+        - requestedDateFrom
+        - requestedDateTo
+        - dateRangeClipped
+        - campaignsTruncated
         - previousDateFrom
         - previousDateTo
         - kpis

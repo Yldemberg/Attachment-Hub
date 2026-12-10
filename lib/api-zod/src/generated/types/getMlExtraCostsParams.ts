@@ -5,6 +5,7 @@
  * iHub - Marketplace Management Hub API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetMlExtraCostsPlatform } from "./getMlExtraCostsPlatform";
 
 export type GetMlExtraCostsParams = {
   account_id?: string;
@@ -12,6 +13,8 @@ export type GetMlExtraCostsParams = {
    * Chave do mês calendário (YYYY-MM-01). Padrão = mês atual (America/Sao_Paulo).
    */
   period_key?: string;
-  /** Quando mercadolivre, ignora contas Amazon. */
-  platform?: "mercadolivre";
+  /**
+   * Quando mercadolivre, custos extras ignoram contas Amazon. Sem o parâmetro, o dashboard do iHub não muda.
+   */
+  platform?: GetMlExtraCostsPlatform;
 };
