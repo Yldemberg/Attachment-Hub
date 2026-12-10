@@ -1,9 +1,10 @@
+import { clipAdsMetricsRange, resolveOfficialPercent } from "./marketplace-health-ml";
 import { ml } from "./mercadolivre";
 import { logger } from "./logger";
 
 const ML_REPORT_TZ = "America/Sao_Paulo";
 const METRICS =
-  "clicks,prints,cost,cpc,acos,roas,total_amount,units_quantity";
+  "clicks,prints,ctr,cost,cpc,acos,roas,total_amount,units_quantity";
 const MANAGE_URL = "https://www.mercadolivre.com.br/publicidade";
 const CAMPAIGN_PAGE_LIMIT = 50;
 const MAX_CAMPAIGN_PAGES = 20;
@@ -43,6 +44,19 @@ export type AdsCampaignRow = {
   roasTarget: number | null;
   /** Unidades atribuídas (`units_quantity`). Null se a métrica não veio na resposta. */
   unitsQuantity: number | null;
+  /** Orçamento diário da campanha. Null se o campo não veio. */
+  budget: number | null;
+  /** Null se `automatic_budget` não veio como boolean. */
+  automaticBudget: boolean | null;
+  /** Valor cru de `strategy`. Null se não veio. */
+  strategy: string | null;
+  /**
+   * ACOS em pontos percentuais (12,5 = 12,5%). Null quando não há faturamento
+   * ou quando nem o campo oficial nem custo/faturamento fecham a conta.
+   */
+  acosPercent: number | null;
+  /** CTR em pontos percentuais. Null quando não há impressões ou a conta não fecha. */
+  ctrPercent: number | null;
   alertBucket: AdsAlertBucketId;
 };
 
@@ -51,6 +65,28 @@ export function unitsQuantityFromMetrics(metrics?: MlCampaignMetrics | null): nu
   if (raw == null) return null;
   const value = Number(raw);
   return Number.isFinite(value) ? Math.round(value) : null;
+}
+
+function optionalMoney(value: unknown): number | null {
+  if (value == null || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? roundMoney(parsed) : null;
+}
+
+function optionalStrategy(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function optionalBoolean(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null;
+}
+
+function optionalMetric(value: unknown): number | null {
+  if (value == null || value === "") return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 export type AdsDailyPoint = {
@@ -73,6 +109,12 @@ export type AdsOverview = {
   message: string | null;
   dateFrom: string;
   dateTo: string;
+  /** Intervalo pedido pelo filtro, antes do teto de 90 dias. */
+  requestedDateFrom: string;
+  requestedDateTo: string;
+  dateRangeClipped: boolean;
+  /** A paginação parou em 1.000 campanhas com total ainda maior. */
+  campaignsTruncated: boolean;
   previousDateFrom: string;
   previousDateTo: string;
   kpis: AdsKpis;
@@ -97,6 +139,7 @@ type MlCampaignMetrics = {
   cpc?: number | null;
   acos?: number | null;
   roas?: number | null;
+  ctr?: number | null;
   total_amount?: number | null;
   units_quantity?: number | null;
 };
@@ -107,6 +150,9 @@ type MlCampaignRow = {
   status?: string;
   acos_target?: number | null;
   roas_target?: number | null;
+  budget?: number | string | null;
+  automatic_budget?: boolean | null;
+  strategy?: string | null;
   metrics?: MlCampaignMetrics;
   metrics_summary?: MlCampaignMetrics;
 };
@@ -324,17 +370,20 @@ async function fetchAllCampaigns(
   siteId: string,
   dateFrom: string,
   dateTo: string,
-): Promise<MlCampaignRow[]> {
+): Promise<{ rows: MlCampaignRow[]; truncated: boolean }> {
   const all: MlCampaignRow[] = [];
+  let truncated = false;
   for (let page = 0; page < MAX_CAMPAIGN_PAGES; page++) {
     const offset = page * CAMPAIGN_PAGE_LIMIT;
     const data = await fetchCampaignsPage(accountId, advertiserId, siteId, dateFrom, dateTo, offset);
     const rows = (data.results ?? []).filter((r): r is MlCampaignRow => "id" in r || "name" in r);
     all.push(...rows);
-    const total = data.paging?.total ?? all.length;
-    if (all.length >= total || rows.length < CAMPAIGN_PAGE_LIMIT) break;
+    const total = data.paging?.total;
+    const reached = (total != null && all.length >= total) || rows.length < CAMPAIGN_PAGE_LIMIT;
+    if (reached) break;
+    if (page === MAX_CAMPAIGN_PAGES - 1) truncated = total == null || all.length < total;
   }
-  return all;
+  return { rows: all, truncated };
 }
 
 function normalizeDailyDate(raw: unknown): string | null {
@@ -394,7 +443,7 @@ async function fetchMetricsSummary(
 
   // Fallback: soma das campanhas do período anterior
   try {
-    const rows = await fetchAllCampaigns(accountId, advertiserId, siteId, dateFrom, dateTo);
+    const { rows } = await fetchAllCampaigns(accountId, advertiserId, siteId, dateFrom, dateTo);
     return finalizeKpis(
       rows.reduce(
         (acc, row) => {
@@ -506,7 +555,17 @@ function mapCampaigns(accountId: string, rows: MlCampaignRow[]): AdsCampaignRow[
       const roasTarget = resolveRoasTarget(row);
       const alertBucket = classifyCampaign(cost, revenue, roas, roasTarget);
       const id = row.id != null ? String(row.id) : `${accountId}-${row.name ?? "campaign"}`;
-      const unitsQuantity = unitsQuantityFromMetrics(row.metrics ?? row.metrics_summary);
+      const metrics = row.metrics ?? row.metrics_summary;
+      const unitsQuantity = unitsQuantityFromMetrics(metrics);
+      const budget = optionalMoney(row.budget);
+      const automaticBudget = optionalBoolean(row.automatic_budget);
+      const strategy = optionalStrategy(row.strategy);
+      const acosPercent = revenue > 0
+        ? resolveOfficialPercent(optionalMetric(metrics?.acos), cost / revenue)
+        : null;
+      const ctrPercent = impressions > 0
+        ? resolveOfficialPercent(optionalMetric(metrics?.ctr), clicks / impressions)
+        : null;
       return {
         id,
         name: row.name?.trim() || `Campanha ${id}`,
@@ -520,6 +579,11 @@ function mapCampaigns(accountId: string, rows: MlCampaignRow[]): AdsCampaignRow[
         cpc,
         roasTarget,
         unitsQuantity,
+        budget,
+        automaticBudget,
+        strategy,
+        acosPercent,
+        ctrPercent,
         alertBucket,
       };
     })
@@ -539,6 +603,7 @@ async function fetchOverviewForAccount(
   kpis: AdsKpis;
   previousKpis: AdsKpis;
   daily: Map<string, { cost: number; revenue: number }>;
+  campaignsTruncated: boolean;
 } | null> {
   const adv = await resolveAdvertiser(accountId);
   if (!adv?.advertiser_id) {
@@ -549,6 +614,7 @@ async function fetchOverviewForAccount(
       kpis: emptyKpis(),
       previousKpis: emptyKpis(),
       daily: new Map(),
+      campaignsTruncated: false,
     };
   }
 
@@ -556,13 +622,13 @@ async function fetchOverviewForAccount(
   const siteId = adv.site_id ?? "MLB";
 
   try {
-    const [campaignRows, previousKpis, daily] = await Promise.all([
+    const [campaignResult, previousKpis, daily] = await Promise.all([
       fetchAllCampaigns(accountId, advertiserId, siteId, dateFrom, dateTo),
       fetchMetricsSummary(accountId, advertiserId, siteId, previousDateFrom, previousDateTo),
       fetchDailySeries(accountId, advertiserId, siteId, dateFrom, dateTo),
     ]);
 
-    const campaigns = mapCampaigns(accountId, campaignRows);
+    const campaigns = mapCampaigns(accountId, campaignResult.rows);
     const kpis = finalizeKpis(
       campaigns.reduce(
         (acc, c) => ({
@@ -582,6 +648,7 @@ async function fetchOverviewForAccount(
       kpis,
       previousKpis,
       daily,
+      campaignsTruncated: campaignResult.truncated,
     };
   } catch (err) {
     logger.warn({ err, accountId }, "ML Product Ads overview fetch failed");
@@ -592,6 +659,7 @@ async function fetchOverviewForAccount(
       kpis: emptyKpis(),
       previousKpis: emptyKpis(),
       daily: new Map(),
+      campaignsTruncated: false,
     };
   }
 }
@@ -606,7 +674,15 @@ export function defaultAdsDateRange(): { dateFrom: string; dateTo: string } {
 export function resolveAdsDateRange(
   dateFromRaw?: string | null,
   dateToRaw?: string | null,
-): { dateFrom: string; dateTo: string; previousDateFrom: string; previousDateTo: string } {
+): {
+  dateFrom: string;
+  dateTo: string;
+  previousDateFrom: string;
+  previousDateTo: string;
+  requestedDateFrom: string;
+  requestedDateTo: string;
+  dateRangeClipped: boolean;
+} {
   const defaults = defaultAdsDateRange();
   let dateFrom = dateFromRaw && parseYmd(dateFromRaw) ? dateFromRaw : defaults.dateFrom;
   let dateTo = dateToRaw && parseYmd(dateToRaw) ? dateToRaw : defaults.dateTo;
@@ -615,14 +691,7 @@ export function resolveAdsDateRange(
     dateFrom = dateTo;
     dateTo = tmp;
   }
-  // ML metrics endpoints typically allow up to 90 days
-  const span = daysInclusive(dateFrom, dateTo);
-  if (span > 90) {
-    dateFrom = addDaysYmd(dateTo, -89);
-  }
-  const previousDateTo = addDaysYmd(dateFrom, -1);
-  const previousDateFrom = addDaysYmd(previousDateTo, -(span - 1));
-  return { dateFrom, dateTo, previousDateFrom, previousDateTo };
+  return clipAdsMetricsRange(dateFrom, dateTo);
 }
 
 export async function fetchAdsOverviewAggregated(
@@ -630,10 +699,14 @@ export async function fetchAdsOverviewAggregated(
   dateFromRaw?: string | null,
   dateToRaw?: string | null,
 ): Promise<AdsOverview> {
-  const { dateFrom, dateTo, previousDateFrom, previousDateTo } = resolveAdsDateRange(
-    dateFromRaw,
-    dateToRaw,
-  );
+  const range = resolveAdsDateRange(dateFromRaw, dateToRaw);
+  const { dateFrom, dateTo, previousDateFrom, previousDateTo } = range;
+  const rangeMeta = {
+    requestedDateFrom: range.requestedDateFrom,
+    requestedDateTo: range.requestedDateTo,
+    dateRangeClipped: range.dateRangeClipped,
+    campaignsTruncated: false,
+  };
 
   if (accountIds.length === 0) {
     return {
@@ -641,6 +714,7 @@ export async function fetchAdsOverviewAggregated(
       message: "Conecte uma conta do Mercado Livre para ver Gestão Ads.",
       dateFrom,
       dateTo,
+      ...rangeMeta,
       previousDateFrom,
       previousDateTo,
       kpis: emptyKpis(),
@@ -675,6 +749,7 @@ export async function fetchAdsOverviewAggregated(
         "Conecte uma conta com Product Ads ativo para ver o dashboard.",
       dateFrom,
       dateTo,
+      ...rangeMeta,
       previousDateFrom,
       previousDateTo,
       kpis: emptyKpis(),
@@ -747,6 +822,8 @@ export async function fetchAdsOverviewAggregated(
     message: null,
     dateFrom,
     dateTo,
+    ...rangeMeta,
+    campaignsTruncated: availableParts.some((part) => part.campaignsTruncated),
     previousDateFrom,
     previousDateTo,
     kpis,

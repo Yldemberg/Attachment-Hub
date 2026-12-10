@@ -16,6 +16,7 @@ import {
   toMarketplaceHealthMetric,
   type MarketplaceHealthSalesRow,
 } from "../lib/marketplace-health-metrics";
+import { loadMarketplaceHealthSignals } from "../lib/marketplace-health-signals";
 
 const router = Router();
 const auth = [requireAuth, requireActivePlan];
@@ -411,6 +412,75 @@ router.get("/marketplace-health/summary", ...auth, async (req, res) => {
     });
   } catch (err) {
     req.log.error({ err }, "Failed to get marketplace health summary");
+    res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
+  }
+});
+
+router.get("/marketplace-health/signals", ...auth, async (req, res) => {
+  try {
+    const {
+      account_id: accountId,
+      date_from: dateFrom,
+      date_to: dateTo,
+      listing_status: rawListingStatus,
+      logistic_type: rawLogisticType,
+      account_type: rawAccountType,
+    } = req.query as Record<string, string>;
+    const listingStatus = rawListingStatus || "all";
+    const logisticType = rawLogisticType || "all";
+    const accountType = rawAccountType || "all";
+
+    if (!isValidDateOnly(dateFrom) || !isValidDateOnly(dateTo) || dateFrom > dateTo) {
+      res.status(400).json({
+        error: { code: "VALIDATION_ERROR", message: "Informe um intervalo de datas válido." },
+      });
+      return;
+    }
+    if (daysBetweenInclusive(dateFrom, dateTo) > MAX_RANGE_DAYS) {
+      res.status(400).json({
+        error: { code: "VALIDATION_ERROR", message: "O intervalo máximo é de 366 dias." },
+      });
+      return;
+    }
+    if (!["all", "active", "paused"].includes(listingStatus)
+      || !["all", "full", "flex", "other"].includes(logisticType)
+      || !["all", "owner", "prospect"].includes(accountType)) {
+      res.status(400).json({
+        error: { code: "VALIDATION_ERROR", message: "Um ou mais filtros são inválidos." },
+      });
+      return;
+    }
+
+    const db = getDb();
+    const accountFilters = [
+      eq(accountsTable.userId, req.user!.id),
+      eq(accountsTable.platform, "mercadolivre"),
+    ];
+    if (accountId) accountFilters.push(eq(accountsTable.id, accountId));
+    if (accountType !== "all") accountFilters.push(eq(accountsTable.accountType, accountType));
+    const accounts = await db
+      .select({
+        id: accountsTable.id,
+        nickname: accountsTable.mlNickname,
+        mlUserId: accountsTable.mlUserId,
+      })
+      .from(accountsTable)
+      .where(and(...accountFilters));
+
+    const signals = await loadMarketplaceHealthSignals({
+      accounts: accounts.map((account) => ({
+        id: account.id,
+        name: account.nickname || account.mlUserId || "Conta Mercado Livre",
+        mlUserId: account.mlUserId,
+      })),
+      dateFrom,
+      dateTo,
+      listingStatus: listingStatus as "all" | "active" | "paused",
+      logisticType: logisticType as "all" | "full" | "flex" | "other",
+    });
+    res.json(signals);
+  } catch (err) {
+    req.log.error({ err }, "Failed to get marketplace health signals");
     res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "Internal server error" } });
   }
 });

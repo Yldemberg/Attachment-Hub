@@ -1930,6 +1930,10 @@ export const GetAdsOverviewResponse = zod.object({
   message: zod.string().nullish(),
   dateFrom: zod.coerce.date(),
   dateTo: zod.coerce.date(),
+  requestedDateFrom: zod.coerce.date(),
+  requestedDateTo: zod.coerce.date(),
+  dateRangeClipped: zod.boolean(),
+  campaignsTruncated: zod.boolean(),
   previousDateFrom: zod.coerce.date(),
   previousDateTo: zod.coerce.date(),
   kpis: zod.object({
@@ -1987,7 +1991,36 @@ export const GetAdsOverviewResponse = zod.object({
       impressions: zod.number(),
       cpc: zod.number(),
       roasTarget: zod.number().nullish(),
-      unitsQuantity: zod.number().nullish(),
+      unitsQuantity: zod
+        .number()
+        .nullish()
+        .describe(
+          "Unidades atribuídas pelo Product Ads (units_quantity). Null se a métrica não veio na resposta.",
+        ),
+      budget: zod
+        .number()
+        .nullish()
+        .describe("Orçamento diário da campanha. Null se o campo não veio."),
+      automaticBudget: zod
+        .boolean()
+        .nullish()
+        .describe("automatic_budget. Null se não veio como boolean."),
+      strategy: zod
+        .string()
+        .nullish()
+        .describe(
+          "Estratégia crua da campanha (profitability, increase, visibility).",
+        ),
+      acosPercent: zod
+        .number()
+        .nullish()
+        .describe(
+          "ACOS em pontos percentuais. Null quando não há faturamento.",
+        ),
+      ctrPercent: zod
+        .number()
+        .nullish()
+        .describe("CTR em pontos percentuais. Null quando não há impressões."),
       alertBucket: zod.enum(["spent_no_sales", "below_target", "on_track"]),
     }),
   ),
@@ -3453,6 +3486,12 @@ export const MarkAllNotificationsReadResponse = zod.object({
  */
 export const GetDashboardSummaryQueryParams = zod.object({
   account_id: zod.coerce.string().optional(),
+  platform: zod
+    .enum(["mercadolivre"])
+    .optional()
+    .describe(
+      "Quando mercadolivre, o resumo ignora contas Amazon. Sem o parâmetro, o comportamento do dashboard do iHub não muda.",
+    ),
 });
 
 export const GetDashboardSummaryResponse = zod.object({
@@ -3478,6 +3517,12 @@ export const GetMlExtraCostsQueryParams = zod.object({
     .describe(
       "Chave do mês calendário (YYYY-MM-01). Padrão = mês atual (America\/Sao_Paulo).",
     ),
+  platform: zod
+    .enum(["mercadolivre"])
+    .optional()
+    .describe(
+      "Quando mercadolivre, custos extras ignoram contas Amazon. Sem o parâmetro, o dashboard do iHub não muda.",
+    ),
 });
 
 export const GetMlExtraCostsResponse = zod.object({
@@ -3491,20 +3536,25 @@ export const GetMlExtraCostsResponse = zod.object({
   productAds: zod
     .number()
     .nullable()
-    .describe("Campanhas Product Ads (tipo PADS no resumo de faturamento). Null quando a consulta falha."),
+    .describe(
+      "Campanhas Product Ads (tipo PADS no resumo de faturamento). Null quando a consulta falha; zero é ausência real de custo.",
+    ),
   fullShipping: zod
     .number()
     .nullable()
     .describe(
-      "Custos Full de envio\/coleta (INBOUND_COLLECT, WITHDRAWAL, etc.). Null quando a consulta falha.",
+      "Custos Full de envio\/coleta (INBOUND_COLLECT, WITHDRAWAL, etc.). Null quando a consulta falha; zero é ausência real de custo.",
     ),
   fullStorage: zod
     .number()
     .nullable()
     .describe(
-      "Custos Full de armazenamento (WAREHOUSING, AGING, OVERAGE, etc.). Null quando a consulta falha.",
+      "Custos Full de armazenamento (WAREHOUSING, AGING, OVERAGE, etc.). Null quando a consulta falha; zero é ausência real de custo.",
     ),
-  totalExtraCosts: zod.number().nullable(),
+  totalExtraCosts: zod
+    .number()
+    .nullable()
+    .describe("Soma das rubricas conhecidas. Null se alguma rubrica falhou."),
   available: zod.boolean(),
   message: zod.string().nullish(),
   availablePeriods: zod.array(
@@ -3547,7 +3597,7 @@ export const GetSalesChartResponse = zod.object({
 });
 
 /**
- * Read-only aggregate data from the user's existing iHub account connections. Sales exclude cancelled orders and use America/Sao_Paulo dates.
+ * Read-only aggregate data from the user's existing iHub account connections. Sales exclude cancelled orders, use America/Sao_Paulo dates, and respect selected listing/logistic filters at the line-item level.
  * @summary Get account-scoped marketplace health and sales aggregates
  */
 export const getMarketplaceHealthSummaryQueryDateFromRegExp = new RegExp(
@@ -3671,6 +3721,189 @@ export const GetMarketplaceHealthSummaryResponse = zod.object({
     conversionRate: zod.boolean(),
     listingQuality: zod.boolean(),
     snapshotHistory: zod.boolean(),
+  }),
+});
+
+/**
+ * Leitura ao vivo, somente GET, das contas Mercado Livre já conectadas. Falha de leitura volta null. Não grava pedido, não altera anúncio e não mistura Amazon.
+ * @summary Reputação, SLA de envio, reclamações e visitas do Mercado Livre
+ */
+export const getMarketplaceHealthSignalsQueryDateFromRegExp = new RegExp(
+  "^\\d{4}-\\d{2}-\\d{2}$",
+);
+export const getMarketplaceHealthSignalsQueryDateToRegExp = new RegExp(
+  "^\\d{4}-\\d{2}-\\d{2}$",
+);
+export const getMarketplaceHealthSignalsQueryListingStatusDefault = `all`;
+export const getMarketplaceHealthSignalsQueryLogisticTypeDefault = `all`;
+export const getMarketplaceHealthSignalsQueryAccountTypeDefault = `all`;
+
+export const GetMarketplaceHealthSignalsQueryParams = zod.object({
+  account_id: zod.coerce.string().optional(),
+  date_from: zod.coerce
+    .string()
+    .regex(getMarketplaceHealthSignalsQueryDateFromRegExp),
+  date_to: zod.coerce
+    .string()
+    .regex(getMarketplaceHealthSignalsQueryDateToRegExp),
+  listing_status: zod
+    .enum(["all", "active", "paused"])
+    .default(getMarketplaceHealthSignalsQueryListingStatusDefault),
+  logistic_type: zod
+    .enum(["all", "full", "flex", "other"])
+    .default(getMarketplaceHealthSignalsQueryLogisticTypeDefault),
+  account_type: zod
+    .enum(["all", "owner", "prospect"])
+    .default(getMarketplaceHealthSignalsQueryAccountTypeDefault),
+});
+
+export const GetMarketplaceHealthSignalsResponse = zod.object({
+  limits: zod.object({
+    concurrency: zod.number(),
+    slaMax: zod.number(),
+    shipmentCandidatesMax: zod.number(),
+    claimsPageSize: zod.number(),
+    claimsMaxPages: zod.number(),
+    returnsMax: zod.number(),
+    itemVisitsMax: zod.number(),
+    visitsMaxDays: zod.number(),
+    visitsDelayHours: zod.number(),
+    adsMetricsMaxDays: zod.number(),
+  }),
+  reputations: zod.array(
+    zod.object({
+      accountId: zod.string(),
+      accountName: zod.string(),
+      available: zod.boolean(),
+      reputationPresent: zod.boolean(),
+      medal: zod.string().nullish(),
+      medalKnown: zod.boolean(),
+      levelId: zod.string().nullish(),
+      levelKnown: zod.boolean(),
+      realLevel: zod.string().nullish(),
+      realLevelKnown: zod.boolean(),
+      protectionEndDate: zod.string().nullish(),
+      protectionKnown: zod.boolean(),
+      claims: zod
+        .object({
+          period: zod.string().nullable(),
+          rate: zod.number().nullable(),
+          value: zod.number().nullable(),
+          excluded: zod
+            .object({
+              realRate: zod.number().nullable(),
+              realValue: zod.number().nullable(),
+            })
+            .nullish(),
+        })
+        .nullish(),
+      cancellations: zod
+        .object({
+          period: zod.string().nullable(),
+          rate: zod.number().nullable(),
+          value: zod.number().nullable(),
+          excluded: zod
+            .object({
+              realRate: zod.number().nullable(),
+              realValue: zod.number().nullable(),
+            })
+            .nullish(),
+        })
+        .nullish(),
+      delayedHandlingTime: zod
+        .object({
+          period: zod.string().nullable(),
+          rate: zod.number().nullable(),
+          value: zod.number().nullable(),
+          excluded: zod
+            .object({
+              realRate: zod.number().nullable(),
+              realValue: zod.number().nullable(),
+            })
+            .nullish(),
+        })
+        .nullish(),
+    }),
+  ),
+  shipments: zod.object({
+    unavailableReason: zod
+      .string()
+      .nullish()
+      .describe(
+        "Valor full quando o filtro é Full e o SLA de despacho não se aplica.",
+      ),
+    truncated: zod.boolean(),
+    pendingExact: zod.boolean(),
+    consulted: zod.number(),
+    pendingNonFull: zod.number(),
+    skippedUnknownLogistic: zod.number(),
+    rows: zod.array(
+      zod.object({
+        accountId: zod.string(),
+        accountName: zod.string(),
+        orderId: zod.string(),
+        shipmentId: zod.string(),
+        shippingStatus: zod.string().nullish(),
+        expectedDate: zod.string().nullish(),
+        slaStatus: zod.string().nullish(),
+        service: zod.string().nullish(),
+        delayTypes: zod.array(zod.string()).nullish(),
+      }),
+    ),
+  }),
+  claims: zod.object({
+    available: zod.boolean(),
+    countComplete: zod.boolean(),
+    truncated: zod.boolean(),
+    returnsTruncated: zod.boolean(),
+    openCount: zod.number().nullish(),
+    accountsFailed: zod.number(),
+    rows: zod.array(
+      zod.object({
+        accountId: zod.string(),
+        accountName: zod.string(),
+        claimId: zod.string(),
+        type: zod.string().nullish(),
+        status: zod.string().nullish(),
+        dueDate: zod.string().nullish(),
+        dueDateKnown: zod.boolean(),
+        returnStatus: zod.string().nullish(),
+        returnShippingStatus: zod.string().nullish(),
+        returnFound: zod.boolean().nullish(),
+      }),
+    ),
+  }),
+  visits: zod.object({
+    capped: zod.boolean(),
+    queriedLast: zod.number(),
+    ending: zod.string(),
+    delayHours: zod.number(),
+    maxDays: zod.number(),
+    totalVisits: zod.number().nullish(),
+    itemsTruncated: zod.boolean(),
+    itemsConsulted: zod.number(),
+    itemsNotConsulted: zod.number(),
+    accounts: zod.array(
+      zod.object({
+        accountId: zod.string(),
+        accountName: zod.string(),
+        available: zod.boolean(),
+        totalVisits: zod.number().nullish(),
+        dateFrom: zod.string().nullish(),
+        dateTo: zod.string().nullish(),
+      }),
+    ),
+    items: zod.array(
+      zod.object({
+        accountId: zod.string(),
+        accountName: zod.string(),
+        itemId: zod.string(),
+        title: zod.string().nullish(),
+        totalVisits: zod.number().nullish(),
+        dateFrom: zod.string().nullish(),
+        dateTo: zod.string().nullish(),
+      }),
+    ),
   }),
 });
 

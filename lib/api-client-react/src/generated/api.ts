@@ -58,6 +58,7 @@ import type {
   GetListingTemplate200,
   GetLowStockProducts200,
   GetLowStockProductsParams,
+  GetMarketplaceHealthSignalsParams,
   GetMarketplaceHealthSummaryParams,
   GetMercadoPagoPaymentParams,
   GetMlExtraCostsParams,
@@ -97,6 +98,7 @@ import type {
   MandateAdjustRequest,
   MandateAdjustResponse,
   MarkAllNotificationsRead200,
+  MarketplaceHealthSignals,
   MarketplaceHealthSummary,
   MercadoLivreWebhookPayload,
   MercadoPagoPayment,
@@ -8265,7 +8267,7 @@ export function useGetSalesChart<
 }
 
 /**
- * Read-only aggregate data from the user's existing iHub account connections. Sales exclude cancelled orders and use America/Sao_Paulo dates.
+ * Read-only aggregate data from the user's existing iHub account connections. Sales exclude cancelled orders, use America/Sao_Paulo dates, and respect selected listing/logistic filters at the line-item level.
  * @summary Get account-scoped marketplace health and sales aggregates
  */
 export const getGetMarketplaceHealthSummaryUrl = (
@@ -8365,6 +8367,118 @@ export function useGetMarketplaceHealthSummary<
   },
 ): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
   const queryOptions = getGetMarketplaceHealthSummaryQueryOptions(
+    params,
+    options,
+  );
+
+  const query = useQuery(queryOptions) as UseQueryResult<TData, TError> & {
+    queryKey: QueryKey;
+  };
+
+  return { ...query, queryKey: queryOptions.queryKey };
+}
+
+/**
+ * Leitura ao vivo, somente GET, das contas Mercado Livre já conectadas. Falha de leitura volta null. Não grava pedido, não altera anúncio e não mistura Amazon.
+ * @summary Reputação, SLA de envio, reclamações e visitas do Mercado Livre
+ */
+export const getGetMarketplaceHealthSignalsUrl = (
+  params: GetMarketplaceHealthSignalsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? "null" : value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/api/marketplace-health/signals?${stringifiedParams}`
+    : `/api/marketplace-health/signals`;
+};
+
+export const getMarketplaceHealthSignals = async (
+  params: GetMarketplaceHealthSignalsParams,
+  options?: RequestInit,
+): Promise<MarketplaceHealthSignals> => {
+  return customFetch<MarketplaceHealthSignals>(
+    getGetMarketplaceHealthSignalsUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export const getGetMarketplaceHealthSignalsQueryKey = (
+  params?: GetMarketplaceHealthSignalsParams,
+) => {
+  return [
+    `/api/marketplace-health/signals`,
+    ...(params ? [params] : []),
+  ] as const;
+};
+
+export const getGetMarketplaceHealthSignalsQueryOptions = <
+  TData = Awaited<ReturnType<typeof getMarketplaceHealthSignals>>,
+  TError = ErrorType<BadRequestResponse | UnauthorizedResponse>,
+>(
+  params: GetMarketplaceHealthSignalsParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getMarketplaceHealthSignals>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+) => {
+  const { query: queryOptions, request: requestOptions } = options ?? {};
+
+  const queryKey =
+    queryOptions?.queryKey ?? getGetMarketplaceHealthSignalsQueryKey(params);
+
+  const queryFn: QueryFunction<
+    Awaited<ReturnType<typeof getMarketplaceHealthSignals>>
+  > = ({ signal }) =>
+    getMarketplaceHealthSignals(params, { signal, ...requestOptions });
+
+  return { queryKey, queryFn, ...queryOptions } as UseQueryOptions<
+    Awaited<ReturnType<typeof getMarketplaceHealthSignals>>,
+    TError,
+    TData
+  > & { queryKey: QueryKey };
+};
+
+export type GetMarketplaceHealthSignalsQueryResult = NonNullable<
+  Awaited<ReturnType<typeof getMarketplaceHealthSignals>>
+>;
+export type GetMarketplaceHealthSignalsQueryError = ErrorType<
+  BadRequestResponse | UnauthorizedResponse
+>;
+
+/**
+ * @summary Reputação, SLA de envio, reclamações e visitas do Mercado Livre
+ */
+
+export function useGetMarketplaceHealthSignals<
+  TData = Awaited<ReturnType<typeof getMarketplaceHealthSignals>>,
+  TError = ErrorType<BadRequestResponse | UnauthorizedResponse>,
+>(
+  params: GetMarketplaceHealthSignalsParams,
+  options?: {
+    query?: UseQueryOptions<
+      Awaited<ReturnType<typeof getMarketplaceHealthSignals>>,
+      TError,
+      TData
+    >;
+    request?: SecondParameter<typeof customFetch>;
+  },
+): UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+  const queryOptions = getGetMarketplaceHealthSignalsQueryOptions(
     params,
     options,
   );

@@ -5,9 +5,12 @@
  * iHub - Marketplace Management Hub API
  * OpenAPI spec version: 1.0.0
  */
+import type { GetDashboardSummaryPlatform } from "./getDashboardSummaryPlatform";
 
 export type GetDashboardSummaryParams = {
   account_id?: string;
-  /** Quando mercadolivre, ignora contas Amazon. */
-  platform?: "mercadolivre";
+  /**
+   * Quando mercadolivre, o resumo ignora contas Amazon. Sem o parâmetro, o comportamento do dashboard do iHub não muda.
+   */
+  platform?: GetDashboardSummaryPlatform;
 };

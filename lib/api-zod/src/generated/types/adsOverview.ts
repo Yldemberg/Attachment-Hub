@@ -16,6 +16,10 @@ export interface AdsOverview {
   message?: string | null;
   dateFrom: Date;
   dateTo: Date;
+  requestedDateFrom: Date;
+  requestedDateTo: Date;
+  dateRangeClipped: boolean;
+  campaignsTruncated: boolean;
   previousDateFrom: Date;
   previousDateTo: Date;
   kpis: AdsKpis;
